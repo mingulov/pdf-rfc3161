@@ -85,6 +85,7 @@ export class TimestampSession {
     private options: TimestampSessionOptions;
     private prepared: PreparedPDF | null = null;
     private disposed = false;
+    private operation: object | null = null;
     /** Exact request binding captured for the mandatory pre-embed validator. */
     private currentRequestContext: TimestampRequestContext | null = null;
     private ltvErrors: string[] = [];
@@ -123,7 +124,7 @@ export class TimestampSession {
         return this.options.enableLTV !== false ? LTV_SIGNATURE_SIZE : DEFAULT_SIGNATURE_SIZE;
     }
 
-    /** Copy of the latest embed attempt's LTV diagnostics; reset on every attempt and dispose. */
+    /** Copy of the latest admitted embed's diagnostics; reset on admission and dispose. */
     getLTVErrors(): readonly string[] {
         return [...this.ltvErrors];
     }
@@ -134,12 +135,16 @@ export class TimestampSession {
      * the next request is created: it must be 0 (auto) or a positive safe
      * integer within the reservation cap, else request creation rejects with
      * `INVALID_ARGUMENT` before allocating or parsing.
+     * Throws `STATE_ERROR` while an operation is pending or after disposal.
+     * Resizing invalidates both preparation and the previous request binding.
      * @param newSize New size in bytes
      */
     setSignatureSize(newSize: number): void {
+        this.assertOperation(null);
         this.currentPrepareOptions.signatureSize = newSize;
-        // Invalidate previous preparation
+        // Preparation and its request binding must describe the same bytes.
         this.prepared = null;
+        this.currentRequestContext = null;
     }
 
     /**
@@ -148,10 +153,12 @@ export class TimestampSession {
      *
      * After calling dispose(), the session cannot be used for further operations.
      * Any subsequent calls to createTimestampRequest() or embedTimestampToken()
-     * will throw an error.
+     * reject with `STATE_ERROR`, as do pending operations when they resume.
+     * Repeated disposal is safe; signatureSize remains readable.
      */
     dispose(): void {
         this.disposed = true;
+        this.operation = null;
         this.pdfBytes = new Uint8Array();
         this.prepared = null;
         this.currentRequestContext = null;
@@ -159,11 +166,13 @@ export class TimestampSession {
         this.currentPrepareOptions = {};
     }
 
-    private throwIfDisposed(): void {
-        if (this.disposed) {
+    private assertOperation(operation: object | null): void {
+        if (this.disposed || this.operation !== operation) {
             throw new TimestampError(
                 TimestampErrorCode.STATE_ERROR,
-                "Session has been disposed. Create a new TimestampSession."
+                this.disposed
+                    ? "Session has been disposed. Create a new TimestampSession."
+                    : "Session operation already in progress"
             );
         }
     }
@@ -192,50 +201,49 @@ export class TimestampSession {
     /**
      * Step 1: Prepare the PDF and generate the Timestamp Request (TSQ).
      * Uses the configuration provided in constructor or updated via setters.
+     * Overlapping request/embed calls reject with `STATE_ERROR`.
      * @param reqOptions Optional overrides for specific request parameters
      * @returns The DER-encoded Timestamp Request (TSQ)
      */
     async createTimestampRequest(reqOptions: TimestampRequestOptions = {}): Promise<Uint8Array> {
-        this.throwIfDisposed();
-        // Disposed sessions are already rejected by throwIfDisposed() above, so
-        // reaching this branch means a fresh session with empty input bytes.
-        if (this.pdfBytes.length === 0 && this.prepared === null) {
-            throw new TimestampError(TimestampErrorCode.PDF_ERROR, "PDF must not be empty.");
+        this.assertOperation(null);
+        const operation = (this.operation = {});
+        try {
+            // Snapshot all request-shaping options before preparation/hash yield.
+            const requestOptions = {
+                hashAlgorithm: reqOptions.hashAlgorithm ?? this.options.hashAlgorithm ?? "SHA-256",
+                policy: reqOptions.policy,
+                requestCertificate: reqOptions.requestCertificate ?? true,
+            };
+            // Disposed sessions are already rejected on admission, so this is a
+            // fresh session with empty input bytes.
+            if (this.pdfBytes.length === 0 && this.prepared === null) {
+                throw new TimestampError(TimestampErrorCode.PDF_ERROR, "PDF must not be empty.");
+            }
+            // Validate raw setter values before the sizing getter remaps them.
+            assertValidSignatureSize(this.currentPrepareOptions.signatureSize);
+            assertPdfWithinSize(this.pdfBytes, this.options.maxSize);
+            const prepared =
+                this.prepared ??
+                (await preparePdfForTimestamp(this.pdfBytes, {
+                    ...this.currentPrepareOptions,
+                    signatureSize: this.signatureSize,
+                }));
+            this.assertOperation(operation);
+            const bytesToHash = extractBytesToHash(prepared);
+            const { request, nonce } = await createTimestampRequest(bytesToHash, requestOptions);
+            this.assertOperation(operation);
+            // Publish preparation and request context together, only after success.
+            this.prepared = prepared;
+            this.currentRequestContext = { data: bytesToHash, nonce, ...requestOptions };
+            return request;
+        } catch (error) {
+            // Invalidation takes precedence over a late dependency rejection.
+            this.assertOperation(operation);
+            throw error;
+        } finally {
+            if (this.operation === operation) this.operation = null;
         }
-        // Setter-provided reservations bypass the constructor check, and the
-        // sizing getter remaps negative/NaN to the default, so validate the
-        // raw value here before any preparation or allocation.
-        assertValidSignatureSize(this.currentPrepareOptions.signatureSize);
-        // Borrowed bytes may have grown past the effective ceiling since
-        // construction; recheck before any preparation or allocation.
-        assertPdfWithinSize(this.pdfBytes, this.options.maxSize);
-
-        // 1. Prepare PDF with placeholder
-        // Re-prepare if needed (e.g. if size changed) or if not yet done
-        this.prepared ??= await preparePdfForTimestamp(this.pdfBytes, {
-            ...this.currentPrepareOptions,
-            signatureSize: this.signatureSize,
-        });
-
-        // 2. Extract bytes to hash
-        const bytesToHash = extractBytesToHash(this.prepared);
-
-        // 3. Create TSQ + capture nonce/hash for response verification
-        const hashAlgorithm = reqOptions.hashAlgorithm ?? this.options.hashAlgorithm ?? "SHA-256";
-        const requestCertificate = reqOptions.requestCertificate ?? true;
-        const { request, nonce } = await createTimestampRequest(bytesToHash, {
-            hashAlgorithm,
-            ...(reqOptions.policy !== undefined && { policy: reqOptions.policy }),
-            requestCertificate,
-        });
-        this.currentRequestContext = {
-            data: bytesToHash,
-            hashAlgorithm,
-            nonce,
-            ...(reqOptions.policy !== undefined && { policy: reqOptions.policy }),
-            requestCertificate,
-        };
-        return request;
     }
 
     /**
@@ -249,47 +257,41 @@ export class TimestampSession {
         responseOrToken: Uint8Array,
         validationOptions: TimestampResponseValidationOptions = {}
     ): Promise<Uint8Array> {
-        this.throwIfDisposed();
-        // A new embed attempt resets collection diagnostics, even when the
-        // attempt itself fails validation below.
-        this.ltvErrors = [];
+        this.assertOperation(null);
+        const operation = (this.operation = {});
+        try {
+            // Only an admitted embed attempt owns/reset these diagnostics.
+            this.ltvErrors = [];
+            const prepared = this.prepared;
+            const context = this.currentRequestContext;
+            const shouldEnableLTV = this.options.enableLTV !== false;
+            const validation = {
+                signerCertificates: validationOptions.signerCertificates?.slice(),
+            };
+            if (!prepared || !context) {
+                throw new TimestampError(
+                    TimestampErrorCode.STATE_ERROR,
+                    "Session not ready: call createTimestampRequest first"
+                );
+            }
 
-        if (!this.prepared) {
-            throw new TimestampError(
-                TimestampErrorCode.STATE_ERROR,
-                "Session not ready: call createTimestampRequest first"
-            );
+            // Mandatory validation remains the immediate gate before embedding.
+            const { token } = await validateTimestampToken(responseOrToken, context, validation);
+            this.assertOperation(operation);
+            let finalPdf = embedTimestampToken(prepared, token);
+            if (shouldEnableLTV) {
+                const completed = await completeLTVData(extractLTVData(token));
+                this.assertOperation(operation);
+                this.ltvErrors = completed.errors;
+                finalPdf = await addDSS(finalPdf, completed.data);
+                this.assertOperation(operation);
+            }
+            return finalPdf;
+        } catch (error) {
+            this.assertOperation(operation);
+            throw error;
+        } finally {
+            if (this.operation === operation) this.operation = null;
         }
-
-        const context = this.currentRequestContext;
-        if (!context) {
-            throw new TimestampError(
-                TimestampErrorCode.STATE_ERROR,
-                "Session not ready: call createTimestampRequest first"
-            );
-        }
-
-        // Validation is intentionally the immediate predecessor of the only PDF
-        // write primitive. Raw tokens and complete responses share this one path.
-        const validated = await validateTimestampToken(responseOrToken, context, validationOptions);
-        const token = validated.token;
-
-        // 2. Embed the token into the signed data field
-        let finalPdf = embedTimestampToken(this.prepared, token);
-
-        // 3. Add LTV data if enabled (DSS)
-        // Default to true if not specified, unless explicitly set to false
-        const shouldEnableLTV = this.options.enableLTV !== false;
-
-        if (shouldEnableLTV) {
-            let ltvData = extractLTVData(token);
-            // Collect structural revocation candidate material for the DSS.
-            const completed = await completeLTVData(ltvData);
-            this.ltvErrors = completed.errors;
-            ltvData = completed.data;
-            finalPdf = await addDSS(finalPdf, ltvData);
-        }
-
-        return finalPdf;
     }
 }

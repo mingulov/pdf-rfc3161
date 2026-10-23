@@ -39,6 +39,11 @@ type InternalBudgetedFetcher = Partial<
     Pick<DefaultFetcher, "fetchOCSPWithBudget" | "fetchCRLWithBudget">
 >;
 
+/** Queue snapshot and unique ownership identity for one validateAll call. */
+interface ValidationRun {
+    certificates: CertificateToValidate[];
+}
+
 /**
  * Default accepted OCSP clock skew: 5 minutes in both directions.
  * Module-internal like the other session helpers (not re-exported from
@@ -208,6 +213,7 @@ export class ValidationSession {
         budget: OperationBudgetLimits | undefined;
     };
     private state: "initialized" | "validating" | "completed" = "initialized";
+    private run: ValidationRun | null = null;
 
     constructor(options: ValidationSessionOptions = {}) {
         if (
@@ -320,7 +326,8 @@ export class ValidationSession {
      * @returns One `ValidationResult` per queued certificate, in the order
      *   they were queued.
      * @throws TimestampError with code `STATE_ERROR` if called twice on the same
-     *   session, or while another `validateAll()` is in flight.
+     *   session, while another `validateAll()` is in flight, or if `dispose()`
+     *   resets this run before it finishes.
      */
     async validateAll(): Promise<ValidationResult[]> {
         if (this.state !== "initialized") {
@@ -331,7 +338,14 @@ export class ValidationSession {
         }
 
         this.state = "validating";
-        this.results = [];
+        const run = (this.run = {
+            certificates: this.certificates.map((req) => ({
+                ...req,
+                issuerCandidates: req.issuerCandidates?.slice(),
+            })),
+        });
+        const results: ValidationResult[] = [];
+        this.results = results;
         // One budget per run, carrying the single check-time capture: every
         // fetch, retry, and cache refetch below consumes from it, and every
         // evaluation reads the same checkDate from it.
@@ -339,11 +353,11 @@ export class ValidationSession {
             checkTime: this.options.checkDate ?? new Date(),
         });
         try {
-            for (const certReq of this.certificates) {
+            for (const certReq of run.certificates) {
                 if (!budget.admitCertificate()) {
                     // Structural admission refusal, never a verdict: one
                     // unknown result per queued certificate, in order.
-                    this.results.push({
+                    results.push({
                         cert: certReq.cert,
                         revocationStatus: "unknown",
                         // eslint-disable-next-line @typescript-eslint/no-deprecated -- the session itself maintains the alias.
@@ -353,15 +367,28 @@ export class ValidationSession {
                     });
                     continue;
                 }
-                const result = await this.validateCertificate(certReq, budget);
-                this.results.push(result);
+                const result = await this.validateCertificate(certReq, budget, run);
+                this.assertRun(run);
+                results.push(result);
             }
+            this.assertRun(run);
+            this.state = "completed";
+            return results;
+        } catch (error) {
+            this.assertRun(run);
+            throw error;
         } finally {
             budget.dispose();
         }
+    }
 
-        this.state = "completed";
-        return this.results;
+    private assertRun(run: ValidationRun): void {
+        if (this.run !== run) {
+            throw new TimestampError(
+                TimestampErrorCode.STATE_ERROR,
+                "Validation session was reset during validation"
+            );
+        }
     }
 
     /**
@@ -375,7 +402,8 @@ export class ValidationSession {
      */
     private async validateCertificate(
         req: CertificateToValidate,
-        budget: OperationBudget
+        budget: OperationBudget,
+        run: ValidationRun
     ): Promise<ValidationResult> {
         const result: ValidationResult = {
             cert: req.cert,
@@ -393,8 +421,9 @@ export class ValidationSession {
         for (const source of order) {
             const evaluated =
                 source === "OCSP"
-                    ? await this.evaluateOCSPEvidence(req, result, budget)
-                    : await this.evaluateCRLEvidence(req, result, budget);
+                    ? await this.evaluateOCSPEvidence(req, result, budget, run)
+                    : await this.evaluateCRLEvidence(req, result, budget, run);
+            this.assertRun(run);
             if (evaluated !== null) {
                 evidence.push(evaluated);
                 if (evaluated.status !== "unknown") {
@@ -435,7 +464,8 @@ export class ValidationSession {
     private async evaluateOCSPEvidence(
         req: CertificateToValidate,
         result: ValidationResult,
-        budget: OperationBudget
+        budget: OperationBudget,
+        run: ValidationRun
     ): Promise<RevocationEvidenceResult | null> {
         const ocspUrl = getOCSPURI(req.cert);
         if (!ocspUrl) {
@@ -450,12 +480,16 @@ export class ValidationSession {
         let request: Uint8Array;
         let response: Uint8Array;
         try {
-            issuerCert = await this.resolveIssuerForOCSP(req);
+            issuerCert = await this.resolveIssuerForOCSP(req, run);
+            this.assertRun(run);
             request = await createOCSPRequest(req.cert, issuerCert, {
                 includeNonce: this.options.includeOCSPNonce,
             });
-            response = await this.fetchOCSPWithCache(ocspUrl, request, budget);
+            this.assertRun(run);
+            response = await this.fetchOCSPWithCache(ocspUrl, request, budget, run);
+            this.assertRun(run);
         } catch (e) {
+            this.assertRun(run);
             const message = `OCSP failed: ${e instanceof Error ? e.message : String(e)}`;
             evidence.errors.push(message);
             result.errors.push(message);
@@ -476,7 +510,9 @@ export class ValidationSession {
                 clockSkewMs: this.options.clockSkewMs,
                 maxAgeWithoutNextUpdateMs: this.options.maxAgeWithoutNextUpdateMs,
             });
+            this.assertRun(run);
         } catch (e) {
+            this.assertRun(run);
             const message = `OCSP failed: ${e instanceof Error ? e.message : String(e)}`;
             evidence.errors.push(message);
             result.errors.push(message);
@@ -513,7 +549,8 @@ export class ValidationSession {
     private async evaluateCRLEvidence(
         req: CertificateToValidate,
         result: ValidationResult,
-        budget: OperationBudget
+        budget: OperationBudget,
+        run: ValidationRun
     ): Promise<RevocationEvidenceResult | null> {
         const crlUrls = getCRLDistributionPoints(req.cert);
         if (crlUrls.length === 0) {
@@ -534,8 +571,10 @@ export class ValidationSession {
         for (const url of crlUrls) {
             let crl: Uint8Array;
             try {
-                crl = await this.fetchCRLWithCache(url, budget);
+                crl = await this.fetchCRLWithCache(url, budget, run);
+                this.assertRun(run);
             } catch (e) {
+                this.assertRun(run);
                 const message = `CRL from ${formatDiagnosticUrl(url)} failed: ${e instanceof Error ? e.message : String(e)}`;
                 evidence.errors.push(message);
                 result.errors.push(message);
@@ -548,8 +587,10 @@ export class ValidationSession {
             result.sources.push("CRL");
             if (issuerCert === null) {
                 try {
-                    issuerCert = await this.resolveIssuerForCRL(req);
+                    issuerCert = await this.resolveIssuerForCRL(req, run);
+                    this.assertRun(run);
                 } catch (e) {
+                    this.assertRun(run);
                     const message = `CRL failed: ${e instanceof Error ? e.message : String(e)}`;
                     evidence.errors.push(message);
                     result.errors.push(message);
@@ -571,7 +612,9 @@ export class ValidationSession {
                     checkDate: budget.checkTime,
                     clockSkewMs: this.options.clockSkewMs,
                 });
+                this.assertRun(run);
             } catch (e) {
+                this.assertRun(run);
                 const message = `CRL from ${formatDiagnosticUrl(url)} failed: ${e instanceof Error ? e.message : String(e)}`;
                 evidence.errors.push(message);
                 result.errors.push(message);
@@ -608,26 +651,30 @@ export class ValidationSession {
      * candidates plus the other queued certificates are narrowed and
      * signature-verified. The target itself is never its own issuer.
      */
-    private async resolveIssuerForOCSP(req: CertificateToValidate): Promise<pkijs.Certificate> {
+    private async resolveIssuerForOCSP(
+        req: CertificateToValidate,
+        run: ValidationRun
+    ): Promise<pkijs.Certificate> {
         if (req.issuer) {
-            if (
+            const verified =
                 !certificatesByteEqual(req.issuer, req.cert) &&
-                (await verifyIssuance(req.cert, req.issuer))
-            )
-                return req.issuer;
+                (await verifyIssuance(req.cert, req.issuer));
+            this.assertRun(run);
+            if (verified) return req.issuer;
             throw new TimestampError(
                 TimestampErrorCode.INVALID_RESPONSE,
                 "Cannot create OCSP request: supplied issuer certificate did not issue " +
                     "the target certificate"
             );
         }
-        const queued = this.certificates
+        const queued = run.certificates
             .map((queued) => queued.cert)
             .filter((candidate) => !certificatesByteEqual(candidate, req.cert));
         const verified = await resolveVerifiedIssuer(req.cert, [
             ...(req.issuerCandidates ?? []),
             ...queued,
         ]);
+        this.assertRun(run);
         if (!verified) {
             throw new TimestampError(
                 TimestampErrorCode.INVALID_RESPONSE,
@@ -652,26 +699,30 @@ export class ValidationSession {
      * resolveIssuerForOCSP, where resolve-before-fetch is genuine:
      * request building needs the issuer key up front.)
      */
-    private async resolveIssuerForCRL(req: CertificateToValidate): Promise<pkijs.Certificate> {
+    private async resolveIssuerForCRL(
+        req: CertificateToValidate,
+        run: ValidationRun
+    ): Promise<pkijs.Certificate> {
         if (req.issuer) {
-            if (
+            const verified =
                 !certificatesByteEqual(req.issuer, req.cert) &&
-                (await verifyIssuance(req.cert, req.issuer))
-            )
-                return req.issuer;
+                (await verifyIssuance(req.cert, req.issuer));
+            this.assertRun(run);
+            if (verified) return req.issuer;
             throw new TimestampError(
                 TimestampErrorCode.INVALID_RESPONSE,
                 "Cannot validate CRL evidence: supplied issuer certificate did not issue " +
                     "the target certificate"
             );
         }
-        const queued = this.certificates
+        const queued = run.certificates
             .map((queued) => queued.cert)
             .filter((candidate) => !certificatesByteEqual(candidate, req.cert));
         const verified = await resolveVerifiedIssuer(req.cert, [
             ...(req.issuerCandidates ?? []),
             ...queued,
         ]);
+        this.assertRun(run);
         if (!verified) {
             throw new TimestampError(
                 TimestampErrorCode.INVALID_RESPONSE,
@@ -726,7 +777,8 @@ export class ValidationSession {
     private async fetchOCSPWithCache(
         url: string,
         request: Uint8Array,
-        budget: OperationBudget
+        budget: OperationBudget,
+        run: ValidationRun
     ): Promise<Uint8Array> {
         const cached = this.options.cache.getOCSP(url, request);
         if (cached) {
@@ -765,22 +817,23 @@ export class ValidationSession {
                       DEFAULT_OCSP_CONFIG.maxResponseBytes,
                       ({ signal }) => fetcher.fetchOCSP(url, request, { signal })
                   );
+        this.assertRun(run);
         this.options.cache.setOCSP(url, request, response);
 
         return response;
     }
 
-    private async fetchCRLWithCache(url: string, budget: OperationBudget): Promise<Uint8Array> {
+    private async fetchCRLWithCache(
+        url: string,
+        budget: OperationBudget,
+        run: ValidationRun
+    ): Promise<Uint8Array> {
         const cached = this.options.cache.getCRL(url);
         if (cached) {
             // Elapsed exhaustion refuses even free cache hits (see the
             // OCSP site).
             if (
-                this.isUsableCachedCRL(
-                    cached,
-                    budget.checkTime.getTime(),
-                    this.options.clockSkewMs
-                )
+                this.isUsableCachedCRL(cached, budget.checkTime.getTime(), this.options.clockSkewMs)
             ) {
                 if (budget.isElapsed()) throw budget.exhaustionError();
                 return cached;
@@ -803,6 +856,7 @@ export class ValidationSession {
                       DEFAULT_CRL_CONFIG.maxResponseBytes,
                       ({ signal }) => fetcher.fetchCRL(url, { signal })
                   );
+        this.assertRun(run);
         this.options.cache.setCRL(url, response);
 
         return response;
@@ -841,6 +895,8 @@ export class ValidationSession {
      *
      * Structural collection of fetched byte artifacts only; its output
      * never becomes a revocation verdict merely because it is embedded.
+     * While validating, includes only certificates already completed in the
+     * current run. A reset immediately clears this partial export.
      */
     exportLTVData(): {
         certificates: Uint8Array[];
@@ -879,9 +935,11 @@ export class ValidationSession {
     }
 
     /**
-     * Dispose resources and reset state
+     * Reset the queue/results for reuse. An in-flight validateAll rejects with
+     * STATE_ERROR when it resumes and cannot publish into a later run.
      */
     dispose(): void {
+        this.run = null;
         this.certificates = [];
         this.results = [];
         this.state = "initialized";
