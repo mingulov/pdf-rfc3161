@@ -351,9 +351,16 @@ describe("RFC 3161 PDF ByteRange geometry", () => {
         const timestamps = await extractTimestamps(pdf);
         const first = timestamps[0];
         const second = timestamps[1];
-        if (first === undefined || second === undefined) throw new Error("Fixture has too few timestamps");
+        if (first === undefined || second === undefined)
+            throw new Error("Fixture has too few timestamps");
         const tooExpensive: ExtractedTimestamp = {
             ...second,
+            verified: true,
+            verificationError: "old failure",
+            verificationErrorCode: TimestampErrorCode.TSA_ERROR,
+            certificates: [],
+            crlCount: 99,
+            ocspCount: 98,
             byteRange: [
                 0,
                 MAX_BATCH_TIMESTAMP_VERIFICATION_BYTES,
@@ -361,15 +368,21 @@ describe("RFC 3161 PDF ByteRange geometry", () => {
                 0,
             ],
         };
+        const alias = Object.freeze({
+            ...tooExpensive,
+            fieldName: "BudgetAlias",
+            info: { ...tooExpensive.info, policy: "1.2.3.99" },
+        });
+        Object.freeze(tooExpensive);
         const verifyCms = vi.spyOn(tokenValidation, "verifyTimestampCmsSignature");
 
         try {
-            const verified = await verifyTimestampsWithSharedIndex(
-                [first, tooExpensive],
-                { pdf, strictESSValidation: true }
-            );
+            const verified = await verifyTimestampsWithSharedIndex([first, tooExpensive, alias], {
+                pdf,
+                strictESSValidation: true,
+            });
 
-            expect(verified).toHaveLength(2);
+            expect(verified).toHaveLength(3);
             expect(verified[0]).toMatchObject({ fieldName: first.fieldName, verified: true });
             expect(verified[1]).toMatchObject({
                 fieldName: second.fieldName,
@@ -377,6 +390,24 @@ describe("RFC 3161 PDF ByteRange geometry", () => {
                 verificationError: "Timestamp verification work budget exhausted",
                 verificationErrorCode: TimestampErrorCode.VERIFICATION_FAILED,
             });
+            expect(verified[2]).toMatchObject({
+                fieldName: "BudgetAlias",
+                verified: false,
+                verificationError: "Timestamp verification work budget exhausted",
+                verificationErrorCode: TimestampErrorCode.VERIFICATION_FAILED,
+            });
+            for (const [index, input] of [tooExpensive, alias].entries()) {
+                const result = verified[index + 1];
+                expect(result?.info).toBe(input.info);
+                expect(result?.token).toBe(input.token);
+                expect(result?.contentsValueBytes).toBe(input.contentsValueBytes);
+                expect(result?.contentsObject).toBe(input.contentsObject);
+                for (const key of ["certificates", "crlCount", "ocspCount"]) {
+                    expect(Object.hasOwn(result ?? {}, key)).toBe(false);
+                }
+                expect(input.verificationError).toBe("old failure");
+                expect(input.crlCount).toBe(99);
+            }
             // The second distinct value is refused before its geometry check,
             // PDF slice/hash, or CMS parse. The first one is the sole CMS run.
             expect(verifyCms).toHaveBeenCalledTimes(1);

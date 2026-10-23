@@ -7,7 +7,11 @@ import {
     PDFString,
 } from "pdf-lib-incremental-save";
 import * as pkijs from "pkijs";
-import { extractTimestamps, verifyPdfTimestamps } from "../../../core/src/pdf/extract.js";
+import {
+    extractTimestamps,
+    verifyPdfTimestamps,
+    verifyTimestampsWithSharedIndex,
+} from "../../../core/src/pdf/extract.js";
 import { PdfSignatureOccurrenceIndex } from "../../../core/src/pdf/signature-occurrence-index.js";
 import * as pkiUtils from "../../../core/src/pki/pki-utils.js";
 import { createTimestampRequest } from "../../../core/src/tsa/index.js";
@@ -822,6 +826,105 @@ describe("lexical signature /Contents occurrence binding", () => {
         for (const result of verified) {
             expect(result.verified).toBe(false);
             expect(result.verificationErrorCode).toBe(TimestampErrorCode.INVALID_ARGUMENT);
+        }
+    });
+
+    it.each([true, false])(
+        "replaces polluted shared-value verdicts with current evidence (trusted=%s)",
+        async (trusted: boolean) => {
+            const pdf = await manyFieldsSharingOneSignaturePdf(2, true);
+            const discovered = await extractTimestamps(pdf);
+            const inputs = discovered.map((timestamp, index) =>
+                Object.freeze({
+                    ...timestamp,
+                    info: Object.freeze({ ...timestamp.info, policy: `1.2.3.99.${String(index)}` }),
+                    verified: true,
+                    verificationError: "old failure",
+                    verificationErrorCode: TimestampErrorCode.TSA_ERROR,
+                    certificates: [],
+                    crlCount: 99,
+                    ocspCount: 98,
+                })
+            );
+            const store: TrustStore = {
+                addCertificate: () => undefined,
+                verifyChain: () => Promise.resolve(trusted),
+            };
+
+            const results = await verifyTimestampsWithSharedIndex(inputs, {
+                pdf,
+                trustStore: store,
+            });
+            expect(results.map((result) => result.fieldName)).toEqual(["Shared0", "Shared1"]);
+            for (const [index, result] of results.entries()) {
+                const input = inputs[index];
+                if (input === undefined) throw new Error("Missing shared input");
+                expect(result).not.toBe(input);
+                expect(result.verified).toBe(trusted);
+                expect(result.info.policy).toBe("1.2.3.4.5");
+                expect(result.certificates).toHaveLength(1);
+                if (trusted) {
+                    expect(Object.hasOwn(result, "verificationError")).toBe(false);
+                    expect(Object.hasOwn(result, "verificationErrorCode")).toBe(false);
+                    expect(result.crlCount).toBe(0);
+                    expect(result.ocspCount).toBe(0);
+                } else {
+                    expect(result.verificationError).toBe("Certificate chain not trusted");
+                    expect(result.verificationErrorCode).toBe(
+                        TimestampErrorCode.VERIFICATION_FAILED
+                    );
+                    expect(Object.hasOwn(result, "crlCount")).toBe(false);
+                    expect(Object.hasOwn(result, "ocspCount")).toBe(false);
+                }
+                for (const key of [
+                    "token",
+                    "contentsValueBytes",
+                    "contentsObject",
+                    "contentsDirectValue",
+                    "byteRange",
+                    "coversWholeDocument",
+                    "reason",
+                    "location",
+                    "contactInfo",
+                    "m",
+                ] as const) {
+                    expect(result[key]).toBe(input[key]);
+                }
+                expect(input.info.policy).toBe(`1.2.3.99.${String(index)}`);
+                expect(input.verificationError).toBe("old failure");
+                expect(input.crlCount).toBe(99);
+                expect(input.ocspCount).toBe(98);
+            }
+            expect(results[0]?.info).not.toBe(results[1]?.info);
+        }
+    );
+
+    it("retains each alias's unverified input info when shared token parsing fails", async () => {
+        const pdf = await manyFieldsSharingOneSignaturePdf(2);
+        const successful = await verifyPdfTimestamps(pdf);
+        const inputs = successful.map((timestamp, index) =>
+            Object.freeze({
+                ...timestamp,
+                token: new Uint8Array([0x30, 0x01]),
+                info: Object.freeze({ ...timestamp.info, policy: `1.2.3.99.${String(index)}` }),
+                verificationError: "old failure",
+                verificationErrorCode: TimestampErrorCode.TSA_ERROR,
+            })
+        );
+
+        const results = await verifyTimestampsWithSharedIndex(inputs, { pdf });
+        expect(results).toHaveLength(2);
+        for (const [index, result] of results.entries()) {
+            expect(result.verified).toBe(false);
+            expect(result.verificationError).not.toBe("old failure");
+            expect(result.verificationErrorCode).toBe(TimestampErrorCode.INVALID_RESPONSE);
+            expect(result.info).toBe(inputs[index]?.info);
+            expect(result.fieldName).toBe(`Shared${String(index)}`);
+            for (const key of ["certificates", "crlCount", "ocspCount"]) {
+                expect(Object.hasOwn(result, key)).toBe(false);
+            }
+            expect(inputs[index]?.verified).toBe(true);
+            expect(inputs[index]?.certificates).toHaveLength(1);
         }
     });
 
