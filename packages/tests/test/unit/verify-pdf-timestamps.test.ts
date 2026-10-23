@@ -9,7 +9,11 @@ import {
     PDFString,
 } from "pdf-lib-incremental-save";
 import { timestampPdf } from "pdf-rfc3161";
-import { extractTimestamps, verifyPdfTimestamps } from "../../../core/src/pdf/extract.js";
+import {
+    extractTimestamps,
+    verifyPdfTimestamps,
+    verifyTimestamp,
+} from "../../../core/src/pdf/extract.js";
 import { preparePdfForTimestamp } from "../../../core/src/pdf/prepare.js";
 import { TimestampError, TimestampErrorCode } from "../../../core/src/types.js";
 import { createRFC3161TokenFixture } from "../fixtures/rfc3161-token.js";
@@ -418,4 +422,69 @@ describe("earlier signature downstream verification (T10 C04)", () => {
             );
         }
     );
+
+    it("re-verifies the returned result against changed covered bytes and the original PDF", async () => {
+        stubTsaFetch();
+        const { pdf } = await timestampPdf({
+            pdf: await makeInput(false),
+            tsa: { url: "https://tsa.example.test", retry: 0 },
+            enableLTV: false,
+        });
+        const [original] = await verifyPdfTimestamps(pdf);
+        if (original === undefined) throw new Error("Fixture has no timestamp");
+        Object.freeze(original);
+        const changed = new Uint8Array(pdf);
+        changed[10] = (changed[10] ?? 0) ^ 0xff;
+
+        const failed = Object.freeze(await verifyTimestamp(original, { pdf: changed }));
+        expect(failed.verified).toBe(false);
+        expect(failed.verificationError).toContain("Document hash mismatch");
+        expect(failed.verificationErrorCode).toBe(TimestampErrorCode.VERIFICATION_FAILED);
+        expect(failed.certificates).toHaveLength(1);
+        expect(Object.hasOwn(failed, "crlCount")).toBe(false);
+        expect(Object.hasOwn(failed, "ocspCount")).toBe(false);
+
+        const restored = await verifyTimestamp(failed, { pdf });
+        expect(restored.verified).toBe(true);
+        expect(Object.hasOwn(restored, "verificationError")).toBe(false);
+        expect(Object.hasOwn(restored, "verificationErrorCode")).toBe(false);
+        expect(restored.crlCount).toBe(0);
+        expect(restored.ocspCount).toBe(0);
+        expect(restored.token).toBe(original.token);
+        expect(restored.contentsValueBytes).toBe(original.contentsValueBytes);
+        expect(restored.contentsObject).toBe(original.contentsObject);
+        expect(restored.byteRange).toBe(original.byteRange);
+        expect(original.verified).toBe(true);
+        expect(Object.hasOwn(original, "verificationError")).toBe(false);
+        expect(failed.verified).toBe(false);
+    });
+
+    it("clears prior evidence when the next attempt cannot build its signature index", async () => {
+        stubTsaFetch();
+        const { pdf } = await timestampPdf({
+            pdf: await makeInput(false),
+            tsa: { url: "https://tsa.example.test", retry: 0 },
+            enableLTV: false,
+        });
+        const [original] = await verifyPdfTimestamps(pdf);
+        if (original === undefined) throw new Error("Fixture has no timestamp");
+        Object.freeze(original);
+        // The real lexical scanner refuses an object containing too many
+        // retained array entries before geometry/hash/CMS verification.
+        const oversizedObject = new TextEncoder().encode(
+            `1 0 obj\n[${"0 ".repeat(100_001)}]\nendobj\n`
+        );
+
+        const failed = await verifyTimestamp(original, { pdf: oversizedObject });
+        expect(failed.verified).toBe(false);
+        expect(failed.verificationError).toContain("retained structure limit");
+        expect(failed.verificationErrorCode).toBe(TimestampErrorCode.VERIFICATION_FAILED);
+        expect(failed.info.policy).toBe(original.info.policy);
+        expect(failed.info).not.toBe(original.info);
+        for (const key of ["certificates", "crlCount", "ocspCount"]) {
+            expect(Object.hasOwn(failed, key)).toBe(false);
+        }
+        expect(original.verified).toBe(true);
+        expect(original.certificates).toHaveLength(1);
+    });
 });

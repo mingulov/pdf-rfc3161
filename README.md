@@ -355,6 +355,16 @@ Returns an array of `ExtractedTimestamp` objects from the PDF.
 
 Verifies the cryptographic signature of an extracted timestamp.
 
+Each call returns a fresh result without mutating its input, so a returned result can be
+verified again after changing the PDF or verification policy. `verified`, error fields,
+certificates, and CRL/OCSP counts describe only the current attempt. A successful result
+has no `verificationError` or `verificationErrorCode` keys. Failures before certificate
+selection have no certificate/count evidence; explicit later failures may retain the
+certificates selected in that attempt for inspection. Counts are populated on success.
+After strict token parsing succeeds, `info` describes the current token even if a later
+check fails. If parsing fails, the required `info` field retains unverified input/discovery
+metadata and must not be treated as verified evidence.
+
 Options:
 
 | Name                        | Type                 | Required | Description                                                                                           |

@@ -783,64 +783,16 @@ async function discoverTimestamps(
     return { timestamps, malformedFieldNames, occurrenceIndex };
 }
 
-/**
- * Verifies an extracted timestamp's cryptographic signature and trust
- * properties.
- *
- * The verification runs in order:
- *   1. The raw CMS token is parsed strictly and its signer is selected by
- *      the original issuer/serial or SubjectKeyIdentifier SID.
- *   2. (optional, when `options.pdf` is supplied) The document ByteRange
- *      hash matches the parsed messageImprint.
- *   3. The shared CMS verifier checks signed attributes, content digest, and
- *      signature math with the SID-selected certificate.
- *   4. (optional, when `options.trustStore` is supplied) The caller's trust
- *      policy validates that signer's certificate chain. No default trust is
- *      assumed by this function.
- *   5. (enabled by default) The selected certificate has one
- *      critical EKU whose sole value is id-kp-timeStamping.
- *   6. (enabled by default) The selected certificate is valid at
- *      the token's generation time.
- *   7. (opt-in) Complete signed ESS v1/v2 bindings
- *      match the selected certificate.
- *
- * @param timestamp - The {@link ExtractedTimestamp} to verify.
- * @param options - Optional {@link VerificationOptions}.
- * @returns The same `timestamp` object with `verified` and possibly
- *   `verificationError` and `certificates` populated.
- *
- * @example
- * Basic verify (CMS signature and the default RFC 3161 profile checks; no
- * trust policy is implied):
- * ```typescript
- * const verified = await verifyTimestamp(extracted);
- * if (!verified.verified) throw new Error(verified.verificationError);
- * ```
- *
- * @example
- * Verification with chain validation and opt-in complete ESS binding checks:
- * ```typescript
- * // Since 0.2.0, requireTimestampingEKU and requireCertValidAtGenTime
- * // default to `true`. The only remaining opt-in is strictESSValidation.
- * const verified = await verifyTimestamp(extracted, {
- *     trustStore: myTSARoots,
- *     pdf: originalPdfBytes,
- *     strictESSValidation: true,
- * });
- * ```
- *
- * @example
- * Caller-policy opt-outs for a token whose TSA certificate lacks the
- * id-kp-timeStamping EKU or was outside its validity window at `genTime`:
- * ```typescript
- * const verified = await verifyTimestamp(extracted, {
- *     trustStore: myTSARoots,
- *     pdf: originalPdfBytes,
- *     requireTimestampingEKU: false,
- *     requireCertValidAtGenTime: false,
- * });
- * ```
- */
+function freshVerdict(timestamp: ExtractedTimestamp): ExtractedTimestamp {
+    const result = { ...timestamp, verified: false };
+    delete result.verificationError;
+    delete result.verificationErrorCode;
+    delete result.certificates;
+    delete result.crlCount;
+    delete result.ocspCount;
+    return result;
+}
+
 /**
  * Builds a `verified: false` result that always carries the adopted
  * machine-readable `verificationErrorCode`. `certificates` stays absent
@@ -853,21 +805,30 @@ function failVerify(
     certificates?: pkijs.Certificate[]
 ): ExtractedTimestamp {
     return {
-        ...timestamp,
-        verified: false,
+        ...freshVerdict(timestamp),
         verificationError,
         verificationErrorCode,
         ...(certificates !== undefined && { certificates }),
     };
 }
 
+// Private batch bookkeeping: parse failures must preserve each alias's own
+// unverified discovery info. Never attach this marker to a public result.
+interface VerificationAttempt {
+    info?: TimestampInfo;
+}
+
 async function verifyTimestampWithIndex(
     timestamp: ExtractedTimestamp,
     options: VerificationOptions = {},
-    suppliedOccurrenceIndex?: PdfSignatureOccurrenceIndex
+    suppliedOccurrenceIndex?: PdfSignatureOccurrenceIndex,
+    attempt?: VerificationAttempt
 ): Promise<ExtractedTimestamp> {
+    timestamp = freshVerdict(timestamp);
     try {
         const parsed = parseStrictTimestampToken(timestamp.token);
+        timestamp.info = parsed.info;
+        if (attempt !== undefined) attempt.info = parsed.info;
         const certificates = getEmbeddedCertificates(parsed.signedData);
         const signingCertificate = selectSignerCertificate(parsed.signerInfo, certificates);
         const crlCount = parsed.signedData.crls?.length ?? 0;
@@ -1021,7 +982,6 @@ async function verifyTimestampWithIndex(
 
         return {
             ...timestamp,
-            info: parsed.info,
             verified: true,
             certificates,
             crlCount,
@@ -1037,9 +997,66 @@ async function verifyTimestampWithIndex(
 }
 
 /**
- * Verifies an extracted RFC 3161 timestamp. When PDF bytes are supplied, the
- * selected /ByteRange is bound to the lexical occurrence of that signature's
- * /Contents token before its message imprint is checked.
+ * Verifies an extracted timestamp's cryptographic signature and trust
+ * properties. When PDF bytes are supplied, the selected /ByteRange is bound
+ * to the lexical occurrence of that signature's /Contents token before its
+ * message imprint is checked.
+ *
+ * The verification runs in order:
+ *   1. The raw CMS token is parsed strictly and its signer is selected by
+ *      the original issuer/serial or SubjectKeyIdentifier SID.
+ *   2. (optional, when `options.pdf` is supplied) The document ByteRange
+ *      hash matches the parsed messageImprint.
+ *   3. The shared CMS verifier checks signed attributes, content digest, and
+ *      signature math with the SID-selected certificate.
+ *   4. (optional, when `options.trustStore` is supplied) The caller's trust
+ *      policy validates that signer's certificate chain. No default trust is
+ *      assumed by this function.
+ *   5. (enabled by default) The selected certificate has one
+ *      critical EKU whose sole value is id-kp-timeStamping.
+ *   6. (enabled by default) The selected certificate is valid at
+ *      the token's generation time.
+ *   7. (opt-in) Complete signed ESS v1/v2 bindings
+ *      match the selected certificate.
+ *
+ * @param timestamp - The {@link ExtractedTimestamp} to verify.
+ * @param options - Optional {@link VerificationOptions}.
+ * @returns A fresh result with verdict fields from this attempt only. The
+ *   input is unchanged. After strict token parsing, `info` describes the
+ *   current token even if a later check fails; a parse failure retains the
+ *   unverified input/discovery `info` required by `ExtractedTimestamp`.
+ *
+ * @example
+ * Basic verify (CMS signature and the default RFC 3161 profile checks; no
+ * trust policy is implied):
+ * ```typescript
+ * const verified = await verifyTimestamp(extracted);
+ * if (!verified.verified) throw new Error(verified.verificationError);
+ * ```
+ *
+ * @example
+ * Verification with chain validation and opt-in complete ESS binding checks:
+ * ```typescript
+ * // Since 0.2.0, requireTimestampingEKU and requireCertValidAtGenTime
+ * // default to `true`. The only remaining opt-in is strictESSValidation.
+ * const verified = await verifyTimestamp(extracted, {
+ *     trustStore: myTSARoots,
+ *     pdf: originalPdfBytes,
+ *     strictESSValidation: true,
+ * });
+ * ```
+ *
+ * @example
+ * Caller-policy opt-outs for a token whose TSA certificate lacks the
+ * id-kp-timeStamping EKU or was outside its validity window at `genTime`:
+ * ```typescript
+ * const verified = await verifyTimestamp(extracted, {
+ *     trustStore: myTSARoots,
+ *     pdf: originalPdfBytes,
+ *     requireTimestampingEKU: false,
+ *     requireCertValidAtGenTime: false,
+ * });
+ * ```
  */
 export async function verifyTimestamp(
     timestamp: ExtractedTimestamp,
@@ -1088,14 +1105,15 @@ function verificationWorkBudgetFailure(timestamp: ExtractedTimestamp): Extracted
 
 function cloneSharedVerification(
     timestamp: ExtractedTimestamp,
-    shared: ExtractedTimestamp
+    shared: ExtractedTimestamp,
+    parsedInfo?: TimestampInfo
 ): ExtractedTimestamp {
     const result: ExtractedTimestamp = {
-        ...timestamp,
+        ...freshVerdict(timestamp),
         verified: shared.verified,
     };
+    if (parsedInfo !== undefined) result.info = cloneTimestampInfo(parsedInfo);
     if (shared.verified) {
-        result.info = cloneTimestampInfo(shared.info);
         result.crlCount = shared.crlCount;
         result.ocspCount = shared.ocspCount;
     }
@@ -1132,14 +1150,14 @@ export async function verifyTimestampsWithSharedIndex(
 ): Promise<ExtractedTimestamp[]> {
     // Freeze the call-time instant before the first per-value await.
     const frozen = freezeValidationTime(options);
-    const verifiedValues = new Map<string, ExtractedTimestamp>();
+    const verifiedValues = new Map<string, VerificationAttempt & { result: ExtractedTimestamp }>();
     const results: ExtractedTimestamp[] = [];
     let coveredBytesReserved = 0;
     for (const timestamp of timestamps) {
         const key = verificationCacheKey(timestamp);
         const shared = key === undefined ? undefined : verifiedValues.get(key);
         if (shared !== undefined) {
-            results.push(cloneSharedVerification(timestamp, shared));
+            results.push(cloneSharedVerification(timestamp, shared.result, shared.info));
             continue;
         }
 
@@ -1153,7 +1171,7 @@ export async function verifyTimestampsWithSharedIndex(
             coveredBytes > MAX_BATCH_TIMESTAMP_VERIFICATION_BYTES - coveredBytesReserved
         ) {
             const exhausted = verificationWorkBudgetFailure(timestamp);
-            if (key !== undefined) verifiedValues.set(key, exhausted);
+            if (key !== undefined) verifiedValues.set(key, { result: exhausted });
             results.push(exhausted);
             continue;
         }
@@ -1162,8 +1180,14 @@ export async function verifyTimestampsWithSharedIndex(
         // Sequential processing gives untrusted PDFs a fixed peak of one CMS
         // parse/signature verification. The cache avoids repeating that work
         // when several AcroForm fields inherit the same selected /V value.
-        const verified = await verifyTimestampWithIndex(timestamp, frozen, suppliedOccurrenceIndex);
-        if (key !== undefined) verifiedValues.set(key, verified);
+        const attempt: VerificationAttempt = {};
+        const verified = await verifyTimestampWithIndex(
+            timestamp,
+            frozen,
+            suppliedOccurrenceIndex,
+            attempt
+        );
+        if (key !== undefined) verifiedValues.set(key, { result: verified, ...attempt });
         results.push(verified);
     }
     return results;
