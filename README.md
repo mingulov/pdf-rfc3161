@@ -488,7 +488,7 @@ const result = await timestampPdf({
 Collection is best-effort: failures never fail signing. The one-call
 result carries them in `ltvErrors` (present only when collection ran and
 reported errors), `TimestampSession.getLTVErrors()` returns a copy of the
-latest embed's diagnostics (reset on every new embed and on dispose), and
+latest admitted embed's diagnostics (reset when that embed starts and on dispose), and
 `archiveTimestamp` combines its own collection diagnostics with the final
 timestamp's. Caller `revocationData` is silently ignored when `enableLTV`
 is `false`.
@@ -517,6 +517,25 @@ The session rejects a malformed, ambiguous, unbound, or cryptographically
 invalid response before writing the PDF. A `certReq=false` manual response
 requires external signer-certificate candidates through the session validation
 options; the one-call `timestampPdf` API rejects that shape.
+
+Await each session operation before starting another. Overlapping
+`createTimestampRequest()` or `embedTimestampToken()` calls reject with
+`STATE_ERROR`; `setSignatureSize()` throws the same error while either is
+pending. Resizing an idle session invalidates its previous request: generate
+a fresh request and obtain its response before embedding. Separate sessions
+can run concurrently.
+
+`TimestampSession.dispose()` is synchronous, idempotent and permanent. It
+clears held data and diagnostics; pending operations reject with `STATE_ERROR`
+when they resume, including when their dependency rejects. `signatureSize`
+remains readable after disposal.
+
+`ValidationSession` (from `pdf-rfc3161/advanced`) retains its reset/reuse
+behavior: `dispose()` clears the queue and results so a new run can start
+immediately. An older pending `validateAll()` rejects with `STATE_ERROR` and
+cannot change the new run's results or cache. During validation,
+`exportLTVData()` includes only certificates already completed in the current
+run; reset clears that partial export. `getResults()` still requires completion.
 
 **RFC Compliance:**
 
