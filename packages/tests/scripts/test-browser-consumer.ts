@@ -375,7 +375,6 @@ async function createTrustTargetMaterial(): Promise<{
     };
 }
 
-
 async function craftedResponse(
     body: Uint8Array,
     buildOptions: (parsed: ParsedTsq) => RFC3161TokenFixtureOptions
@@ -1760,15 +1759,14 @@ function exportEnginePdfs(
 }
 
 /**
- * WebKit reports CORS-blocked fetches as pageerror events ("Fetch API
- * cannot load ... due to access control checks") while Chromium and
- * Firefox only log them to the console. A denial message is expected
- * only for the two deliberately CORS-denied endpoints; the caller
- * additionally asserts exact counts against server-side observations,
- * so an extra or missing denial still fails the gate.
+ * WebKit logs each CORS-blocked fetch once as "Fetch API cannot load
+ * <url> due to access control checks". Playwright reported that as a
+ * pageerror up to 1.65 and reports it as a console error since 1.66.
+ * Only the two deliberately CORS-denied endpoints may appear; the caller
+ * also asserts exact counts against server-side observations, so an
+ * extra or missing denial still fails the gate.
  */
 function isExpectedCorsDenial(message: string): boolean {
-    if (!message.includes("due to access control checks")) return false;
     const deniedTsa = message.includes(TSA_HOST) && message.includes("/tsa-no-cors");
     const deniedOcsp = message.includes(OCSP_HOST) && message.includes("/ocsp");
     return (deniedTsa || deniedOcsp) && !(deniedTsa && deniedOcsp);
@@ -1885,6 +1883,13 @@ async function runEngine(engine: EngineName, shared: SharedGate): Promise<Engine
         page.on("pageerror", (error) => {
             pageErrors.push(String(error));
         });
+        const corsDenials: string[] = [];
+        page.on("console", (message) => {
+            const text = message.text();
+            if (message.type() === "error" && text.includes("due to access control checks")) {
+                corsDenials.push(text);
+            }
+        });
         // Passive observation only: active route interception would bypass
         // the browser's native CORS preflight dispatch, and this gate
         // requires real enforcement. Unexpected hosts fail the gate below.
@@ -1953,23 +1958,21 @@ async function runEngine(engine: EngineName, shared: SharedGate): Promise<Engine
             RUNNER_DEADLINE_MS,
             `browser journeys (${engine})`
         );
-        const unexpectedPageErrors = pageErrors.filter((message) => !isExpectedCorsDenial(message));
-        assert.deepEqual(unexpectedPageErrors, [], "page must report no unexpected page errors");
+        assert.deepEqual(pageErrors, [], "page must report no page errors");
         if (engine === "webkit") {
-            const denials = pageErrors.filter((message) => isExpectedCorsDenial(message));
-            const tsaDenials = denials.filter((message) => message.includes("/tsa-no-cors"));
-            const ocspDenials = denials.filter((message) => message.includes("/ocsp"));
+            const unexpectedDenials = corsDenials.filter((text) => !isExpectedCorsDenial(text));
+            assert.deepEqual(
+                unexpectedDenials,
+                [],
+                "only the CORS-denied endpoints may be blocked"
+            );
+            const tsaDenials = corsDenials.filter((text) => text.includes("/tsa-no-cors"));
+            const ocspDenials = corsDenials.filter((text) => text.includes("/ocsp"));
             assert.equal(tsaDenials.length, 1, "WebKit must surface the denied-TSA fetch once");
             assert.equal(
                 ocspDenials.length,
                 world.ocspHits.length,
                 "WebKit must surface one denial per blocked OCSP attempt"
-            );
-        } else {
-            assert.deepEqual(
-                pageErrors,
-                [],
-                "non-WebKit engines must not surface fetch denials as page errors"
             );
         }
         const allowedHosts = new Set(["127.0.0.1", TSA_HOST, OCSP_HOST]);
