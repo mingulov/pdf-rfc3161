@@ -2,7 +2,7 @@ import {
     PDFArray,
     decodePDFRawStream,
     PDFDict,
-    PDFDocument,
+    type PDFDocument,
     PDFHexString,
     PDFName,
     PDFObject,
@@ -20,6 +20,7 @@ import {
     restoreLargestObjectNumber,
 } from "./internals.js";
 import { collectAcroFormFields } from "./field-traversal.js";
+import { loadPdfDocument } from "./load.js";
 
 export interface ValidationStoreUpdate {
     validationData?: LTVData;
@@ -598,8 +599,7 @@ export async function updateValidationStore(
     options?: ExtractOptions
 ): Promise<Uint8Array> {
     try {
-        const pdfDoc = await PDFDocument.load(pdfBytes, {
-            updateMetadata: false,
+        const pdfDoc = await loadPdfDocument(pdfBytes, {
             ignoreEncryption: options?.ignoreEncryption ?? false,
         });
         const context = pdfDoc.context;
