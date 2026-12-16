@@ -1,6 +1,6 @@
 import * as pkijs from "pkijs";
 import {
-    PDFDocument,
+    type PDFDocument,
     PDFDict,
     PDFName,
     PDFArray,
@@ -21,6 +21,7 @@ import { snapshotDateMs } from "../utils/date.js";
 import { MAX_BATCH_TIMESTAMP_VERIFICATION_BYTES, assertPdfWithinSize } from "../constants.js";
 import { ensureWebCrypto } from "../utils/web-crypto.js";
 import { parsePdfDate } from "../utils/pdf-date.js";
+import { loadPdfDocument } from "./load.js";
 import { getLogger } from "../utils/logger.js";
 import {
     parseTimestampToken as extractTimestampInfo,
@@ -607,8 +608,7 @@ async function discoverTimestamps(
     assertPdfWithinSize(pdfBytes, options?.maxSize);
     let pdfDoc;
     try {
-        pdfDoc = await PDFDocument.load(pdfBytes, {
-            updateMetadata: false,
+        pdfDoc = await loadPdfDocument(pdfBytes, {
             ignoreEncryption: options?.ignoreEncryption ?? false,
         });
     } catch (error) {

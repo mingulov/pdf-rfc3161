@@ -1,5 +1,5 @@
 import {
-    PDFDocument,
+    type PDFDocument,
     PDFDict,
     PDFInvalidObject,
     PDFName,
@@ -18,6 +18,7 @@ import {
 } from "../constants.js";
 import { TimestampError, TimestampErrorCode } from "../types.js";
 import { MAX_FIELD_HIERARCHY_DEPTH, MAX_FIELD_HIERARCHY_NODES } from "./field-traversal.js";
+import { loadPdfDocument } from "./load.js";
 import {
     applyLastRevisionXrefFormat,
     assertIncrementalWriterHeadroom,
@@ -383,8 +384,7 @@ export async function preparePdfForTimestamp(
     // errors, but callers of this API receive TimestampError failure codes.
     let sigPdfDoc: PDFDocument;
     try {
-        sigPdfDoc = await PDFDocument.load(pdfBytes, {
-            updateMetadata: false,
+        sigPdfDoc = await loadPdfDocument(pdfBytes, {
             ignoreEncryption: options.ignoreEncryption ?? false,
         });
     } catch (error) {

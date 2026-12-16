@@ -1,6 +1,6 @@
 import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
-import { PDFDocument, PDFName, PDFArray, PDFRef, PDFDict } from "pdf-lib-incremental-save";
+import { PDFName, PDFArray, PDFRef, PDFDict } from "pdf-lib-incremental-save";
 import { TimestampError, TimestampErrorCode, type ExtractOptions } from "../types.js";
 import {
     getOCSPURI,
@@ -21,6 +21,7 @@ import { OperationBudget } from "../utils/operation-budget.js";
 import type { OperationBudgetLimits } from "../utils/operation-budget.js";
 import type { RevocationFetchContext } from "../pki/validation-types.js";
 import { DEFAULT_CERT_CONFIG, DEFAULT_CRL_CONFIG, DEFAULT_OCSP_CONFIG } from "../constants.js";
+import { loadPdfDocument } from "./load.js";
 import { updateValidationStore } from "./validation-store.js";
 
 /**
@@ -525,8 +526,7 @@ export async function getDSSInfo(
     options?: ExtractOptions
 ): Promise<{ certs: number; crls: number; ocsps: number } | null> {
     try {
-        const pdfDoc = await PDFDocument.load(pdfBytes, {
-            updateMetadata: false,
+        const pdfDoc = await loadPdfDocument(pdfBytes, {
             ignoreEncryption: options?.ignoreEncryption ?? false,
         });
         const catalog = pdfDoc.catalog;
