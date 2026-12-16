@@ -2,6 +2,20 @@
 
 This document covers breaking changes between major releases of `pdf-rfc3161`.
 
+## 0.4.0 -> 0.4.1
+
+No API was added or removed. Two error cases are new:
+
+- Await each `TimestampSession` operation before starting the next one.
+  Overlapping `createTimestampRequest()` or `embedTimestampToken()` calls on
+  one session, and `setSignatureSize()` while either is pending, now fail with
+  `STATE_ERROR`. So does work that is still pending when the session is
+  disposed. After resizing a session, create a new request before embedding.
+  Separate sessions can still run concurrently.
+- A malformed PDF that makes the parser read the same bytes excessively now
+  fails with `PDF_ERROR` instead of hanging or blocking for seconds. A few such files
+  previously loaded, slowly; they are now rejected.
+
 ## 0.3.0 -> 0.4.0
 
 The minimum supported Node.js version is now **22.18.0**. Node.js 22.12 through

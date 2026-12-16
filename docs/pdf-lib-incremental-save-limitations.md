@@ -237,6 +237,24 @@ physical object, stream, or allocation decisions made during loading. Parser har
 an authoritative active-revision model, and any replacement-loader work are future work
 separate from these mutation-time guards.
 
+## Project-owned parser work budget
+
+`packages/core/src/pdf/load.ts` is the only place core loads a PDF. The official parser can
+read the same bytes a quadratic number of times, or forever. It retries an unbounded
+object-header lookahead at every byte of junk between objects, resumes at the first `endobj`
+after a failed object even when that attempt read to the end of the file, and seeks backwards
+for a negative stream `/Length`. It can only read a byte again after a `moveTo` seek, so the
+loader overrides `moveTo` on its own parser instance, never on the shared prototype, and
+counts the bytes read between seeks. A load may read 16 MiB plus 32 times the input size;
+exceeding that fails with `PDF_ERROR`. One ordinary pass, including keyword probes, reads
+about six times the input size.
+
+This bounds reads of the file bytes only. It does not limit decompression, the separate
+parsers for object-stream and XRef-stream contents, or memory use. The override depends on
+private members of the exactly pinned `pdf-lib-incremental-save@1.17.4`; recheck it when
+changing that pin. `pdf-parser-work-budget.test.ts` covers the known malformed shapes and the
+junk that must still load.
+
 ## Project-owned timestamp occurrence boundary
 
 Timestamp extraction adds a separate, deliberately narrow post-load check in

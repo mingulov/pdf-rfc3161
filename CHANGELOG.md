@@ -7,24 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
 
-## [0.4.1] - 2026-11-21
+## [0.4.1] - 2026-12-16
+
+### Security
+
+- Malformed PDFs can no longer hang or block the dependency PDF parser.
+  Previously a 130-byte file with a negative stream `/Length` looped
+  forever, and a 64 KB file with a long run of digits, spaces or comments
+  between objects, or many unterminated strings or streams, blocked the
+  event loop for up to about 25 seconds. Total parser reads of the file
+  now have a budget of 16 MiB plus 32 times the input size; exceeding it
+  fails with `PDF_ERROR`. This covers extraction, verification,
+  preparation, archive renewal and DSS updates. Versions up to 0.4.0 are
+  affected. It is not a sandbox: see
+  docs/pdf-lib-incremental-save-limitations.md.
+
+### Fixed
+
+- `TimestampSession` keeps its state consistent across asynchronous calls.
+  Overlapping `createTimestampRequest()` / `embedTimestampToken()` calls on
+  one session, and `setSignatureSize()` while either is pending, now fail
+  with `STATE_ERROR` instead of interleaving. Pending work on a disposed
+  session rejects instead of completing. Resizing a session invalidates its
+  previous request. See MIGRATION.md.
+- `ValidationSession` runs are isolated: a validation still pending when the
+  session is disposed and reused cannot change the new run's results or
+  cache.
+- Verification replaces earlier verdicts and evidence on every attempt.
+  Re-verifying a previously returned result no longer carries over a stale
+  error, trust verdict, certificate list or revocation evidence.
+- `ignoreEncryption` is now applied to the DSS update after signing, so
+  `timestampPdf`, `timestampPdfMultiple` and `TimestampSession` no longer
+  fail on encryption-flagged input when LTV is enabled. It remains a
+  diagnostic parser option and does not decrypt documents.
 
 ### Changed
 
-- Supply-chain refresh, no behavior change: asn1js 4.0.0 -> 4.1.0,
-  commander 15.0.0 -> 15.1.0, eslint 10.14.0 -> 10.15.0,
-  typescript-eslint 8.72.1 -> 8.73.0, plus current vite, vitest,
-  Playwright, and demo-only minors; `pnpm outdated` is empty.
-- Toolchain pins: pnpm 12.16.1 -> 12.21.0, uv 0.13.3 -> 0.13.9,
-  Python 3.12.15 -> 3.12.16, pyHanko 0.38.0 -> 0.38.2, Ubuntu
-  snapshot 20261020 -> 20261118 (OpenSSL 3.0.13-0ubuntu3.16 ->
-  3.0.13-0ubuntu3.17); GitHub Actions refreshed (setup-uv v10.4.0,
-  pnpm/action-setup v6.1.1, setup-java v6.3.0, codeql-action
-  v4.39.4).
-- typescript-eslint 8.73 compatibility: the new strict
-  `no-unsafe-class-instance-assignment` rule is satisfied in
-  `rfcs/rfc5544.ts` without behavior change and relaxed for test
-  fixtures alongside the existing `no-unsafe-*` test relaxations.
+- Dependency refresh: asn1js 4.0.0 -> 4.1.0 and commander 15.0.0 ->
+  15.1.0 are the only runtime updates. Development tooling is current
+  (`pnpm outdated` is empty), including pnpm 12.29.0, eslint 10.17.0,
+  typescript-eslint 8.76.0, vite 8.4.4, vitest 5.1.2 and Playwright 1.66.0.
+- Development-only advisories in cross-spawn, tar, semver and minimatch
+  are resolved with pinned overrides; no runtime dependency was affected.
+- Validation tooling: uv 0.13.9, Python 3.12.16, pyHanko 0.38.2, Ubuntu
+  snapshot 20261118 (OpenSSL 3.0.13-0ubuntu3.17), and refreshed GitHub
+  Actions pins.
+- The ESM bundle ceiling moves from 264 to 266 KiB for the fixes above.
 
 ## [0.4.0] - 2026-11-02
 
