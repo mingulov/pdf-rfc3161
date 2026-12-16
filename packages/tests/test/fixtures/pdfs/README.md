@@ -43,3 +43,16 @@ const pdfBytes = new Uint8Array(readFileSync("test/fixtures/pdfs/minimal.pdf"));
 const timestamps = await extractTimestamps(pdfBytes);
 expect(timestamps).toHaveLength(0); // No timestamps in minimal PDF
 ```
+
+## Diagnostic encryption flag
+
+`makeEncryptFlaggedInput()` in `test/utils/timestamp-fixtures.ts` generates an
+ordinary one-page PDF with a registered dictionary assigned to
+`PDFDocument.context.trailerInfo.Encrypt` before saving. Its contents are not
+encrypted. The LTV propagation regressions assert loader default rejection,
+explicit `ignoreEncryption: true` loading and retention of the marker through
+session, one-call, multiple-TSA and archive signing. Every resulting timestamp is
+cryptographically verified against the final PDF bytes, including earlier
+signatures during archive renewal. This fixture proves diagnostic parser option
+propagation only; it does not test valid password encryption, decryption or reader
+interoperability with encrypted documents.

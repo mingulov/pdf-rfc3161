@@ -123,6 +123,8 @@ export interface TimestampOptions {
     };
     /**
      * Whether to ignore PDF encryption when loading the document.
+     * Diagnostic parser opt-in only; does not decrypt password-protected PDFs.
+     * Applies to preparation and any DSS update.
      * @default false
      */
     ignoreEncryption?: boolean;
