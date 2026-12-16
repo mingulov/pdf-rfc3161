@@ -333,7 +333,7 @@ Options:
 | `omitModificationTime`      | `boolean`    | No       | `undefined` and `true` omit `/M`; explicit `false` restores legacy metadata                                                         |
 | `optimizePlaceholder`       | `boolean`    | No       | Optimize signature size (default: false)                                                                                            |
 | `rejectOnRevocationWarning` | `boolean`    | No       | Deprecated no-op retained for source compatibility; TSA statuses 4/5 are always fatal                                               |
-| `ignoreEncryption`          | `boolean`    | No       | Process encrypted PDFs (default: false; recommend leaving false)                                                                    |
+| `ignoreEncryption`          | `boolean`    | No       | Diagnostic parser opt-in for encryption-flagged PDFs across preparation and DSS updates; no password decryption (default: false)      |
 | `revocationData`            | `LTVData`    | No       | Caller-provided candidate material; caller is responsible for trust                                                                 |
 
 Returns a `TimestampResult` with the timestamped PDF, timestamp info, and optional candidate

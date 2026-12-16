@@ -40,6 +40,7 @@ export interface TimestampSessionOptions {
     /**
      * Whether to ignore PDF encryption when loading the document.
      * Forwarded into prepareOptions.ignoreEncryption when set here.
+     * Diagnostic parser opt-in only; does not decrypt password-protected PDFs.
      * @default false
      */
     ignoreEncryption?: boolean;
@@ -265,6 +266,7 @@ export class TimestampSession {
             const prepared = this.prepared;
             const context = this.currentRequestContext;
             const shouldEnableLTV = this.options.enableLTV !== false;
+            const ignoreEncryption = this.currentPrepareOptions.ignoreEncryption;
             const validation = {
                 signerCertificates: validationOptions.signerCertificates?.slice(),
             };
@@ -283,7 +285,7 @@ export class TimestampSession {
                 const completed = await completeLTVData(extractLTVData(token));
                 this.assertOperation(operation);
                 this.ltvErrors = completed.errors;
-                finalPdf = await addDSS(finalPdf, completed.data);
+                finalPdf = await addDSS(finalPdf, completed.data, { ignoreEncryption });
                 this.assertOperation(operation);
             }
             return finalPdf;

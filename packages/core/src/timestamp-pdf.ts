@@ -107,6 +107,8 @@ function capError(size: number): PlaceholderTooSmallError {
 }
 
 export async function timestampPdf(options: TimestampOptions): Promise<TimestampResult> {
+    // Capture preparation fields and parser opt-in before any async probe/retry.
+    const prepareOptions = { ...options };
     const {
         pdf,
         tsa,
@@ -115,7 +117,8 @@ export async function timestampPdf(options: TimestampOptions): Promise<Timestamp
         optimizePlaceholder,
         maxSize,
         revocationData,
-    } = options;
+        ignoreEncryption,
+    } = prepareOptions;
     assertPdfWithinSize(pdf, maxSize);
 
     if (tsa.requestCertificate === false) {
@@ -135,7 +138,10 @@ export async function timestampPdf(options: TimestampOptions): Promise<Timestamp
             // Use session to handle defaults and preparation
             const session = new TimestampSession(pdf, {
                 enableLTV,
-                prepareOptions: { ...options, signatureSize: currentSignatureSize },
+                prepareOptions: {
+                    ...prepareOptions,
+                    signatureSize: currentSignatureSize,
+                },
                 hashAlgorithm: tsa.hashAlgorithm,
             });
 
@@ -163,7 +169,7 @@ export async function timestampPdf(options: TimestampOptions): Promise<Timestamp
             const session = new TimestampSession(pdf, {
                 enableLTV: false, // We handle LTV manually to capture the data for the return value
                 prepareOptions: {
-                    ...options,
+                    ...prepareOptions,
                     signatureSize: currentSignatureSize,
                 },
                 hashAlgorithm: tsa.hashAlgorithm,
@@ -211,7 +217,7 @@ export async function timestampPdf(options: TimestampOptions): Promise<Timestamp
                     ocspResponses: completed.data.ocspResponses,
                 };
 
-                finalPdf = await addDSS(finalPdf, completed.data);
+                finalPdf = await addDSS(finalPdf, completed.data, { ignoreEncryption });
             }
 
             return {
