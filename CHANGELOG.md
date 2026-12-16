@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
 
-## [0.4.1] - 2026-12-16
+## [0.4.1] - 2026-12-17
 
 ### Security
 
