@@ -1,8 +1,8 @@
 name: Fuzz (Jazzer.js pilot)
 
 # T16: locked Jazzer.js 4.0.0 over transpiled unbundled ESM. Corpus replay
-# is REQUIRED on PRs; bounded exploration is OPTIONAL (scheduled + manual,
-# continue-on-error) until broader gating is justified by measured cost.
+# is REQUIRED on PRs; bounded exploration is scheduled + manual only. Its
+# findings fail that run: continue-on-error once hid a real parser hang.
 on:
     push:
         branches: [main]
@@ -74,10 +74,7 @@ jobs:
                   retention-days: 14
 
     explore:
-        name: Bounded exploration (optional)
-        # Optional gate: findings fail the step (and upload artifacts) but never
-        # block the PR. Adopt broader gating only after measured feasibility.
-        continue-on-error: true
+        name: Bounded exploration (scheduled)
         runs-on: ubuntu-24.04
         timeout-minutes: 25
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

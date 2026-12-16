@@ -48,18 +48,18 @@ jobs:
       # RFC 5544 trailing-byte rejection, shared-breaker accessors,
       # allowPrivateUrls plumbing) increases raw size 267933 -> 269523
       # bytes (+1590); gzip level 9 is 58445 -> 58769 (+324, `gzip -9 -n`).
-      # v0.4.1 fixes increase raw size 269564 -> 272226 bytes (+2662); gzip
-      # level 9 is 58781 -> 59504 (+723, `gzip -9 -n`): parser work budget
-      # +883, session operation ownership +1009, fresh verification verdicts
+      # v0.4.1 fixes increase raw size 269564 -> 276406 bytes (+6842); gzip
+      # level 9 is 58781 -> 60588 (+1807, `gzip -9 -n`): parser work budget
+      # +5063, session operation ownership +1009, fresh verification verdicts
       # +538, ignoreEncryption propagation +232.
-      # Keep a hard 266 KiB ceiling; see docs/maintenance-audit-2026-10.md.
+      # Keep a hard 270 KiB ceiling; see docs/maintenance-audit-2026-10.md.
       # Raise only deliberately with measured bundle-diff attribution.
-      - name: Enforce ESM bundle size budget (<= 266 KiB)
+      - name: Enforce ESM bundle size budget (<= 270 KiB)
         run: |
           SIZE=$(stat -c%s packages/core/dist/index.js)
-          MAX=272384
-          echo "ESM main bundle: $SIZE bytes (maximum: $MAX bytes / 266 KiB)"
+          MAX=276480
+          echo "ESM main bundle: $SIZE bytes (maximum: $MAX bytes / 270 KiB)"
           if [ "$SIZE" -gt "$MAX" ]; then
-            echo "::error::ESM bundle exceeds 266 KiB (272384 bytes) budget"
+            echo "::error::ESM bundle exceeds 270 KiB (276480 bytes) budget"
             exit 1
           fi

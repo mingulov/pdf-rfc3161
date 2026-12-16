@@ -1,7 +1,10 @@
+import { deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFCatalog, PDFDocument } from "pdf-lib-incremental-save";
 import { extractTimestamps, TimestampSession } from "pdf-rfc3161";
+import { loadPdfDocument } from "../../../core/src/pdf/load.js";
 import { getDSSInfo } from "../../../core/src/pdf/ltv.js";
+import { preparePdfForTimestamp } from "../../../core/src/pdf/prepare.js";
 import { updateValidationStore } from "../../../core/src/pdf/validation-store.js";
 
 const encoder = new TextEncoder();
@@ -59,6 +62,14 @@ describe("dependency parser work budget", () => {
         await expect(extractTimestamps(malformed(body))).rejects.toMatchObject(BUDGET_ERROR);
     });
 
+    it("rejects an object that ends before it starts without looping first", async () => {
+        const [, loop] = quadraticShapes.find(([name]) => name.includes("negative")) ?? [];
+        const started = performance.now();
+        await expect(extractTimestamps(malformed(loop ?? ""))).rejects.toMatchObject(BUDGET_ERROR);
+        // Spending the whole budget on the loop takes over two seconds.
+        expect(performance.now() - started).toBeLessThan(1_000);
+    });
+
     it("protects timestamp preparation", async () => {
         const session = new TimestampSession(malformed(`x${"0".repeat(SIZE)}`));
         await expect(session.createTimestampRequest()).rejects.toMatchObject(BUDGET_ERROR);
@@ -107,5 +118,148 @@ describe("dependency parser work budget", () => {
             `90 0 obj\n<< /Contents <${"0".repeat(200_000)}> >>\nendobj`
         );
         await expect(extractTimestamps(pdf)).resolves.toEqual([]);
+    });
+});
+
+const PAGES =
+    "2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj\n" +
+    "3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>>\nendobj\n";
+const ONE_PAGE = `1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n${PAGES}`;
+const WITH_DSS = `1 0 obj\n<</Type/Catalog/Pages 2 0 R/DSS 60 0 R>>\nendobj\n${PAGES}`;
+
+function pdfOf(...parts: (string | Uint8Array)[]): Uint8Array {
+    const trailer = "trailer\n<</Root 1 0 R/Size 99>>\nstartxref\n0\n%%EOF\n";
+    return Uint8Array.from(
+        Buffer.concat(
+            ["%PDF-1.7\n", ...parts, trailer].map((part) => Buffer.from(part as string, "latin1"))
+        )
+    );
+}
+
+function streamObject(number: number, dict: string, body: Uint8Array): Buffer {
+    return Buffer.concat([
+        Buffer.from(`${String(number)} 0 obj\n<<${dict}/Length ${String(body.length)}>>\nstream\n`),
+        body,
+        Buffer.from("\nendstream\nendobj\n"),
+    ]);
+}
+
+function objectStream(entries: string, count: number, object: string): Uint8Array {
+    return streamObject(
+        50,
+        `/Type/ObjStm/N ${String(count)}/First ${String(entries.length)}/Filter/FlateDecode`,
+        deflateSync(Buffer.from(entries + object))
+    );
+}
+
+const spaces = (mebibytes: number): Buffer => Buffer.alloc(mebibytes * 1024 * 1024, 0x20);
+
+describe("stream content work budget", () => {
+    it.each([
+        ["/Size", "/Size 100000000000/W[1 1 1]"],
+        ["/Index", "/Size 5/Index[0 100000000000]/W[1 1 1]"],
+        ["/W", "/Size 5/W[1 100000000000 1]"],
+    ])("ignores an absurd XRef stream %s and keeps its trailer", async (_name, dict) => {
+        const xref = streamObject(50, `/Type/XRef/Root 1 0 R${dict}`, Buffer.from("abc"));
+        await expect(extractTimestamps(pdfOf(ONE_PAGE, xref))).resolves.toEqual([]);
+        // Without the classic trailer, /Root can only come from the stream.
+        const { catalog } = await loadPdfDocument(
+            Uint8Array.from(Buffer.concat([Buffer.from(`%PDF-1.7\n${ONE_PAGE}`), xref])),
+            { ignoreEncryption: false }
+        );
+        expect(catalog).toBeInstanceOf(PDFCatalog);
+    });
+
+    it.each([
+        ["one filter", "/FlateDecode", deflateSync(spaces(64))],
+        ["nested filters", "[/FlateDecode/FlateDecode]", deflateSync(deflateSync(spaces(64)))],
+    ])("rejects a decompression bomb through %s", async (_name, filter, body) => {
+        const pdf = pdfOf(
+            ONE_PAGE,
+            streamObject(50, `/Type/ObjStm/N 0/First 0/Filter${filter}`, body)
+        );
+        await expect(extractTimestamps(pdf)).rejects.toMatchObject(BUDGET_ERROR);
+    });
+
+    it("rejects an object stream that parses one object for every entry", async () => {
+        const entries = Array.from({ length: 20_000 }, (_, index) => `${String(100 + index)} 0 `);
+        const pdf = pdfOf(
+            ONE_PAGE,
+            objectStream(entries.join(""), entries.length, `(${"a".repeat(200_000)})`)
+        );
+        await expect(extractTimestamps(pdf)).rejects.toMatchObject(BUDGET_ERROR);
+    });
+
+    it("loads object-stream contents exactly like the dependency", async () => {
+        const entries = Array.from(
+            { length: 500 },
+            (_, i) => `${String(100 + i)} ${String(i * 12)} `
+        );
+        const objects = Array.from({ length: 500 }, (_, i) => `[${String(i).padStart(9)} ]`).join(
+            ""
+        );
+        const pdf = pdfOf(ONE_PAGE, objectStream(entries.join(""), 500, objects));
+        const dump = (document: PDFDocument): string[] =>
+            document.context
+                .enumerateIndirectObjects()
+                .map(([ref, object]) => `${ref.toString()} ${object.toString()}`);
+        const expected = dump(await PDFDocument.load(pdf, { updateMetadata: false }));
+        expect(expected).toHaveLength(503);
+        expect(dump(await loadPdfDocument(pdf, { ignoreEncryption: false }))).toEqual(expected);
+    });
+
+    it("rejects compressed DSS streams that expand past the budget", async () => {
+        const pdf = pdfOf(
+            WITH_DSS,
+            "60 0 obj\n<</Certs[61 0 R]>>\nendobj\n",
+            streamObject(61, "/Filter/FlateDecode", deflateSync(spaces(64)))
+        );
+        await expect(updateValidationStore(pdf, {})).rejects.toMatchObject({ code: "PDF_ERROR" });
+    });
+
+    it("decodes a DSS stream once however often it is referenced", async () => {
+        const pdf = pdfOf(
+            WITH_DSS,
+            `60 0 obj\n<</Certs[${"61 0 R ".repeat(5_000)}]>>\nendobj\n`,
+            streamObject(61, "/Filter/FlateDecode", deflateSync(spaces(1)))
+        );
+        await expect(updateValidationStore(pdf, {})).resolves.toBeInstanceOf(Uint8Array);
+    });
+});
+
+describe("first page lookup", () => {
+    const sign = (pdf: Uint8Array): Promise<Uint8Array> =>
+        new TimestampSession(pdf, { enableLTV: false }).createTimestampRequest();
+    const catalog = "1 0 obj\n<</Type/Catalog/Pages 10 0 R>>\nendobj\n";
+
+    it("visits a shared page-tree node once", async () => {
+        const levels = Array.from({ length: 40 }, (_, level) => {
+            const kid = `${String(level + 11)} 0 R`;
+            return `${String(level + 10)} 0 obj\n<</Type/Pages/Count 2/Kids[${kid} ${kid}]>>\nendobj\n`;
+        }).join("");
+        await expect(sign(pdfOf(catalog + levels))).rejects.toMatchObject({
+            code: "PDF_ERROR",
+            message: "PDF has no pages",
+        });
+        const page = "50 0 obj\n<</Type/Page/MediaBox[0 0 9 9]>>\nendobj\n";
+        await expect(sign(pdfOf(catalog + levels + page))).resolves.toBeInstanceOf(Uint8Array);
+    });
+
+    it("reports a self-referencing page tree as a PDF error", async () => {
+        const tree = "10 0 obj\n<</Type/Pages/Count 1/Kids[10 0 R]>>\nendobj\n";
+        await expect(sign(pdfOf(catalog + tree))).rejects.toMatchObject({ code: "PDF_ERROR" });
+    });
+
+    it("puts the widget on the first page in reading order", async () => {
+        const tree =
+            "10 0 obj\n<</Type/Pages/Count 3/Kids[11 0 R 14 0 R]>>\nendobj\n" +
+            "11 0 obj\n<</Type/Pages/Count 2/Kids[12 0 R 13 0 R]>>\nendobj\n" +
+            [12, 13, 14]
+                .map((n) => `${String(n)} 0 obj\n<</Type/Page/MediaBox[0 0 9 9]>>\nendobj\n`)
+                .join("");
+        const { bytes } = await preparePdfForTimestamp(pdfOf(catalog + tree));
+        const saved = await PDFDocument.load(bytes);
+        const annotated = saved.getPages().map((page) => page.node.Annots()?.size() ?? 0);
+        expect(annotated).toEqual([1, 0, 0]);
     });
 });

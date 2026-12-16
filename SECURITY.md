@@ -20,8 +20,9 @@ The 0.2.0 line closed multiple high-severity findings from an internal audit (`R
 ## Important PDF parser boundary
 
 This project uses the official `pdf-lib-incremental-save@1.17.4` loader. Its known
-indirect-Length, physical object-stream, and unbounded decode behaviors mean that an
-input byte-size limit alone is not a safe CPU or memory boundary for hostile PDFs. See
+indirect-Length and physical object-stream behaviors mean that an input byte-size limit alone
+is not a safe CPU or memory boundary for hostile PDFs. Since 0.4.1 a work budget stops small
+files from causing unbounded parsing or decoding, but cost still grows with input size. See
 [pdf-lib-incremental-save 1.17.4 limitations](docs/pdf-lib-incremental-save-limitations.md)
 before broadening the supported clean-input assumption, and use a resource-limited sandbox
 where hostile inputs are in scope. The local incremental-write guards reduce object-number

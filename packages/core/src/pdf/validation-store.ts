@@ -1,6 +1,5 @@
 import {
     PDFArray,
-    decodePDFRawStream,
     PDFDict,
     type PDFDocument,
     PDFHexString,
@@ -20,7 +19,7 @@ import {
     restoreLargestObjectNumber,
 } from "./internals.js";
 import { collectAcroFormFields } from "./field-traversal.js";
-import { loadPdfDocument } from "./load.js";
+import { decodePdfStream, loadPdfDocument, PdfWorkBudget } from "./load.js";
 
 export interface ValidationStoreUpdate {
     validationData?: LTVData;
@@ -137,9 +136,11 @@ function resolveValidationArray(
 function existingStreamRefs(
     context: PDFDocument["context"],
     array: PDFArray,
-    key: ValidationArrayKey
+    key: ValidationArrayKey,
+    budget: PdfWorkBudget
 ): Map<string, PDFRef> {
     const refs = new Map<string, PDFRef>();
+    const decoded = new Set<PDFRef>();
 
     for (let index = 0; index < array.size(); index++) {
         const ref = array.get(index);
@@ -151,9 +152,11 @@ function existingStreamRefs(
         if (!(stream instanceof PDFRawStream)) {
             throw validationStoreError(`${key} entries must reference PDF raw streams`);
         }
+        if (decoded.has(ref)) continue;
+        decoded.add(ref);
 
         try {
-            refs.set(bytesToHex(decodePDFRawStream(stream).decode()), ref);
+            refs.set(bytesToHex(decodePdfStream(stream, budget)), ref);
         } catch (error) {
             throw validationStoreError(`${key} stream could not be decoded`, error);
         }
@@ -166,13 +169,14 @@ function appendValidationData(
     context: PDFDocument["context"],
     snapshot: ReturnType<PDFDocument["takeSnapshot"]>,
     validationArray: ValidationArray | undefined,
-    update: ValidationArrayUpdate
+    update: ValidationArrayUpdate,
+    budget: PdfWorkBudget
 ): PDFRef[] {
     if (validationArray === undefined) {
         return [];
     }
 
-    const refs = existingStreamRefs(context, validationArray.array, update.key);
+    const refs = existingStreamRefs(context, validationArray.array, update.key, budget);
     const selectedRefs: PDFRef[] = [];
     const selectedKeys = new Set<string>();
     let changed = false;
@@ -643,6 +647,7 @@ export async function updateValidationStore(
             OCSPs: [],
         };
 
+        const budget = new PdfWorkBudget(pdfBytes.length);
         for (const arrayUpdate of arrayUpdates) {
             const validationArray = resolveValidationArray(
                 context,
@@ -654,7 +659,8 @@ export async function updateValidationStore(
                 context,
                 snapshot,
                 validationArray,
-                arrayUpdate
+                arrayUpdate,
+                budget
             );
         }
 

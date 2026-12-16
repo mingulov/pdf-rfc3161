@@ -34,6 +34,14 @@ export const TARGETS = [
         functions: ["extractTimestamps"],
     },
     {
+        name: "update",
+        module: "fuzz-update",
+        corpus: "update",
+        sync: false,
+        coreFile: "core/src/pdf/prepare.js",
+        functions: ["preparePdfForTimestamp", "findFirstPage"],
+    },
+    {
         name: "der",
         module: "fuzz-der",
         corpus: "der",

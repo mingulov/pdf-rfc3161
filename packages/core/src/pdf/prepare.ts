@@ -9,6 +9,8 @@ import {
     PDFString,
     PDFRef,
     PDFObject,
+    PDFPageLeaf,
+    PDFPageTree,
     type PDFContext,
 } from "pdf-lib-incremental-save";
 import {
@@ -182,6 +184,35 @@ function resolveFieldName(
         throw pdfError("Field /T must be a PDF string");
     }
     return value.decodeText();
+}
+
+/**
+ * First page in reading order. `PDFDocument.getPages()` walks the whole tree
+ * and repeats shared nodes, which is exponential or endless on a malformed
+ * one; this visits each node once and stops at the first page.
+ */
+function findFirstPage(pdfDoc: PDFDocument): { node: PDFPageLeaf; ref: PDFRef } {
+    const { context, catalog } = pdfDoc;
+    const visited = new Set<PDFObject>();
+    const pending = [catalog.get(PDFName.of("Pages"))];
+    while (pending.length > 0) {
+        const entry = pending.pop();
+        const node = entry instanceof PDFRef ? context.lookup(entry) : entry;
+        if (node === undefined || visited.has(node)) continue;
+        visited.add(node);
+        if (node instanceof PDFPageLeaf) {
+            if (!(entry instanceof PDFRef)) {
+                throw pdfError("Page must be an indirect object");
+            }
+            return { node, ref: entry };
+        }
+        if (node instanceof PDFPageTree) {
+            const kids = resolvePdfArray(context, node.get(PDFName.of("Kids")), "Page tree /Kids");
+            // Reversed, so the first kid is the next one popped.
+            for (const kid of kids?.value.asArray().reverse() ?? []) pending.push(kid);
+        }
+    }
+    throw pdfError("PDF has no pages");
 }
 
 function collectFieldNames(context: PDFDict["context"], fields: PDFArray): Set<string> {
@@ -469,11 +500,7 @@ export async function preparePdfForTimestamp(
     );
 
     // Create signature field widget
-    const sigPages = sigPdfDoc.getPages();
-    const sigFirstPage = sigPages[0];
-    if (!sigFirstPage) {
-        throw pdfError("PDF has no pages");
-    }
+    const sigFirstPage = findFirstPage(sigPdfDoc);
 
     const sigPageRef = sigFirstPage.ref;
 

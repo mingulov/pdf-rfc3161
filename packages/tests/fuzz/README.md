@@ -1,15 +1,15 @@
 # T16 Jazzer.js pilot: fuzzing `pdf-rfc3161` parsers
 
 Coverage-guided fuzzing for the six parser entry points in the T16 plan
-checkbox, using a locked `@jazzer.js/core` 4.0.0. Gating status: **corpus
-replay is REQUIRED, exploration is OPTIONAL** (scheduled + manual,
-`continue-on-error`). See `.github/workflows/fuzz.yml`.
+checkbox plus the PDF write paths, using a locked `@jazzer.js/core` 4.0.0. Gating status: **corpus
+replay is REQUIRED, exploration runs on schedule and on demand**. It never
+runs on pull requests, and a finding fails its run. See `.github/workflows/fuzz.yml`.
 
 ## Layout
 
 - `targets/` - TypeScript harnesses, one `fuzz` export per file, plus the
   shared `fuzz-common.ts` (network deny, expected-error wrapper).
-- `corpus/<target>/` - checked-in nonempty seeds (19 files, all < 64 KiB).
+- `corpus/<target>/` - checked-in nonempty seeds (27 files, all < 64 KiB).
 - `targets.mjs`, `replay.mjs`, `explore.mjs` - plain-node runners (no tsx
   needed at run time).
 - `build/` - gitignored tsc output (harness AND core as unbundled ESM).
@@ -31,7 +31,8 @@ emitted core path only (`-i fuzz/build/core`).
 | `fuzz-response` | `tsa/response.ts` `parseTimestampResponse`      | sync  | granted / grantedWithMods / rejection TSR         |
 | `fuzz-token`    | `tsa/token-validation.ts` `parseTimestampToken` | sync  | raw token / full TSR / dummy token                |
 | `fuzz-ocsp`     | `pki/ocsp-utils.ts` `parseOCSPResponse`         | sync  | good / revoked / 2 fuzz-minimized crashes         |
-| `fuzz-extract`  | `pdf/extract.ts` `extractTimestamps` (awaited)  | async | timestamped / unsigned / garbage PDF              |
+| `fuzz-extract`  | `pdf/extract.ts` `extractTimestamps` (awaited)  | async | timestamped / unsigned / garbage / 4 hostile PDFs |
+| `fuzz-update`   | `pdf/prepare.ts`, `pdf/validation-store.ts`     | async | timestamped / unsigned / shared pages / DSS bomb  |
 | `fuzz-der`      | `pki/der-utils.ts` both canonical-DER entries   | sync  | valid / budget-exhaustion / depth-limit / garbage |
 | `fuzz-rfc5544`  | `rfcs/rfc5544.ts` `parseTimeStampedData`        | sync  | envelope with data / minimal envelope             |
 
@@ -67,8 +68,8 @@ exercises every DER boundary with no larger-input justification.
 ```bash
 corepack pnpm fuzz:build    # tsc -p tsconfig.fuzz.json -> fuzz/build
 corepack pnpm fuzz:replay   # REQUIRED gate: regression replay + coverage proof
-corepack pnpm fuzz:explore  # OPTIONAL: 60 s/target bounded exploration
-corepack pnpm fuzz:explore -- ocsp  # explore one target
+corepack pnpm fuzz:explore  # on demand: 60 s/target bounded exploration
+corepack pnpm fuzz:explore ocsp     # explore one target
 ```
 
 `fuzz:replay` fails unless every Jazzer run exits 0 AND the Istanbul
@@ -84,8 +85,8 @@ artifact paths; minimize and file a regression before re-running.
 
 ## Measured costs (Node 24.21.0, Linux x86_64, 2026-10-03)
 
-- Replay: ~1-2 s per target, ~7 s total for all six.
-- Exploration: ~62 s per target, ~6.5 min total for all six.
+- Replay: ~1-2 s per target, ~7 s total for six targets.
+- Exploration: ~62 s per target, ~6.5 min total for six targets.
 - Throughput per 60 s run: response ~448k, token ~466k, ocsp ~2.05M,
   extract ~8k (async PDF parsing), der ~2.18M, rfc5544 ~347k runs.
 
