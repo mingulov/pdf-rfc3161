@@ -12,8 +12,9 @@ No API was added or removed. Two error cases are new:
   `STATE_ERROR`. So does work that is still pending when the session is
   disposed. After resizing a session, create a new request before embedding.
   Separate sessions can still run concurrently.
-- A malformed PDF that makes the parser read the same bytes excessively now
-  fails with `PDF_ERROR` instead of hanging or blocking for seconds. A few such files
+- A PDF that needs excessive parser work, or whose object, XRef and DSS streams
+  expand to more than 8 MiB plus 16 times the file size, now fails with
+  `PDF_ERROR` instead of hanging, blocking or exhausting memory. A few such files
   previously loaded, slowly; they are now rejected.
 
 ## 0.3.0 -> 0.4.0

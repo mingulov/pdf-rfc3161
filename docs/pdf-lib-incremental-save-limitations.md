@@ -99,7 +99,7 @@ These observations refer to the upstream 1.17.4 source shipped with the installe
   `decode()`, keeps decoding until EOF before returning the accumulated buffer. The
   `PDFXRefStreamParser` constructor also uses `ByteStream.fromPDFRawStream()`.
   The pinned dependency exposes no caller-controlled decoded-size, CPU, or aggregate
-  stream budget at this boundary.
+  stream budget at this boundary; core adds its own, described below.
 
 Together, these behaviors mean a post-load wrapper cannot safely prove exactly what the
 loader considered an object, stream, or allocation boundary. An input-size limit alone is
@@ -223,7 +223,7 @@ loader has returned:
   written one past them).
 
 These guards do not validate the input xref graph, resolve indirect stream lengths,
-bound parser decompression, decide whether a physical object is active, or prove that a
+decide whether a physical object is active, or prove that a
 hostile PDF was parsed correctly. They do not make the official loader a strict parser.
 
 The official loader does not expose raw active offsets or revision ownership for the
@@ -239,21 +239,31 @@ separate from these mutation-time guards.
 
 ## Project-owned parser work budget
 
-`packages/core/src/pdf/load.ts` is the only place core loads a PDF. The official parser can
-read the same bytes a quadratic number of times, or forever. It retries an unbounded
-object-header lookahead at every byte of junk between objects, resumes at the first `endobj`
-after a failed object even when that attempt read to the end of the file, and seeks backwards
-for a negative stream `/Length`. It can only read a byte again after a `moveTo` seek, so the
-loader overrides `moveTo` on its own parser instance, never on the shared prototype, and
-counts the bytes read between seeks. A load may read 16 MiB plus 32 times the input size;
-exceeding that fails with `PDF_ERROR`. One ordinary pass, including keyword probes, reads
-about six times the input size.
+`packages/core/src/pdf/load.ts` is the only place core loads a PDF or decodes a PDF stream.
+The official parser trusts sizes, offsets and lengths from the file, so one `PdfWorkBudget`
+covers each load, and another covers each DSS update:
 
-This bounds reads of the file bytes only. It does not limit decompression, the separate
-parsers for object-stream and XRef-stream contents, or memory use. The override depends on
-private members of the exactly pinned `pdf-lib-incremental-save@1.17.4`; recheck it when
-changing that pin. `pdf-parser-work-budget.test.ts` covers the known malformed shapes and the
-junk that must still load.
+| Untrusted input | Upstream behavior | Bound |
+| --- | --- | --- |
+| Junk between objects, failed objects | Rescans the same bytes | Reads: 16 MiB + 32x input |
+| Negative stream `/Length` | Returns to the same object forever | Rejected when an object ends before it starts |
+| Filtered `/ObjStm`, `/XRef` and DSS streams | Decodes without limit | Decoded: 8 MiB + 16x input, charged before each buffer grows |
+| `/ObjStm` entries sharing one offset | Parses that object once per entry | Same read budget, plus 8 reads per decoded byte |
+| XRef stream `/Size`, `/Index`, `/W` | Builds a list of that size, then discards it | The list is not built |
+| Page tree with shared or cyclic nodes | Walks every path | Signing visits each node once, up to the first page |
+
+The parser can read a byte again only after a `moveTo` seek, so reads are counted between
+seeks. A spent budget makes every later seek throw, including the ones in the parser's own
+recovery code, and the caller receives `PDF_ERROR`. The overrides are set on one parser
+instance, never on a shared prototype. One ordinary pass reads about six times the input.
+
+These limits stop small files from causing unbounded work. They are not a sandbox: CPU time
+and memory still grow with input size, parsed objects can take many times the memory of
+their bytes, and the dependency keeps every distinct name and object reference it has parsed
+in process-wide caches. Use a lower `maxSize` and process isolation for hostile input. The
+overrides depend on private members of the exactly pinned `pdf-lib-incremental-save@1.17.4`;
+recheck them when changing that pin. `pdf-parser-work-budget.test.ts` and the `extract` and
+`update` fuzz corpora cover the known shapes.
 
 ## Project-owned timestamp occurrence boundary
 
@@ -304,8 +314,8 @@ distinct verification can copy or hash PDF bytes.
 `verifyPdfTimestamps` retains result order and returns `verified: false` for an exhausted
 value; default archive renewal warns and continues, while `strictExistingVerification`
 rejects before mutation. Those bounds reduce repeated work in project code after loading.
-They do not bound the official loader's decompression, parser CPU, memory use, or
-active-object model; keep the sandbox and resource limits above for hostile inputs.
+They are separate from the parser work budget above and do not bound the official loader's
+memory use or active-object model; keep the sandbox and resource limits above for hostile inputs.
 
 ## Operational mitigations
 

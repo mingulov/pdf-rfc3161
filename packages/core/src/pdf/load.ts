@@ -1,22 +1,85 @@
-import { ParseSpeeds, PDFDocument, PDFParser } from "pdf-lib-incremental-save";
+import {
+    decodePDFRawStream,
+    ParseSpeeds,
+    PDFArray,
+    PDFDict,
+    PDFDocument,
+    PDFName,
+    PDFObjectStreamParser,
+    PDFParser,
+    PDFRawStream,
+    PDFXRefStreamParser,
+    type PDFObject,
+    type PDFRef,
+} from "pdf-lib-incremental-save";
 import { TimestampError, TimestampErrorCode } from "../types.js";
 
 /**
- * Bytes one load may read: a fixed allowance plus a multiple of the input
- * size. One pass, keyword probes included, reads each byte fewer than ten
- * times, so only repeated scanning of malformed input reaches the limit.
+ * Bytes one load may read from the file: a fixed allowance plus a multiple of
+ * the input size. One pass, keyword probes included, reads each byte fewer
+ * than ten times, so only repeated scanning reaches the limit.
  */
 const READ_BASE_BYTES = 16 * 1024 * 1024;
 const READ_INPUT_FACTOR = 32;
+
+/** Bytes the structural streams of one file may expand to, all together. */
+const DECODE_BASE_BYTES = 8 * 1024 * 1024;
+const DECODE_INPUT_FACTOR = 16;
+
+/** Extra reads granted per decoded byte, enough for one pass over it. */
+const READ_DECODED_FACTOR = 8;
+
+/** Work allowance for one operation on one untrusted PDF. */
+export class PdfWorkBudget {
+    private reads: number;
+    private decoded: number;
+
+    constructor(inputBytes: number) {
+        this.reads = READ_BASE_BYTES + READ_INPUT_FACTOR * inputBytes;
+        this.decoded = DECODE_BASE_BYTES + DECODE_INPUT_FACTOR * inputBytes;
+    }
+
+    /** Charges parser reads; keeps throwing once either allowance is spent. */
+    read(bytes: number): void {
+        this.reads -= bytes;
+        if (this.reads < 0 || this.decoded < 0) {
+            throw new TimestampError(
+                TimestampErrorCode.PDF_ERROR,
+                "malformed PDF exceeds the parser work budget"
+            );
+        }
+    }
+
+    /** Charges decoder output and grants the reads to parse it once. */
+    decode(bytes: number): void {
+        this.decoded -= bytes;
+        this.read(-READ_DECODED_FACTOR * bytes);
+    }
+}
 
 export interface LoadPdfOptions {
     ignoreEncryption: boolean;
 }
 
 /** Private members of the exactly pinned dependency parser used below. */
+interface SeekableBytes {
+    offset(): number;
+    moveTo(offset: number): void;
+}
 interface ParserInternals {
-    bytes: { offset(): number; moveTo(offset: number): void };
+    bytes: SeekableBytes;
+    context: PDFDocument["context"];
     parseDocument(): Promise<PDFDocument["context"]>;
+    parseIndirectObject(): Promise<PDFRef>;
+    parseIndirectObjectHeader(): PDFRef;
+    parseObject(): PDFObject;
+    skipWhitespaceAndComments(): void;
+    matchKeyword(keyword: number[]): boolean;
+    shouldWaitForTick(): boolean;
+}
+interface GrowingDecoder {
+    ensureBuffer?(requested: number): Uint8Array;
+    decode(): Uint8Array;
 }
 
 type DocumentConstructor = new (
@@ -25,16 +88,119 @@ type DocumentConstructor = new (
     updateMetadata: boolean
 ) => PDFDocument;
 
+const ENDOBJ = [0x65, 0x6e, 0x64, 0x6f, 0x62, 0x6a];
+
+/**
+ * Charges every byte a parser reads. It can only read bytes again after
+ * `moveTo`, so counting the bytes read between seeks covers all repetition.
+ */
+function meterReads(bytes: SeekableBytes, budget: PdfWorkBudget): void {
+    const seek = bytes.moveTo.bind(bytes);
+    let readFrom = bytes.offset();
+    bytes.moveTo = (offset) => {
+        budget.read(bytes.offset() - readFrom);
+        seek(offset);
+        readFrom = offset;
+    };
+}
+
+function decodeOnce(stream: PDFRawStream, budget: PdfWorkBudget): Uint8Array {
+    const decoder = decodePDFRawStream(stream) as unknown as GrowingDecoder;
+    // Decoders can emit a whole bomb from one block, so charge each buffer
+    // growth before it is allocated. Unfiltered streams never grow a buffer.
+    const grow = decoder.ensureBuffer?.bind(decoder);
+    if (grow !== undefined) {
+        let charged = 0;
+        decoder.ensureBuffer = (requested) => {
+            if (requested > charged) {
+                budget.decode(requested - charged);
+                charged = requested;
+            }
+            return grow(requested);
+        };
+    }
+    return decoder.decode();
+}
+
+/**
+ * Decodes a stream within the budget. Filters run one at a time because a
+ * chained decoder already expands its source while being constructed.
+ */
+export function decodePdfStream(stream: PDFRawStream, budget: PdfWorkBudget): Uint8Array {
+    const { dict } = stream;
+    const filter = dict.lookup(PDFName.of("Filter"));
+    // Input is charged too: a rejected stream may be reached again.
+    budget.read(stream.contents.length);
+    if (!(filter instanceof PDFArray)) return decodeOnce(stream, budget);
+
+    const parameters = dict.lookup(PDFName.of("DecodeParms"));
+    let { contents } = stream;
+    for (let index = 0; index < filter.size(); index++) {
+        const step = PDFDict.withContext(dict.context);
+        step.set(PDFName.of("Filter"), filter.lookup(index, PDFName));
+        const stepParameters =
+            parameters instanceof PDFArray ? parameters.lookupMaybe(index, PDFDict) : undefined;
+        if (stepParameters !== undefined) step.set(PDFName.of("DecodeParms"), stepParameters);
+        contents = decodeOnce(PDFRawStream.of(step, contents), budget);
+    }
+    return contents;
+}
+
+/** Copy of a stream that is already decoded, so reading it expands nothing. */
+function decodedCopy(stream: PDFRawStream, contents: Uint8Array): PDFRawStream {
+    const dict = stream.dict.clone();
+    dict.delete(PDFName.of("Filter"));
+    return PDFRawStream.of(dict, contents);
+}
+
+/** The dependency's `parseIndirectObject`, with its nested parsers metered. */
+async function parseIndirectObject(
+    parser: ParserInternals,
+    budget: PdfWorkBudget
+): Promise<PDFRef> {
+    const start = parser.bytes.offset();
+    const ref = parser.parseIndirectObjectHeader();
+    parser.skipWhitespaceAndComments();
+    const object = parser.parseObject();
+    parser.skipWhitespaceAndComments();
+    parser.matchKeyword(ENDOBJ);
+    // A negative stream /Length can end an object before it starts. The parser
+    // would then reach this object again, forever.
+    if (parser.bytes.offset() <= start) budget.read(Infinity);
+
+    const type =
+        object instanceof PDFRawStream ? object.dict.lookup(PDFName.of("Type")) : undefined;
+    if (object instanceof PDFRawStream && type === PDFName.of("ObjStm")) {
+        const nested = PDFObjectStreamParser.forStream(
+            decodedCopy(object, decodePdfStream(object, budget)),
+            () => parser.shouldWaitForTick()
+        );
+        meterReads((nested as unknown as ParserInternals).bytes, budget);
+        await nested.parseIntoContext();
+    } else if (object instanceof PDFRawStream && type === PDFName.of("XRef")) {
+        // Decoding still decides whether the stream is usable. The entry list
+        // is sized by the file's own numbers and the dependency discards it.
+        const nested = PDFXRefStreamParser.forStream(
+            decodedCopy(object, decodePdfStream(object, budget))
+        );
+        (nested as unknown as { parseEntries(): unknown[] }).parseEntries = () => [];
+        nested.parseIntoContext();
+    } else {
+        parser.context.assign(ref, object);
+    }
+    return ref;
+}
+
 /**
  * `PDFDocument.load(bytes, { updateMetadata: false, ... })` with a bound on
- * the total bytes the dependency parser reads from the file.
+ * the work the dependency parser does.
  *
- * Malformed input can make that parser scan the same bytes a quadratic number
- * of times, or forever. It can only read bytes again after `moveTo`, so this
- * counts the bytes read between seeks. Once the budget is spent every further
- * seek throws, including the ones in the parser's own recovery paths, so the
- * error cannot be swallowed. The override lives on this parser instance, never
- * on the shared prototype. See docs/pdf-lib-incremental-save-limitations.md.
+ * That parser trusts sizes, offsets and lengths from the file, so a small
+ * malformed input can make it scan, decode or allocate without limit. One
+ * budget covers the whole load. Once it is spent every further seek throws,
+ * including the ones in the parser's own recovery paths, so the error cannot
+ * be swallowed. The overrides live on this parser instance, never on the
+ * shared prototype. See docs/pdf-lib-incremental-save-limitations.md.
  */
 export async function loadPdfDocument(
     pdfBytes: Uint8Array,
@@ -51,21 +217,9 @@ export async function loadPdfDocument(
         pdfBytes,
         ParseSpeeds.Slow
     ) as unknown as ParserInternals;
-    const { bytes } = parser;
-    const seek = bytes.moveTo.bind(bytes);
-    let remaining = READ_BASE_BYTES + READ_INPUT_FACTOR * pdfBytes.length;
-    let readFrom = bytes.offset();
-    bytes.moveTo = (offset) => {
-        remaining -= bytes.offset() - readFrom;
-        if (remaining < 0) {
-            throw new TimestampError(
-                TimestampErrorCode.PDF_ERROR,
-                "malformed PDF exceeds the parser work budget"
-            );
-        }
-        seek(offset);
-        readFrom = offset;
-    };
+    const budget = new PdfWorkBudget(pdfBytes.length);
+    meterReads(parser.bytes, budget);
+    parser.parseIndirectObject = () => parseIndirectObject(parser, budget);
 
     const context = await parser.parseDocument();
     return new (PDFDocument as unknown as DocumentConstructor)(context, ignoreEncryption, false);

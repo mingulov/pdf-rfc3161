@@ -11,16 +11,25 @@ For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
 
 ### Security
 
-- Malformed PDFs can no longer hang or block the dependency PDF parser.
-  Previously a 130-byte file with a negative stream `/Length` looped
-  forever, and a 64 KB file with a long run of digits, spaces or comments
-  between objects, or many unterminated strings or streams, blocked the
-  event loop for up to about 25 seconds. Total parser reads of the file
-  now have a budget of 16 MiB plus 32 times the input size; exceeding it
-  fails with `PDF_ERROR`. This covers extraction, verification,
-  preparation, archive renewal and DSS updates. Versions up to 0.4.0 are
-  affected. It is not a sandbox: see
-  docs/pdf-lib-incremental-save-limitations.md.
+- Small malformed PDFs can no longer hang, crash or exhaust the process
+  through the dependency PDF parser. Versions up to 0.4.0 are affected:
+    - a negative stream `/Length` (130 bytes) or a huge XRef stream `/W`
+      looped without end;
+    - a huge XRef stream `/Size` or `/Index` ran the process out of memory;
+    - a 3 KB nested compressed object stream or DSS stream expanded to
+      gigabytes;
+    - repeated object-stream offsets, repeated DSS references, long runs
+      between objects and unterminated strings or streams took quadratic
+      time;
+    - a page tree with shared or self-referencing nodes hung signing or
+      threw an uncoded `RangeError`.
+
+  Each load and each DSS update now has a work budget: 16 MiB plus 32 times
+  the input size of parser reads, and 8 MiB plus 16 times the input size of
+  decoded structural data. Exceeding it fails with `PDF_ERROR`. This covers
+  extraction, verification, preparation, archive renewal and DSS updates.
+  Memory use still grows with input size, so keep `maxSize` and a sandbox
+  for untrusted files: see docs/pdf-lib-incremental-save-limitations.md.
 
 ### Fixed
 
@@ -52,7 +61,7 @@ For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
 - Validation tooling: uv 0.13.9, Python 3.12.16, pyHanko 0.38.2, Ubuntu
   snapshot 20261118 (OpenSSL 3.0.13-0ubuntu3.17), and refreshed GitHub
   Actions pins.
-- The ESM bundle ceiling moves from 264 to 266 KiB for the fixes above.
+- The ESM bundle ceiling moves from 264 to 270 KiB for the fixes above.
 
 ## [0.4.0] - 2026-11-02
 
