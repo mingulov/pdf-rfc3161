@@ -6,14 +6,21 @@ allowBuilds:
 
 overrides:
   esbuild: 0.28.2
-  '@typescript-eslint/tsconfig-utils': 8.73.0
-  '@typescript-eslint/types': 8.73.0
-  eslint: 10.15.0
-  typescript-eslint: 8.73.0
+  '@typescript-eslint/tsconfig-utils': 8.76.0
+  '@typescript-eslint/types': 8.76.0
+  eslint: 10.17.0
+  typescript-eslint: 8.76.0
   # eslint 10 / @stryker-mutator 10.1.1 declare minimatch ^10.2.4, but 10.x is
   # affected by GHSA-g3hv-75wg-m249 (globparts DoS, patched >=11.0.1);
-  # force the patched 11.0.9 so `pnpm audit --audit-level=moderate` passes.
-  minimatch: 11.0.9
+  # force the patched 11.0.13 so `pnpm audit --audit-level=moderate` passes.
+  minimatch: 11.0.13
   # @stryker-mutator 10.1.1 pulls qs 6.15.1 via typed-rest-client;
-  # force the patched 6.17.1 so `pnpm audit --audit-level=moderate` passes.
-  qs: 6.17.1
+  # force the patched 6.17.2 so `pnpm audit --audit-level=moderate` passes.
+  qs: 6.17.2
+  # December 2026 advisories, all in development tooling: eslint pulls
+  # cross-spawn 7.0.x (patched >=7.1.1); @jazzer.js/core pulls tar 7.x via
+  # cmake-js (patched >=8.0.2) and both semver 6 (>=6.3.2) and 7 (>=7.8.6).
+  cross-spawn: 7.1.2
+  tar: 8.1.9
+  semver@6: 6.3.2
+  semver@7: 7.8.6

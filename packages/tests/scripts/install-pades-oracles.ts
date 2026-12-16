@@ -80,7 +80,7 @@ async function downloadVerifiedArtifact(
     await pipeline(
         // Node's fetch body is async-iterable at runtime, while its DOM and
         // Node stream declarations differ in the test tsconfig.
-        Readable.from(response.body as unknown as AsyncIterable<Uint8Array>),
+        Readable.from(response.body),
         sizeAndHash,
         createWriteStream(destination, { flags: "wx", mode: 0o600 })
     );
