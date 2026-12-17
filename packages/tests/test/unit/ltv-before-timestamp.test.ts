@@ -28,11 +28,13 @@ let answers: Answer[];
 /** Runs while the first request is pending, like a caller that reuses its buffers. */
 let duringFirstRequest: (() => void) | undefined;
 let requestedUrls: string[];
+let requestHeaders: Headers[];
 
 /** Every answer is served once, in order; later requests get a valid token. */
 async function answerTsaRequest(url: string | URL | Request, init?: RequestInit) {
     if (!(init?.body instanceof ArrayBuffer)) throw new Error("Expected a TSA request");
     requestedUrls.push(url instanceof Request ? url.url : url.toString());
+    requestHeaders.push(new Headers(init.headers));
     duringFirstRequest?.();
     duringFirstRequest = undefined;
     const answer = answers.shift() ?? {};
@@ -64,6 +66,7 @@ const startsWith = (pdf: Uint8Array, prefix: Uint8Array): boolean =>
 beforeEach(() => {
     answers = [];
     requestedUrls = [];
+    requestHeaders = [];
     duringFirstRequest = undefined;
     vi.stubGlobal("fetch", vi.fn(answerTsaRequest));
 });
@@ -107,6 +110,19 @@ describe("LTV data is written before the last timestamp", () => {
 
         await expectSealed(result.pdf, 1);
         expect(result.pdf.length).toBeLessThan(plain.pdf.length);
+        expect(requestedUrls).toHaveLength(2);
+    });
+
+    it("still signs when the size probe fails", async () => {
+        answers = ["http-500"];
+        const result = await timestampPdf({
+            pdf: await makeInput(true),
+            tsa,
+            enableLTV: false,
+            optimizePlaceholder: true,
+        });
+
+        await expectSealed(result.pdf, 1);
         expect(requestedUrls).toHaveLength(2);
     });
 
@@ -210,10 +226,11 @@ describe("the second signing", () => {
     it("signs the original input when the caller changes it meanwhile", async () => {
         const pdf = await makeInput(true);
         const original = pdf.slice();
-        const config = { ...tsa };
+        const config = { ...tsa, headers: { "x-api-key": "original" } };
         duringFirstRequest = () => {
             pdf.fill(0x20, 20);
             config.url = "https://changed.mock.test";
+            config.headers["x-api-key"] = "changed";
         };
         const result = await timestampPdf({ pdf, tsa: config });
 
@@ -222,6 +239,10 @@ describe("the second signing", () => {
         expect(requestedUrls.map((url) => new URL(url).host)).toEqual([
             "timestamp.mock.test",
             "timestamp.mock.test",
+        ]);
+        expect(requestHeaders.map((headers) => headers.get("x-api-key"))).toEqual([
+            "original",
+            "original",
         ]);
     });
 
@@ -309,6 +330,19 @@ describe("timestampPdfMultiple", () => {
         await expectSealed(result.pdf, 2);
         expect(result.ltvData).toHaveLength(1);
         expect(result.ltvErrors?.at(-1)).toMatch(/^LTV data was not embedded: /);
+    });
+
+    it("sends one request per TSA when the caller supplies the LTV data", async () => {
+        const result = await timestampPdfMultiple({
+            pdf: await makeInput(true),
+            tsaList: [tsa, otherTsa],
+            revocationData: { ocspResponses: [OCSP] },
+        });
+
+        await expectSealed(result.pdf, 2);
+        expect((await ltv.getDSSInfo(result.pdf))?.ocsps).toBe(1);
+        expect(result.ltvData).toHaveLength(2);
+        expect(requestedUrls).toHaveLength(2);
     });
 
     it("does not read supplied LTV data when LTV is off", async () => {
