@@ -57,8 +57,20 @@ interface SignedRevision {
 const copyAll = (items: Uint8Array[] = []): Uint8Array[] =>
     items.map((bytes) => new Uint8Array(bytes));
 
+/** Reads every setting by name: a spread would drop inherited ones and getters. */
 function copyTsa(tsa: TSAConfig): TSAConfig {
-    return { ...tsa, ...(tsa.headers && { headers: { ...tsa.headers } }) };
+    const copy: { [Key in keyof Required<TSAConfig>]: TSAConfig[Key] } = {
+        url: tsa.url,
+        hashAlgorithm: tsa.hashAlgorithm,
+        policy: tsa.policy,
+        requestCertificate: tsa.requestCertificate,
+        headers: tsa.headers && { ...tsa.headers },
+        timeout: tsa.timeout,
+        retry: tsa.retry,
+        retryDelay: tsa.retryDelay,
+        allowPrivateUrls: tsa.allowPrivateUrls,
+    };
+    return copy;
 }
 
 function copyRevocationData(data: NonNullable<TimestampOptions["revocationData"]>): LTVMaterial {
@@ -360,7 +372,8 @@ export async function timestampPdfMultiple(
     const tsaList = callerTsaList.map(copyTsa);
     const rest = {
         ...otherOptions,
-        ...(revocationData && { revocationData: copyRevocationData(revocationData) }),
+        ...(otherOptions.enableLTV !== false &&
+            revocationData && { revocationData: copyRevocationData(revocationData) }),
     };
 
     if (tsaList.length === 0) {
