@@ -285,7 +285,9 @@ boundary needs one direct unsigned `/Prev` whose value is the preceding accepted
 offset. The bytes between accepted boundaries may contain only whitespace/comments,
 complete physical objects, and the accepted xref framing; no object can follow the chosen
 xref target before its `startxref`. A tightly framed two-xref linearized base is collapsed
-to its `/L` endpoint before ordinary append checks begin. This rejects a terminal
+to its `/L` endpoint before ordinary append checks begin; its two sections may be classic
+tables or XRef streams. Sections before the first accepted one may be unusable only when a
+later section without `/Prev` starts over; they are never recorded as boundaries. This rejects a terminal
 `startxref` that merely points back to an old xref or an arbitrary appended token sequence.
 
 This is lexical append-boundary evidence, not authoritative xref-chain validation. It
