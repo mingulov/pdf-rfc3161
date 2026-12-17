@@ -123,7 +123,8 @@ describe("timestampPdf omitted options through optimization and retry", () => {
     it("keeps default retry and LTV behavior when optional options are omitted", async () => {
         const result = await timestampPdf(options);
 
-        expect(state.sessionOptions).toHaveBeenCalledTimes(2);
+        // Two attempts for the first timestamp, then the one over the DSS.
+        expect(state.sessionOptions).toHaveBeenCalledTimes(3);
         expect(state.sessionOptions.mock.calls[0]?.[0]).toMatchObject({
             enableLTV: false,
             prepareOptions: { signatureSize: 0 },
@@ -132,8 +133,12 @@ describe("timestampPdf omitted options through optimization and retry", () => {
             enableLTV: false,
             prepareOptions: { signatureSize: 4096 },
         });
-        expect(state.send).toHaveBeenCalledTimes(2);
-        expect(state.embed).toHaveBeenCalledTimes(2);
+        expect(state.sessionOptions.mock.calls[2]?.[0]).toMatchObject({
+            enableLTV: false,
+            prepareOptions: { signatureSize: 4096 },
+        });
+        expect(state.send).toHaveBeenCalledTimes(3);
+        expect(state.embed).toHaveBeenCalledTimes(3);
         expect(state.addDss).toHaveBeenCalledTimes(1);
         expect(result.ltvData).toEqual({ certificates: [], crls: [], ocspResponses: [] });
     });
@@ -199,6 +204,7 @@ describe("timestampPdf omitted options through optimization and retry", () => {
             ...options,
             signatureSize: 65536,
             optimizePlaceholder: true,
+            enableLTV: false,
         }).then(
             () => {
                 throw new Error("unexpected success past the reservation cap");
@@ -219,11 +225,11 @@ describe("timestampPdf omitted options through optimization and retry", () => {
     });
 
     it("keeps the omitted defaults through the optimization probe and retry", async () => {
-        await timestampPdf({ ...options, optimizePlaceholder: true });
+        await timestampPdf({ ...options, optimizePlaceholder: true, enableLTV: false });
 
         expect(state.sessionOptions).toHaveBeenCalledTimes(3);
         expect(state.sessionOptions.mock.calls[0]?.[0]).toMatchObject({
-            enableLTV: true,
+            enableLTV: false,
             prepareOptions: { signatureSize: 0, optimizePlaceholder: true },
         });
         expect(state.sessionOptions.mock.calls[1]?.[0]).toMatchObject({
@@ -236,7 +242,7 @@ describe("timestampPdf omitted options through optimization and retry", () => {
         });
         expect(state.send).toHaveBeenCalledTimes(3);
         expect(state.embed).toHaveBeenCalledTimes(2);
-        expect(state.addDss).toHaveBeenCalledTimes(1);
+        expect(state.addDss).not.toHaveBeenCalled();
     });
 
     it("surfaces the placeholder error when the final retry attempt still does not fit", async () => {

@@ -264,23 +264,22 @@ async function recordPositive(
 }
 
 /**
- * Expected downstream shapes. The modern input uses object streams, so
- * its DSS lands in a compressed stream with no literal markers and the
- * engine reports "appended-data"; the classic input keeps literal
- * objects, so its DSS reports "signature-update". A second timestamp
- * leaves signature markers behind the first element.
+ * Expected downstream shapes. One-call signing writes the DSS first, so the
+ * last timestamp covers the whole file; Acrobat rejects one that anything
+ * follows. A manual session still appends its DSS, which lands in a
+ * compressed stream without literal markers ("appended-data").
  */
-const MODERN_LTV_SHAPE: PositiveExpectation = {
+const SEALED_LTV_SHAPE: PositiveExpectation = {
+    trailingKinds: ["none"],
+    coversWholeFile: [true],
+};
+const SESSION_LTV_SHAPE: PositiveExpectation = {
     trailingKinds: ["appended-data"],
     coversWholeFile: [false],
 };
-const CLASSIC_LTV_SHAPE: PositiveExpectation = {
-    trailingKinds: ["signature-update"],
-    coversWholeFile: [false],
-};
 const SECOND_TIMESTAMP_SHAPE: PositiveExpectation = {
-    trailingKinds: ["signature-update", "appended-data"],
-    coversWholeFile: [false, false],
+    trailingKinds: ["signature-update", "none"],
+    coversWholeFile: [false, true],
 };
 
 /**
@@ -321,7 +320,7 @@ export async function runPositiveJourneys(
                 `${name}-one-call-ltv`,
                 result.pdf,
                 1,
-                name === "classic" ? CLASSIC_LTV_SHAPE : MODERN_LTV_SHAPE,
+                SEALED_LTV_SHAPE,
                 result.timestamp.genTime
             )
         );
@@ -363,7 +362,7 @@ export async function runPositiveJourneys(
         });
         const response = await sendTimestampRequest(request, { url: urls.tsa, retry: 0 });
         const manual = await session.embedTimestampToken(response);
-        outputs.push(await recordPositive("modern-manual-session", manual, 1, MODERN_LTV_SHAPE));
+        outputs.push(await recordPositive("modern-manual-session", manual, 1, SESSION_LTV_SHAPE));
     } finally {
         session.dispose();
     }
@@ -386,7 +385,7 @@ export async function runPositiveJourneys(
             "modern-default-ltv",
             defaultLtv.pdf,
             1,
-            MODERN_LTV_SHAPE,
+            SEALED_LTV_SHAPE,
             defaultLtv.timestamp.genTime
         )
     );

@@ -1,0 +1,217 @@
+/**
+ * Adobe Acrobat reports a document timestamp as invalid ("document modified")
+ * when anything follows it, including the DSS that carries its LTV data. pyHanko,
+ * qpdf and this library's own verifier accept such files, so these tests pin the
+ * structure instead: the last timestamp covers the whole file, DSS included.
+ * See docs/superpowers/specs/2026-12-17-ltv-before-timestamp-design.md.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+    extractTimestamps,
+    timestampPdf,
+    timestampPdfMultiple,
+    verifyTimestamp,
+} from "../../../core/src/index.js";
+import * as ltv from "../../../core/src/pdf/ltv.js";
+import {
+    createRFC3161TokenFixtureFromRequest,
+    type RFC3161TokenFixtureOptions,
+} from "../fixtures/rfc3161-token.js";
+import { makeInput } from "../utils/timestamp-fixtures.js";
+
+const tsa = { url: "https://timestamp.mock.test", retry: 0 };
+const otherTsa = { url: "https://second-timestamp.mock.test", retry: 0 };
+const OCSP = Uint8Array.of(0x30, 0x03, 0x0a, 0x01, 0x00);
+
+type Answer = RFC3161TokenFixtureOptions | "http-500" | "garbage";
+let answers: Answer[];
+let requestedUrls: string[];
+
+/** Every answer is served once, in order; later requests get a valid token. */
+async function answerTsaRequest(url: string | URL | Request, init?: RequestInit) {
+    if (!(init?.body instanceof ArrayBuffer)) throw new Error("Expected a TSA request");
+    requestedUrls.push(url instanceof Request ? url.url : url.toString());
+    const answer = answers.shift() ?? {};
+    if (answer === "http-500") return new Response("busy", { status: 500 });
+    const headers = { "content-type": "application/timestamp-reply" };
+    if (answer === "garbage") return new Response(Uint8Array.of(1, 2, 3), { headers });
+    const fixture = await createRFC3161TokenFixtureFromRequest(new Uint8Array(init.body), {
+        ...answer,
+        form: "response",
+    });
+    return new Response(new Uint8Array(fixture.response).buffer, { headers });
+}
+
+async function expectSealed(pdf: Uint8Array, count: number): Promise<void> {
+    const timestamps = await extractTimestamps(pdf);
+    expect(timestamps).toHaveLength(count);
+    for (const timestamp of timestamps) {
+        const result = await verifyTimestamp(timestamp, { pdf, trustStore: null });
+        expect(result.verificationError).toBeUndefined();
+        expect(result.verified).toBe(true);
+    }
+    const ends = timestamps.map(({ byteRange }) => byteRange[2] + byteRange[3]);
+    expect(Math.max(...ends)).toBe(pdf.length);
+}
+
+const startsWith = (pdf: Uint8Array, prefix: Uint8Array): boolean =>
+    Buffer.compare(pdf.subarray(0, prefix.length), prefix) === 0;
+
+beforeEach(() => {
+    answers = [];
+    requestedUrls = [];
+    vi.stubGlobal("fetch", vi.fn(answerTsaRequest));
+});
+afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+});
+
+describe("LTV data is written before the last timestamp", () => {
+    it.each([
+        ["cross-reference streams", true],
+        ["a classic table", false],
+    ])("by default, for a PDF with %s", async (_: string, streams: boolean) => {
+        const pdf = await makeInput(streams);
+        const result = await timestampPdf({ pdf, tsa });
+
+        await expectSealed(result.pdf, 1);
+        expect(startsWith(result.pdf, pdf)).toBe(true);
+        expect((await ltv.getDSSInfo(result.pdf))?.certs).toBeGreaterThan(0);
+        expect(result.ltvData?.certificates.length).toBeGreaterThan(0);
+        expect(result.ltvErrors).toBeUndefined();
+        expect(requestedUrls).toHaveLength(2);
+
+        const [embedded] = await extractTimestamps(result.pdf);
+        expect(embedded?.info.messageDigest).toBe(result.timestamp.messageDigest);
+    });
+
+    it("sends one request and adds no DSS when LTV is off", async () => {
+        const result = await timestampPdf({ pdf: await makeInput(true), tsa, enableLTV: false });
+
+        await expectSealed(result.pdf, 1);
+        expect(await ltv.getDSSInfo(result.pdf)).toBeNull();
+        expect(requestedUrls).toHaveLength(1);
+    });
+
+    it("sizes an optimized placeholder from the first response", async () => {
+        const pdf = await makeInput(true);
+        const plain = await timestampPdf({ pdf, tsa });
+        requestedUrls = [];
+        const result = await timestampPdf({ pdf, tsa, optimizePlaceholder: true });
+
+        await expectSealed(result.pdf, 1);
+        expect(result.pdf.length).toBeLessThan(plain.pdf.length);
+        expect(requestedUrls).toHaveLength(2);
+    });
+
+    it("grows a too-small placeholder once, not once per signing", async () => {
+        const result = await timestampPdf({ pdf: await makeInput(true), tsa, signatureSize: 64 });
+
+        await expectSealed(result.pdf, 1);
+        expect(requestedUrls).toHaveLength(3);
+    });
+
+    it("needs one request when the caller supplies the LTV data", async () => {
+        const collect = vi.spyOn(ltv, "completeLTVData");
+        const result = await timestampPdf({
+            pdf: await makeInput(true),
+            tsa,
+            revocationData: { ocspResponses: [OCSP] },
+        });
+
+        await expectSealed(result.pdf, 1);
+        expect(await ltv.getDSSInfo(result.pdf)).toMatchObject({ certs: 0, ocsps: 1 });
+        expect(result.ltvData).toEqual({ certificates: [], crls: [], ocspResponses: [OCSP] });
+        expect(collect).not.toHaveBeenCalled();
+        expect(requestedUrls).toHaveLength(1);
+    });
+
+    it("accepts a document exactly as large as maxSize", async () => {
+        const pdf = await makeInput(true);
+        const result = await timestampPdf({ pdf, tsa, maxSize: pdf.length });
+        await expectSealed(result.pdf, 1);
+    });
+});
+
+describe("the second signing", () => {
+    it.each<[string, Answer]>([
+        ["the TSA is unavailable", "http-500"],
+        ["the TSA rejects the request", { status: 2, includeToken: false }],
+        ["the response is malformed", "garbage"],
+        ["the response is for another document", { imprint: "mismatch" }],
+    ])("falls back to the first timestamp when %s", async (_: string, answer: Answer) => {
+        answers = [{}, answer];
+        const result = await timestampPdf({ pdf: await makeInput(true), tsa });
+
+        await expectSealed(result.pdf, 1);
+        expect(await ltv.getDSSInfo(result.pdf)).toBeNull();
+        expect(result.ltvData).toBeUndefined();
+        expect(result.ltvErrors?.at(-1)).toMatch(/^LTV data was not embedded: /);
+        expect(requestedUrls).toHaveLength(2);
+    });
+
+    it("still fails when the first signing fails", async () => {
+        answers = ["http-500"];
+        await expect(timestampPdf({ pdf: await makeInput(true), tsa })).rejects.toMatchObject({
+            code: "NETWORK_ERROR",
+        });
+        expect(requestedUrls).toHaveLength(1);
+    });
+
+    it("reports a TSA that switched to a certificate the DSS does not contain", async () => {
+        const dates = { notBefore: "2020-01-01T00:00:00Z", notAfter: "2035-01-01T00:00:00Z" };
+        answers = [{}, { signerValidityDates: dates }];
+        const result = await timestampPdf({ pdf: await makeInput(true), tsa });
+
+        await expectSealed(result.pdf, 1);
+        expect(result.ltvData).toBeDefined();
+        expect(result.ltvErrors).toEqual([
+            "The TSA used a certificate for the final timestamp that the embedded LTV data does not include",
+        ]);
+        expect(requestedUrls).toHaveLength(2);
+    });
+});
+
+describe("timestampPdfMultiple", () => {
+    it("asks only the last TSA twice", async () => {
+        const result = await timestampPdfMultiple({
+            pdf: await makeInput(true),
+            tsaList: [tsa, otherTsa],
+        });
+
+        await expectSealed(result.pdf, 2);
+        expect(result.timestamps).toHaveLength(2);
+        expect(result.ltvData).toHaveLength(2);
+        expect(result.ltvErrors).toBeUndefined();
+        expect(requestedUrls.map((url) => new URL(url).host)).toEqual([
+            "timestamp.mock.test",
+            "second-timestamp.mock.test",
+            "second-timestamp.mock.test",
+        ]);
+    });
+
+    it("reports LTV data that could not be embedded", async () => {
+        answers = [{}, {}, "http-500"];
+        const result = await timestampPdfMultiple({
+            pdf: await makeInput(true),
+            tsaList: [tsa, otherTsa],
+        });
+
+        await expectSealed(result.pdf, 2);
+        expect(result.ltvData).toHaveLength(1);
+        expect(result.ltvErrors?.at(-1)).toMatch(/^LTV data was not embedded: /);
+    });
+
+    it("sends one request per TSA when LTV is off", async () => {
+        const result = await timestampPdfMultiple({
+            pdf: await makeInput(true),
+            tsaList: [tsa, otherTsa],
+            enableLTV: false,
+        });
+
+        await expectSealed(result.pdf, 2);
+        expect(result.ltvData).toBeUndefined();
+        expect(requestedUrls).toHaveLength(2);
+    });
+});

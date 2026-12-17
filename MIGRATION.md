@@ -2,6 +2,30 @@
 
 This document covers breaking changes between major releases of `pdf-rfc3161`.
 
+## 0.4.2 -> 0.4.3
+
+Adobe Acrobat reports a document timestamp as invalid ("document modified") when anything
+follows it. Versions 0.2.0 to 0.4.2 wrote the LTV data after the timestamp, which is the
+default. The LTV data now comes first and the timestamp last. No API was removed.
+
+- `timestampPdf` with LTV (the default) sends **two TSA requests** instead of one. Check this
+  if your TSA charges per request or limits the rate. `enableLTV: false`, or your own
+  `revocationData`, needs one.
+- `timestampPdfMultiple` with LTV sends one extra request, to the last TSA. Its result has a
+  new optional `ltvErrors`.
+- If the second request fails, the result is the first timestamp without `ltvData`, and
+  `ltvErrors` contains the reason. Check `ltvData` if you require LTV data.
+- With `revocationData` that has no `certificates`, `ltvData.certificates` is now empty. The
+  TSA certificates are still in the timestamp token.
+- `TimestampSession` with `enableLTV` still writes the LTV data last. To get a file that
+  Acrobat accepts, timestamp the result with a second session and `enableLTV: false`.
+
+To repair an existing file, verify it, then add one more timestamp without LTV:
+
+```bash
+pdf-rfc3161 timestamp <tsa-url> affected.pdf repaired.pdf --no-ltv
+```
+
 ## 0.4.0 -> 0.4.1
 
 No API was added or removed. Two error cases are new:

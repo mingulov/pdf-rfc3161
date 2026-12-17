@@ -67,7 +67,10 @@ export interface TimestampSessionOptions {
  * etc.) -- the session is not a "less safe" mode. The flag that
  * differs in behaviour is LTV: `timestampPdf` extracts and returns
  * the LTV bundle to the caller; the session embeds LTV in the PDF
- * but does not return the bundle separately.
+ * but does not return the bundle separately. The session handles one
+ * response, so its LTV data follows the timestamp. Adobe Acrobat reports
+ * such a timestamp as invalid until a second session with
+ * `enableLTV: false` timestamps the result.
  */
 /**
  * Simplified API for handling multi-step (async/manual) timestamping workflows.
