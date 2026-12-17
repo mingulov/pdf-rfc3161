@@ -50,7 +50,8 @@ export interface TimestampSessionOptions {
  * TimestampSession vs timestampPdf -- which to use:
  *
  *   - `timestampPdf({ pdf, tsa })` is the one-call API. It does
- *     prepare -> TSQ -> send -> embed -> (optional LTV) for you.
+ *     prepare -> TSQ -> send -> embed for you, and writes LTV data
+ *     before the timestamp.
  *     Use this for almost everything. Internally, it constructs a
  *     TimestampSession and drives it.
  *

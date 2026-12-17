@@ -599,7 +599,7 @@ function writeArchiveCheck(consumerDirectory: string, inputPath: string): string
             "for (const enableLTV of [false, true]) {",
             "    const multiple = await api.timestampPdfMultiple({",
             "        pdf: flagged, tsaList: [tsa, tsa], enableLTV, ignoreEncryption: true,",
-            "        revocationData: {},",
+            "        revocationData: { ocspResponses: [Uint8Array.of(0x30, 0x00)] },",
             "    });",
             "    const verified = await api.verifyPdfTimestamps(multiple.pdf, {",
             "        ignoreEncryption: true, trustStore: null,",

@@ -197,10 +197,12 @@ const result = await timestampPdf({
 LTV is on by default and takes **two TSA requests** per timestamp. Adobe Acrobat reports a
 timestamp as invalid ("document modified") when anything follows it, so the LTV data has to be
 in the file first, and the TSA certificates are known only from a response. The first response
-supplies them; the second one timestamps the file with the LTV data. If the second request
-fails, you get the first timestamp without LTV data, and `ltvErrors` says why.
+supplies them; the second one timestamps the file with the LTV data. If the TSA cannot be
+reached for the second request, you get the first timestamp without LTV data, and `ltvErrors`
+says why.
 
-One request is enough with `enableLTV: false` or with your own `revocationData`.
+One request is enough with `enableLTV: false` or with your own `revocationData`
+(`optimizePlaceholder` adds one in both cases).
 
 Versions 0.2.0 to 0.4.2 wrote the LTV data after the timestamp. To repair such a file, verify
 it, then add one more timestamp with `enableLTV: false` (CLI: `--no-ltv`).
@@ -230,6 +232,9 @@ const updatedPdf = await addVRIForSignature(
     }
 );
 ```
+
+Adobe Acrobat reports the newest timestamp as invalid after such an update. Add another
+timestamp with `enableLTV: false` afterwards.
 
 `addVRI` and `addVRIEnhanced` are deprecated transition wrappers. See
 [MIGRATION.md](./MIGRATION.md) for the supported field-bound replacement. Archive renewal never
@@ -494,7 +499,7 @@ const collected = await completeLTVData(ltvData, {
     },
 });
 
-// Supply pre-fetched LTV data (no network needed)
+// Supply pre-fetched LTV data (only the TSA is contacted)
 const result = await timestampPdf({
     pdf: pdfBytes,
     tsa: { url: "https://tsa.example.com" },
@@ -509,8 +514,8 @@ const result = await timestampPdf({
 ```
 
 Collection is best-effort: failures never fail signing. The one-call
-result carries them in `ltvErrors` (present only when collection ran and
-reported errors), `TimestampSession.getLTVErrors()` returns a copy of the
+result carries them in `ltvErrors`, which also says when LTV data was not
+embedded or the TSA changed its certificates. `TimestampSession.getLTVErrors()` returns a copy of the
 latest admitted embed's diagnostics (reset when that embed starts and on dispose), and
 `archiveTimestamp` combines its own collection diagnostics with the final
 timestamp's. Caller `revocationData` is silently ignored when `enableLTV`

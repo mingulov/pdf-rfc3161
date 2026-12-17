@@ -93,7 +93,8 @@ export interface TimestampOptions {
      * Whether to optimize the signature placeholder size.
      * If true, may perform an additional TSA request to determine exact token size,
      * reducing file size and padding. Automatic LTV collection already has a
-     * first token to measure, so it needs no additional request.
+     * first token to measure, so it needs no additional request; in
+     * `timestampPdfMultiple` that applies to the last TSA only.
      */
     optimizePlaceholder?: boolean;
     /**
@@ -160,11 +161,10 @@ export interface TimestampResult {
         ocspResponses: Uint8Array[];
     };
     /**
-     * LTV collection diagnostics, present only when collection ran
-     * (`enableLTV`) and reported at least one error. Collection is
-     * best-effort and never signing-fatal: these accompany successful
-     * bytes. Absent when collection was clean, skipped
-     * (`enableLTV: false`), or replaced by caller `revocationData`.
+     * LTV diagnostics, present only with `enableLTV` and at least one
+     * problem: a failed collection, LTV data that could not be embedded, or
+     * a TSA that changed its certificates between the two requests. They
+     * accompany a valid timestamp.
      * `archiveTimestamp` combines its own collection diagnostics with
      * the final timestamp's here. When the LTV data could not be embedded,
      * `ltvData` is absent and the last entry says why. See MIGRATION.md.

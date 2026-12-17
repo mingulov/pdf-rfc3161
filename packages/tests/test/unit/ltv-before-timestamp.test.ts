@@ -25,12 +25,16 @@ const OCSP = Uint8Array.of(0x30, 0x03, 0x0a, 0x01, 0x00);
 
 type Answer = RFC3161TokenFixtureOptions | "http-500" | "garbage";
 let answers: Answer[];
+/** Runs while the first request is pending, like a caller that reuses its buffers. */
+let duringFirstRequest: (() => void) | undefined;
 let requestedUrls: string[];
 
 /** Every answer is served once, in order; later requests get a valid token. */
 async function answerTsaRequest(url: string | URL | Request, init?: RequestInit) {
     if (!(init?.body instanceof ArrayBuffer)) throw new Error("Expected a TSA request");
     requestedUrls.push(url instanceof Request ? url.url : url.toString());
+    duringFirstRequest?.();
+    duringFirstRequest = undefined;
     const answer = answers.shift() ?? {};
     if (answer === "http-500") return new Response("busy", { status: 500 });
     const headers = { "content-type": "application/timestamp-reply" };
@@ -60,6 +64,7 @@ const startsWith = (pdf: Uint8Array, prefix: Uint8Array): boolean =>
 beforeEach(() => {
     answers = [];
     requestedUrls = [];
+    duringFirstRequest = undefined;
     vi.stubGlobal("fetch", vi.fn(answerTsaRequest));
 });
 afterEach(() => {
@@ -127,6 +132,48 @@ describe("LTV data is written before the last timestamp", () => {
         expect(requestedUrls).toHaveLength(1);
     });
 
+    it("embeds and returns the same supplied LTV data when the caller changes it", async () => {
+        const supplied = { ocspResponses: [OCSP.slice()] };
+        duringFirstRequest = () => {
+            supplied.ocspResponses[0]?.fill(0);
+            supplied.ocspResponses.push(OCSP);
+        };
+        const result = await timestampPdf({
+            pdf: await makeInput(true),
+            tsa,
+            revocationData: supplied,
+        });
+
+        expect(result.ltvData?.ocspResponses).toEqual([OCSP]);
+        expect((await ltv.getDSSInfo(result.pdf))?.ocsps).toBe(1);
+    });
+
+    it("adds no DSS for empty supplied LTV data and says so", async () => {
+        const result = await timestampPdf({
+            pdf: await makeInput(true),
+            tsa,
+            revocationData: {},
+        });
+
+        await expectSealed(result.pdf, 1);
+        expect(await ltv.getDSSInfo(result.pdf)).toBeNull();
+        expect(result.ltvData).toBeUndefined();
+        expect(result.ltvErrors).toEqual([
+            "LTV data was not embedded: revocationData is empty",
+        ]);
+    });
+
+    it("rejects an invalid signatureSize before parsing the PDF", async () => {
+        await expect(
+            timestampPdf({
+                pdf: Uint8Array.of(1, 2, 3),
+                tsa,
+                signatureSize: -1,
+                revocationData: { ocspResponses: [OCSP] },
+            })
+        ).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    });
+
     it("accepts a document exactly as large as maxSize", async () => {
         const pdf = await makeInput(true);
         const result = await timestampPdf({ pdf, tsa, maxSize: pdf.length });
@@ -135,13 +182,8 @@ describe("LTV data is written before the last timestamp", () => {
 });
 
 describe("the second signing", () => {
-    it.each<[string, Answer]>([
-        ["the TSA is unavailable", "http-500"],
-        ["the TSA rejects the request", { status: 2, includeToken: false }],
-        ["the response is malformed", "garbage"],
-        ["the response is for another document", { imprint: "mismatch" }],
-    ])("falls back to the first timestamp when %s", async (_: string, answer: Answer) => {
-        answers = [{}, answer];
+    it("falls back to the first timestamp when the TSA is unavailable", async () => {
+        answers = [{}, "http-500"];
         const result = await timestampPdf({ pdf: await makeInput(true), tsa });
 
         await expectSealed(result.pdf, 1);
@@ -149,6 +191,38 @@ describe("the second signing", () => {
         expect(result.ltvData).toBeUndefined();
         expect(result.ltvErrors?.at(-1)).toMatch(/^LTV data was not embedded: /);
         expect(requestedUrls).toHaveLength(2);
+    });
+
+    // An answer that arrives but is wrong is a failed signing, not an outage.
+    it.each<[string, Answer, string]>([
+        ["a rejection", { status: 2, includeToken: false }, "TSA_ERROR"],
+        ["a malformed response", "garbage", "INVALID_RESPONSE"],
+        ["a token for another document", { imprint: "mismatch" }, "VERIFICATION_FAILED"],
+        ["an invalid signature", { corruptSignature: true }, "VERIFICATION_FAILED"],
+    ])("fails on %s", async (_: string, answer: Answer, code: string) => {
+        answers = [{}, answer];
+        await expect(timestampPdf({ pdf: await makeInput(true), tsa })).rejects.toMatchObject({
+            code,
+        });
+        expect(requestedUrls).toHaveLength(2);
+    });
+
+    it("signs the original input when the caller changes it meanwhile", async () => {
+        const pdf = await makeInput(true);
+        const original = pdf.slice();
+        const config = { ...tsa };
+        duringFirstRequest = () => {
+            pdf.fill(0x20, 20);
+            config.url = "https://changed.mock.test";
+        };
+        const result = await timestampPdf({ pdf, tsa: config });
+
+        await expectSealed(result.pdf, 1);
+        expect(startsWith(result.pdf, original)).toBe(true);
+        expect(requestedUrls.map((url) => new URL(url).host)).toEqual([
+            "timestamp.mock.test",
+            "timestamp.mock.test",
+        ]);
     });
 
     it("still fails when the first signing fails", async () => {
@@ -159,7 +233,7 @@ describe("the second signing", () => {
         expect(requestedUrls).toHaveLength(1);
     });
 
-    it("reports a TSA that switched to a certificate the DSS does not contain", async () => {
+    it("reports a TSA that switched its certificate", async () => {
         const dates = { notBefore: "2020-01-01T00:00:00Z", notAfter: "2035-01-01T00:00:00Z" };
         answers = [{}, { signerValidityDates: dates }];
         const result = await timestampPdf({ pdf: await makeInput(true), tsa });
@@ -167,7 +241,7 @@ describe("the second signing", () => {
         await expectSealed(result.pdf, 1);
         expect(result.ltvData).toBeDefined();
         expect(result.ltvErrors).toEqual([
-            "The TSA used a certificate for the final timestamp that the embedded LTV data does not include",
+            "The TSA sent other certificates with the final timestamp than those the LTV data was collected for",
         ]);
         expect(requestedUrls).toHaveLength(2);
     });
@@ -189,6 +263,28 @@ describe("timestampPdfMultiple", () => {
             "second-timestamp.mock.test",
             "second-timestamp.mock.test",
         ]);
+    });
+
+    it("ends with a timestamp when the caller shortens tsaList meanwhile", async () => {
+        const tsaList = [tsa, otherTsa];
+        duringFirstRequest = () => {
+            tsaList.pop();
+        };
+        const result = await timestampPdfMultiple({ pdf: await makeInput(true), tsaList });
+
+        await expectSealed(result.pdf, 2);
+    });
+
+    it("fails without contacting later TSAs when one in the middle fails", async () => {
+        answers = [{}, "http-500"];
+        const thirdTsa = { url: "https://third-timestamp.mock.test", retry: 0 };
+        await expect(
+            timestampPdfMultiple({
+                pdf: await makeInput(true),
+                tsaList: [tsa, otherTsa, thirdTsa],
+            })
+        ).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+        expect(requestedUrls).toHaveLength(2);
     });
 
     it("reports LTV data that could not be embedded", async () => {
