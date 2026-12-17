@@ -189,7 +189,7 @@ function resolveFieldName(
 /**
  * First page in reading order. `PDFDocument.getPages()` walks the whole tree
  * and repeats shared nodes, which is exponential or endless on a malformed
- * one; this visits each node once and stops at the first page.
+ * one; this visits each node and /Kids array once and stops at the first page.
  */
 function findFirstPage(pdfDoc: PDFDocument): { node: PDFPageLeaf; ref: PDFRef } {
     const { context, catalog } = pdfDoc;
@@ -207,9 +207,16 @@ function findFirstPage(pdfDoc: PDFDocument): { node: PDFPageLeaf; ref: PDFRef } 
             return { node, ref: entry };
         }
         if (node instanceof PDFPageTree) {
-            const kids = resolvePdfArray(context, node.get(PDFName.of("Kids")), "Page tree /Kids");
+            const kids = resolvePdfArray(
+                context,
+                node.get(PDFName.of("Kids")),
+                "Page tree /Kids"
+            )?.value;
+            // Nodes can share one array, so that is also read only once.
+            if (!kids || visited.has(kids)) continue;
+            visited.add(kids);
             // Reversed, so the first kid is the next one popped.
-            for (const kid of kids?.value.asArray().reverse() ?? []) pending.push(kid);
+            for (const kid of kids.asArray().reverse()) pending.push(kid);
         }
     }
     throw pdfError("PDF has no pages");
