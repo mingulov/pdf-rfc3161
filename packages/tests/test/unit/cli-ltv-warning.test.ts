@@ -8,6 +8,7 @@ import { makeInput } from "../utils/timestamp-fixtures.js";
 describe("CLI timestamp without the requested LTV data", () => {
     let directory: string;
     let failSecondRequest: boolean;
+    let changeCertificate: boolean;
 
     async function run(...flags: string[]): Promise<string> {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -34,6 +35,7 @@ describe("CLI timestamp without the requested LTV data", () => {
         vi.stubEnv("CLI_TEST_MODE", "true");
         directory = mkdtempSync(join(tmpdir(), "pdf-rfc3161-cli-ltv-"));
         failSecondRequest = false;
+        changeCertificate = false;
         let requests = 0;
         vi.stubGlobal(
             "fetch",
@@ -44,7 +46,16 @@ describe("CLI timestamp without the requested LTV data", () => {
                 }
                 const { response } = await createRFC3161TokenFixtureFromRequest(
                     new Uint8Array(init.body),
-                    { form: "response" }
+                    {
+                        form: "response",
+                        ...(changeCertificate &&
+                            requests > 1 && {
+                                signerValidityDates: {
+                                    notBefore: "2020-01-01T00:00:00Z",
+                                    notAfter: "2035-01-01T00:00:00Z",
+                                },
+                            }),
+                    }
                 );
                 return new Response(new Uint8Array(response).buffer, {
                     headers: { "content-type": "application/timestamp-reply" },
@@ -62,6 +73,11 @@ describe("CLI timestamp without the requested LTV data", () => {
     it("warns when the second TSA request failed", async () => {
         failSecondRequest = true;
         expect(await run()).toContain("WARNING: LTV data was not embedded: ");
+    });
+
+    it("warns about a certificate change although LTV data was embedded", async () => {
+        changeCertificate = true;
+        expect(await run()).toContain("WARNING: The TSA sent other certificates");
     });
 
     it("stays quiet when the LTV data was embedded", async () => {

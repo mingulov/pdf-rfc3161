@@ -194,6 +194,18 @@ describe("timestampPdf omitted options through optimization and retry", () => {
         expect(state.embed).toHaveBeenCalledTimes(2);
     });
 
+    it("stops after the first token that is larger than the reservation cap", async () => {
+        const granted = state.parse();
+        state.parse.mockClear();
+        state.parse.mockReturnValueOnce({ ...granted, token: new Uint8Array(65537) });
+
+        await expect(timestampPdf(options)).rejects.toMatchObject({
+            requiredSignatureSize: 65537,
+            message: expect.stringContaining("reservation cap"),
+        });
+        expect(state.send).toHaveBeenCalledTimes(1);
+    });
+
     it("surfaces reservation-cap exhaustion from the optimization probe without another TSA request", async () => {
         state.forceCappedOptimal = true;
         const granted = state.parse();

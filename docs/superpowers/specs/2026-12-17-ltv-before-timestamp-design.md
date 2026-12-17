@@ -33,11 +33,14 @@ ETSI EN 319 142-1 allow a later DSS, and pyHanko accepts all these files.
 
 - `timestampPdf`, LTV on: sign the original (response 1), collect LTV data from its token,
   append the DSS to the original, sign again (response 2), return the second file.
-- The first file is already a complete, validated timestamp. When the second signing fails
-  with a `TimestampError`, return the first file without `ltvData` and say so in
-  `ltvErrors`. A DSS update error still throws, as before.
-- When the second token contains a certificate that the DSS does not, report it in
+- The first file is already a complete, validated timestamp. When the TSA cannot be reached
+  for the second signing (network error, timeout, open circuit), return the first file
+  without `ltvData` and say so in `ltvErrors`. A rejected or invalid second response and a
+  DSS update error throw.
+- When the second token contains other certificates than the collected ones, report it in
   `ltvErrors`. No further requests.
+- Copy the PDF, TSA settings and supplied LTV data before the first request, so both
+  signings see the same input.
 - The second signing starts with the placeholder size that fitted the first token.
   `optimizePlaceholder` uses the first token for its size, so it adds no request.
 - `revocationData`: the caller's data goes into the DSS first; one request. Certificates the
@@ -48,7 +51,7 @@ ETSI EN 319 142-1 allow a later DSS, and pyHanko accepts all these files.
 - `enableLTV: false`: unchanged, one request. `archiveTimestamp`: already in this order.
 - `TimestampSession`: the caller transports one response, so `enableLTV` still appends the
   DSS last. Document it, and how to close the file with a second session.
-- CLI: warn when LTV data was requested but not embedded.
+- CLI: print `ltvErrors` as warnings.
 
 ## Not included
 

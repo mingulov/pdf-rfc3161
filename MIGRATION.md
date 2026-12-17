@@ -4,8 +4,8 @@ This document covers breaking changes between major releases of `pdf-rfc3161`.
 
 ## 0.4.2 -> 0.4.3
 
-Adobe Acrobat reports a document timestamp as invalid ("document modified") when anything
-follows it. Versions 0.2.0 to 0.4.2 wrote the LTV data after the timestamp, which is the
+In our checks, Adobe Acrobat reports the newest document timestamp as invalid ("document
+modified") when anything follows it. Versions 0.2.0 to 0.4.2 wrote the LTV data after the timestamp, which is the
 default. The LTV data now comes first and the timestamp last. No API was removed.
 
 - `timestampPdf` with LTV (the default) sends **two TSA requests** instead of one. Check this
@@ -13,10 +13,14 @@ default. The LTV data now comes first and the timestamp last. No API was removed
   `revocationData`, needs one.
 - `timestampPdfMultiple` with LTV sends one extra request, to the last TSA. Its result has a
   new optional `ltvErrors`.
-- If the second request fails, the result is the first timestamp without `ltvData`, and
-  `ltvErrors` contains the reason. Check `ltvData` if you require LTV data.
+- If the TSA cannot be reached for the second request, the result is the first timestamp
+  without `ltvData`. If you require LTV data, check that `ltvErrors` is absent: it also
+  reports incomplete data and a TSA that changed its certificates.
+- A failed first request now fails the call with `optimizePlaceholder` too, because it is no
+  longer only a size probe.
 - With `revocationData` that has no `certificates`, `ltvData.certificates` is now empty. The
-  TSA certificates are still in the timestamp token.
+  TSA certificates are still in the timestamp token. An empty `revocationData` adds no DSS.
+- The CLI prints `ltvErrors` as warnings.
 - `TimestampSession` with `enableLTV` still writes the LTV data last. To get a file that
   Acrobat accepts, timestamp the result with a second session and `enableLTV: false`.
 
