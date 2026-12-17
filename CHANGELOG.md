@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
 
+## [0.4.2] - 2026-12-17
+
+### Fixed
+
+- `extractTimestamps` and `verifyPdfTimestamps` no longer skip valid
+  timestamps as malformed because of the layout of the original PDF.
+  Versions 0.2.0 to 0.4.1 are affected; the timestamps themselves are valid
+  and need no re-signing. These layouts are now read:
+    - linearized ("fast web view") files with cross-reference streams;
+    - stream data directly followed by `endstream`, with an indirect
+      `/Length`;
+    - a space between the `stream` keyword and its line ending;
+    - an unusable older revision that a later full cross-reference section
+      replaced.
+
+  Archive renewal uses the same reader and benefits too.
+- Signing no longer takes quadratic time on a malformed PDF whose page-tree
+  nodes share one `/Kids` array.
+
+### Changed
+
+- The ESM bundle ceiling moves from 270 to 271 KiB for the fixes above.
+
 ## [0.4.1] - 2026-12-17
 
 ### Security
