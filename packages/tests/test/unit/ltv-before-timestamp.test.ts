@@ -225,6 +225,18 @@ describe("the second signing", () => {
         ]);
     });
 
+    it("keeps inherited TSA settings", async () => {
+        const inherited = { hashAlgorithm: "SHA-512", policy: "1.2.3.4" };
+        const config = Object.assign(Object.create(inherited) as object, tsa);
+        const pdf = await makeInput(true);
+        const single = await timestampPdf({ pdf, tsa: config });
+        const multiple = await timestampPdfMultiple({ pdf, tsaList: [config] });
+
+        for (const timestamp of [single.timestamp, ...multiple.timestamps]) {
+            expect(timestamp).toMatchObject({ hashAlgorithm: "SHA-512", policy: "1.2.3.4" });
+        }
+    });
+
     it("still fails when the first signing fails", async () => {
         answers = ["http-500"];
         await expect(timestampPdf({ pdf: await makeInput(true), tsa })).rejects.toMatchObject({
@@ -297,6 +309,18 @@ describe("timestampPdfMultiple", () => {
         await expectSealed(result.pdf, 2);
         expect(result.ltvData).toHaveLength(1);
         expect(result.ltvErrors?.at(-1)).toMatch(/^LTV data was not embedded: /);
+    });
+
+    it("does not read supplied LTV data when LTV is off", async () => {
+        const detached = OCSP.slice();
+        structuredClone(detached.buffer, { transfer: [detached.buffer] });
+        const result = await timestampPdfMultiple({
+            pdf: await makeInput(true),
+            tsaList: [tsa],
+            enableLTV: false,
+            revocationData: { ocspResponses: [detached] },
+        });
+        await expectSealed(result.pdf, 1);
     });
 
     it("sends one request per TSA when LTV is off", async () => {

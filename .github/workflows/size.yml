@@ -55,7 +55,7 @@ jobs:
       # Reading shared page-tree arrays once increases raw size 276406 ->
       # 276505 bytes (+99); gzip level 9 is 60588 -> 60606 (+18).
       # Writing LTV data before the timestamp increases raw size 277041 ->
-      # 279592 bytes (+2551); gzip level 9 is 60714 -> 61465 (+751).
+      # 279892 bytes (+2851); gzip level 9 is 60714 -> 61541 (+827).
       # Keep a hard 274 KiB ceiling; see docs/maintenance-audit-2026-10.md.
       # Raise only deliberately with measured bundle-diff attribution.
       - name: Enforce ESM bundle size budget (<= 274 KiB)
