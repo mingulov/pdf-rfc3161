@@ -399,18 +399,12 @@ describe("earlier signature downstream verification (T10 C04)", () => {
             if (earlier === undefined || later === undefined) {
                 throw new Error("Earlier timestamp is missing");
             }
-            // timestampPdf enables LTV by default, so each output ends with
-            // a DSS revision its own signature does not cover; both still
-            // verify against their own revision boundaries.
+            // Each timestamp is the last revision of its own output, after the
+            // LTV data, because Acrobat rejects one that anything follows.
             expect(earlier.coversWholeDocument).toBe(false);
-            expect(earlier.byteRange[2] + earlier.byteRange[3]).toBeLessThanOrEqual(
-                first.pdf.length
-            );
-            expect(later.coversWholeDocument).toBe(false);
-            expect(later.byteRange[2] + later.byteRange[3]).toBeGreaterThan(first.pdf.length);
-            expect(later.byteRange[2] + later.byteRange[3]).toBeGreaterThan(
-                earlier.byteRange[2] + earlier.byteRange[3]
-            );
+            expect(earlier.byteRange[2] + earlier.byteRange[3]).toBe(first.pdf.length);
+            expect(later.coversWholeDocument).toBe(true);
+            expect(later.byteRange[2] + later.byteRange[3]).toBe(second.pdf.length);
 
             const tampered = new Uint8Array(second.pdf);
             tampered[10] = (tampered[10] ?? 0) ^ 0xff;

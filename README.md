@@ -194,6 +194,17 @@ const result = await timestampPdf({
 });
 ```
 
+LTV is on by default and takes **two TSA requests** per timestamp. Adobe Acrobat reports a
+timestamp as invalid ("document modified") when anything follows it, so the LTV data has to be
+in the file first, and the TSA certificates are known only from a response. The first response
+supplies them; the second one timestamps the file with the LTV data. If the second request
+fails, you get the first timestamp without LTV data, and `ltvErrors` says why.
+
+One request is enough with `enableLTV: false` or with your own `revocationData`.
+
+Versions 0.2.0 to 0.4.2 wrote the LTV data after the timestamp. To repair such a file, verify
+it, then add one more timestamp with `enableLTV: false` (CLI: `--no-ltv`).
+
 ### Signature-specific VRI (explicit opt-in)
 
 VRI is optional. If a caller has a field-specific interoperability reason, use
@@ -323,7 +334,7 @@ Options:
 | `tsa.timeout`               | `number`     | No       | Request timeout in ms (default: 30000)                                                                                              |
 | `tsa.retry`                 | `number`     | No       | Retry attempts (default: 3)                                                                                                         |
 | `tsa.retryDelay`            | `number`     | No       | Base retry delay in ms (default: 1000)                                                                                              |
-| `enableLTV`                 | `boolean`    | No       | Embed candidate DSS material (default: `true` in 0.2.0); not a trust or validity guarantee                                          |
+| `enableLTV`                 | `boolean`    | No       | Embed candidate DSS material (default: `true`); takes two TSA requests; not a trust or validity guarantee                            |
 | `maxSize`                   | `number`     | No       | Maximum PDF size in bytes (default: 250MB)                                                                                          |
 | `signatureSize`             | `number`     | No       | Initial token space: 8KB for `timestampPdf()`; 16KB for an LTV-enabled `TimestampSession`. Omit or set `0` for that path's default. |
 | `signatureFieldName`        | `string`     | No       | Requested field-name base; deterministic suffixes avoid collisions (default: "Timestamp")                                           |
@@ -334,7 +345,7 @@ Options:
 | `optimizePlaceholder`       | `boolean`    | No       | Optimize signature size (default: false)                                                                                            |
 | `rejectOnRevocationWarning` | `boolean`    | No       | Deprecated no-op retained for source compatibility; TSA statuses 4/5 are always fatal                                               |
 | `ignoreEncryption`          | `boolean`    | No       | Diagnostic parser opt-in for encryption-flagged PDFs across preparation and DSS updates; no password decryption (default: false)      |
-| `revocationData`            | `LTVData`    | No       | Caller-provided candidate material; caller is responsible for trust                                                                 |
+| `revocationData`            | `LTVData`    | No       | Caller-provided candidate material, needs one TSA request; caller is responsible for trust                                           |
 
 Returns a `TimestampResult` with the timestamped PDF, timestamp info, and optional candidate
 `ltvData`. The deprecated `tsaRevocationWarning` field is never set: TSA statuses 4/5 are always
@@ -345,7 +356,9 @@ placeholder" errors.
 
 ### `timestampPdfMultiple(options)`
 
-Adds timestamps from multiple TSAs. Takes a `tsaList` array and supports `enableLTV`.
+Adds timestamps from multiple TSAs. Takes a `tsaList` array and supports `enableLTV`. With LTV,
+only the last TSA gets two requests, because each later timestamp covers the LTV data of the
+earlier ones. `ltvErrors` lists the diagnostics of all TSAs.
 
 ### `extractTimestamps(pdfBytes)`
 
@@ -522,6 +535,11 @@ const response = await myCustomTSAFetch(request);
 // Step 3: Validate the request-bound response, then embed candidate LTV material
 const finalPdf = await session.embedTimestampToken(response);
 ```
+
+With `enableLTV`, a session appends the LTV data **after** the timestamp, because it handles only
+one response. Adobe Acrobat reports such a timestamp as invalid until another timestamp follows.
+To close the file, timestamp `finalPdf` with a second session and `enableLTV: false`, or use
+`enableLTV: false` from the start.
 
 The session rejects a malformed, ambiguous, unbound, or cryptographically
 invalid response before writing the PDF. A `certReq=false` manual response

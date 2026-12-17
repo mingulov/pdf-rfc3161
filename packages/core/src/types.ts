@@ -92,13 +92,17 @@ export interface TimestampOptions {
     /**
      * Whether to optimize the signature placeholder size.
      * If true, may perform an additional TSA request to determine exact token size,
-     * reducing file size and padding.
+     * reducing file size and padding. Automatic LTV collection already has a
+     * first token to measure, so it needs no additional request.
      */
     optimizePlaceholder?: boolean;
     /**
      * Embed DSS (Document Security Store) candidate material, including certificates,
      * CRLs, and OCSP responses. This supplies validation inputs but does not establish
      * revocation trust, TSA trust, or long-term-validity sufficiency.
+     * Takes two TSA requests unless `revocationData` is given, because the
+     * material has to be in the file before the final timestamp.
+     * @default true
      */
     enableLTV?: boolean;
     /**
@@ -162,7 +166,8 @@ export interface TimestampResult {
      * bytes. Absent when collection was clean, skipped
      * (`enableLTV: false`), or replaced by caller `revocationData`.
      * `archiveTimestamp` combines its own collection diagnostics with
-     * the final timestamp's here. See MIGRATION.md.
+     * the final timestamp's here. When the LTV data could not be embedded,
+     * `ltvData` is absent and the last entry says why. See MIGRATION.md.
      */
     ltvErrors?: string[];
     /** @deprecated Successful timestamp operations never set this field. */

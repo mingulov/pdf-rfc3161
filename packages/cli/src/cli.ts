@@ -213,6 +213,10 @@ program
                     console.log(
                         `  LTV Data:    ${String(certCount)} Certs, ${String(crlCount)} CRLs, ${String(ocspCount)} OCSPs embedded`
                     );
+                } else if (options.ltv) {
+                    console.warn(
+                        `WARNING: ${result.ltvErrors?.at(-1) ?? "LTV data was not embedded"}`
+                    );
                 }
             } catch (error: unknown) {
                 handleError(error, options.verbose);
