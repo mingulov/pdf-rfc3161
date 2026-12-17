@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
 
+## [0.4.3] - 2026-12-17
+
+### Fixed
+
+- Timestamps with LTV data, the default, are no longer shown as invalid
+  ("document modified") in Adobe Acrobat. Acrobat rejects the newest document
+  timestamp when anything follows it, so the LTV data is now written before
+  the final timestamp instead of after it. Versions 0.2.0 to 0.4.2 are
+  affected. To repair an existing file, add one more timestamp with
+  `--no-ltv` / `enableLTV: false`. See MIGRATION.md.
+
+### Changed
+
+- **`timestampPdf` with LTV sends two TSA requests instead of one.** The first
+  response supplies the certificates, the second one timestamps the file that
+  contains the LTV data. `enableLTV: false`, or your own `revocationData`,
+  needs one. `timestampPdfMultiple` sends one extra request, to the last TSA.
+- If the TSA cannot be reached for the second request, the result is the first
+  timestamp without `ltvData`, and `ltvErrors` says why. A rejected or invalid
+  second response is an error.
+- `ltvErrors` also reports a TSA that changed its certificates between the two
+  requests. `timestampPdfMultiple` returns `ltvErrors` too, and the CLI prints
+  them as warnings.
+- `revocationData` without `certificates` no longer copies the token's
+  certificates into the DSS, and an empty `revocationData` adds no DSS.
+- A token larger than the 65,536-byte cap fails without another TSA request.
+- The ESM bundle ceiling moves from 271 to 274 KiB for the fix above.
+
+### Known limitation
+
+- `TimestampSession` with `enableLTV` handles one response and still writes the
+  LTV data last. Timestamp its result with a second session and
+  `enableLTV: false` for a file that Acrobat accepts.
+
 ## [0.4.2] - 2026-12-17
 
 ### Fixed
