@@ -77,7 +77,7 @@ interface RevisionBoundary {
     end: number;
 }
 
-interface ClassicXrefFrame {
+interface XrefFrame {
     start: number;
     end: number;
     previous: RevisionPrevious;
@@ -86,7 +86,8 @@ interface ClassicXrefFrame {
 interface FramedRevisionSegment {
     firstObject?: PhysicalObjectFrame;
     linearizedObjectCount: number;
-    classicXrefs: ClassicXrefFrame[];
+    /** The classic table or XRef stream that ends the segment, if any. */
+    xref?: XrefFrame;
 }
 
 interface ParseState {
@@ -685,7 +686,15 @@ function skipStream(
     limit: number,
     dictionary: ParsedDictionary
 ): number | undefined {
-    let dataStart = streamKeywordStart + "stream".length;
+    // Some writers leave a space between the keyword and its line ending.
+    const lineEnd = skipXrefHorizontalPadding(
+        bytes,
+        streamKeywordStart + "stream".length,
+        limit,
+        false
+    );
+    if (lineEnd === undefined) return undefined;
+    let dataStart = lineEnd;
     if (bytes[dataStart] === 0x0d && bytes[dataStart + 1] === 0x0a) {
         dataStart += 2;
     } else if (bytes[dataStart] === 0x0a || bytes[dataStart] === 0x0d) {
@@ -706,14 +715,17 @@ function skipStream(
     // An exactly-one indirect /Length cannot be resolved without duplicating
     // the PDF loader. This bounded lexical fallback intentionally only
     // resumes the physical scan; malformed direct entries never reach it.
+    // Writers may omit the line ending before `endstream`. Without it, the
+    // keyword counts only when `endobj` follows, so payload text that merely
+    // contains the word does not end the stream.
     for (let position = dataStart; position < limit; position += 1) {
+        if (bytes[position] !== 0x65 || !matchesAscii(bytes, position, "endstream")) continue;
+        const end = position + "endstream".length;
+        if (end > limit || (end < limit && !isPdfDelimiter(bytes[end]))) continue;
         const previous = bytes[position - 1];
-        if (
-            (previous === 0x0a || previous === 0x0d) &&
-            matchesKeyword(bytes, position, "endstream", limit)
-        ) {
-            return position + "endstream".length;
-        }
+        if (previous === 0x0a || previous === 0x0d) return end;
+        const next = skipPdfWhitespace(bytes, end, limit);
+        if (next !== end && matchesKeyword(bytes, next, "endobj", limit)) return end;
     }
     return undefined;
 }
@@ -962,7 +974,8 @@ function scanFramedRevisionSegment(
     if (start < 0 || start > markerStart || markerStart > bytes.length) return undefined;
     let firstObject: PhysicalObjectFrame | undefined;
     let linearizedObjectCount = 0;
-    const classicXrefs: ClassicXrefFrame[] = [];
+    let classicXref: XrefFrame | undefined;
+    let finalXrefStream: XrefFrame | undefined;
     let position = start;
     while (position < markerStart) {
         position = skipPdfWhitespaceAndComments(bytes, position, markerStart);
@@ -972,12 +985,12 @@ function scanFramedRevisionSegment(
         // frame is the final non-trivia construct before its startxref.
         // Linearized bases are a narrowly accepted topology, not an excuse
         // to accept a physical object appended after either table.
-        if (classicXrefs.length !== 0) return undefined;
+        if (classicXref !== undefined) return undefined;
 
         if (matchesKeyword(bytes, position, "xref", markerStart)) {
             const classic = parseClassicXrefSection(bytes, position, markerStart);
             if (classic === undefined || classic.end > markerStart) return undefined;
-            classicXrefs.push({ start: position, end: classic.end, previous: classic.previous });
+            classicXref = { start: position, end: classic.end, previous: classic.previous };
             position = classic.end;
             continue;
         }
@@ -989,16 +1002,23 @@ function scanFramedRevisionSegment(
             linearizedObjectCount += 1;
             if (linearizedObjectCount > 1) return undefined;
         }
+        // Like a classic table, an XRef stream frames the segment only when
+        // it is the last construct before the startxref.
+        finalXrefStream =
+            physical.xrefPrevious === undefined
+                ? undefined
+                : { start: position, end: physical.end, previous: physical.xrefPrevious };
         position = physical.end;
     }
-    return { firstObject, linearizedObjectCount, classicXrefs };
+    // A hybrid file's XRef stream precedes the classic table that uses it.
+    return { firstObject, linearizedObjectCount, xref: classicXref ?? finalXrefStream };
 }
 
 /**
  * Recognizes the one special two-section layout permitted for a linearized
  * base PDF. This is intentionally a lexical framing proof, not an xref
- * resolver: it accepts only the exact classic-xref topology emitted by
- * linearizers and collapses it to the terminal base boundary.
+ * resolver: it accepts only the exact topology emitted by linearizers, with
+ * classic tables or XRef streams, and collapses it to the terminal base boundary.
  */
 function validateLinearizedBase(
     bytes: Uint8Array,
@@ -1022,8 +1042,6 @@ function validateLinearizedBase(
         physicalObjects
     );
     if (early === undefined || main === undefined) return undefined;
-    if (early.classicXrefs.length !== 1 || main.classicXrefs.length !== 1) return undefined;
-
     const firstPhysical = early.firstObject;
     const baseEnd = firstPhysical?.linearizedLength;
     if (
@@ -1035,8 +1053,8 @@ function validateLinearizedBase(
         return undefined;
     }
 
-    const earlyXref = early.classicXrefs[0];
-    const mainXref = main.classicXrefs[0];
+    const earlyXref = early.xref;
+    const mainXref = main.xref;
     if (earlyXref === undefined || mainXref === undefined) return undefined;
     if (
         !earlyXref.previous.valid ||
@@ -1256,7 +1274,7 @@ export class PdfSignatureOccurrenceIndex {
         ) {
             // A linearized base has a first-page `startxref 0` section before
             // its terminal section. Charge both bounded lexical scans, then
-            // accept only the exact two-classic-xref topology below.
+            // accept only the exact two-xref topology below.
             this.consumeLexicalWork(earlyLinearizedBoundary.markerStart);
             this.consumeLexicalWork(
                 terminalLinearizedBoundary.markerStart - earlyLinearizedBoundary.end
@@ -1274,10 +1292,15 @@ export class PdfSignatureOccurrenceIndex {
             }
         }
 
+        // Sections before the first accepted one may be unusable history: a
+        // later section without /Prev starts over and no longer refers to
+        // them. They are skipped, never recorded as a revision boundary. Once
+        // a base is accepted, every later section must link to it.
+        let skippedEnd = 0;
         for (; revisionIndex < revisions.length; revisionIndex += 1) {
             const revision = revisions[revisionIndex];
             if (revision === undefined) break;
-            const segmentStart = previousBoundary?.end ?? 0;
+            const segmentStart = previousBoundary?.end ?? skippedEnd;
             this.consumeLexicalWork(revision.markerStart - segmentStart);
             const previous = validateRevisionSegment(
                 pdfBytes,
@@ -1285,11 +1308,15 @@ export class PdfSignatureOccurrenceIndex {
                 revision,
                 physicalObjects
             );
-            if (!previous?.valid) break;
-            if (previousBoundary === undefined && previous.present) break;
-            if (
-                previousBoundary !== undefined &&
-                (!previous.present || previous.value !== previousBoundary.xrefOffset)
+            if (previousBoundary === undefined) {
+                if (!previous?.valid || previous.present) {
+                    skippedEnd = revision.end;
+                    continue;
+                }
+            } else if (
+                !previous?.valid ||
+                !previous.present ||
+                previous.value !== previousBoundary.xrefOffset
             ) {
                 break;
             }
