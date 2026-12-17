@@ -250,7 +250,7 @@ covers each load, and another covers each DSS update:
 | Filtered `/ObjStm`, `/XRef` and DSS streams | Decodes without limit | Decoded: 8 MiB + 16x input, charged before each buffer grows |
 | `/ObjStm` entries sharing one offset | Parses that object once per entry | Same read budget, plus 8 reads per decoded byte |
 | XRef stream `/Size`, `/Index`, `/W` | Builds a list of that size, then discards it | The list is not built |
-| Page tree with shared or cyclic nodes | Walks every path | Signing visits each node once, up to the first page |
+| Page tree with shared or cyclic nodes | Walks every path | Signing visits each node and `/Kids` array once, up to the first page |
 
 The parser can read a byte again only after a `moveTo` seek, so reads are counted between
 seeks. A spent budget makes every later seek throw, including the ones in the parser's own

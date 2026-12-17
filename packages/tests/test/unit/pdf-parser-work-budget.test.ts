@@ -1,6 +1,6 @@
 import { deflateSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
-import { PDFCatalog, PDFDocument } from "pdf-lib-incremental-save";
+import { describe, expect, it, vi } from "vitest";
+import { PDFCatalog, PDFContext, PDFDocument } from "pdf-lib-incremental-save";
 import { extractTimestamps, TimestampSession } from "pdf-rfc3161";
 import { loadPdfDocument } from "../../../core/src/pdf/load.js";
 import { getDSSInfo } from "../../../core/src/pdf/ltv.js";
@@ -243,6 +243,25 @@ describe("first page lookup", () => {
         });
         const page = "50 0 obj\n<</Type/Page/MediaBox[0 0 9 9]>>\nendobj\n";
         await expect(sign(pdfOf(catalog + levels + page))).resolves.toBeInstanceOf(Uint8Array);
+    });
+
+    it("reads a /Kids array shared by many page-tree nodes once", async () => {
+        const nodes = Array.from({ length: 200 }, (_, index) => String(100 + index));
+        const tree =
+            `10 0 obj\n<</Type/Pages/Count 1/Kids[${nodes.join(" 0 R ")} 0 R]>>\nendobj\n` +
+            `11 0 obj\n[${"12 0 R ".repeat(200)}]\nendobj\n12 0 obj\n7\nendobj\n` +
+            nodes.map((n) => `${n} 0 obj\n<</Type/Pages/Count 1/Kids 11 0 R>>\nendobj\n`).join("");
+        const lookup = vi.spyOn(PDFContext.prototype, "lookup");
+        try {
+            await expect(sign(pdfOf(catalog + tree))).rejects.toMatchObject({
+                code: "PDF_ERROR",
+                message: "PDF has no pages",
+            });
+            // Reading the shared array once per node takes over 40,000 lookups.
+            expect(lookup.mock.calls.length).toBeLessThan(5_000);
+        } finally {
+            lookup.mockRestore();
+        }
     });
 
     it("reports a self-referencing page tree as a PDF error", async () => {

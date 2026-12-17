@@ -52,14 +52,16 @@ jobs:
       # level 9 is 58781 -> 60588 (+1807, `gzip -9 -n`): parser work budget
       # +5063, session operation ownership +1009, fresh verification verdicts
       # +538, ignoreEncryption propagation +232.
-      # Keep a hard 270 KiB ceiling; see docs/maintenance-audit-2026-10.md.
+      # Reading shared page-tree arrays once increases raw size 276406 ->
+      # 276505 bytes (+99); gzip level 9 is 60588 -> 60606 (+18).
+      # Keep a hard 271 KiB ceiling; see docs/maintenance-audit-2026-10.md.
       # Raise only deliberately with measured bundle-diff attribution.
-      - name: Enforce ESM bundle size budget (<= 270 KiB)
+      - name: Enforce ESM bundle size budget (<= 271 KiB)
         run: |
           SIZE=$(stat -c%s packages/core/dist/index.js)
-          MAX=276480
-          echo "ESM main bundle: $SIZE bytes (maximum: $MAX bytes / 270 KiB)"
+          MAX=277504
+          echo "ESM main bundle: $SIZE bytes (maximum: $MAX bytes / 271 KiB)"
           if [ "$SIZE" -gt "$MAX" ]; then
-            echo "::error::ESM bundle exceeds 270 KiB (276480 bytes) budget"
+            echo "::error::ESM bundle exceeds 271 KiB (277504 bytes) budget"
             exit 1
           fi
