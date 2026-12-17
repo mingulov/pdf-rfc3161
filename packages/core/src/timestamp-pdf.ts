@@ -11,7 +11,6 @@
  */
 import {
     MAX_SIGNATURE_SIZE,
-    DEFAULT_SIGNATURE_SIZE,
     assertPdfWithinSize,
     assertValidSignatureSize,
 } from "./constants.js";
@@ -169,13 +168,15 @@ async function appendTimestamp(options: TimestampOptions): Promise<SignedRevisio
             // Retry placeholder exhaustion by type, never by message text: an
             // unrelated error that merely mentions the placeholder must not
             // trigger another TSA request.
-            if (error instanceof PlaceholderTooSmallError && attempt < MAX_RETRIES) {
-                const tokenLength = tsResponse?.token.length ?? 0;
-                if (tokenLength > MAX_SIGNATURE_SIZE) throw capError(tokenLength);
-                // Use the optimal size for the token we just received if available
-                const nextSize = tsResponse?.token
-                    ? TimestampSession.calculateOptimalSize(tsResponse.token)
-                    : (currentSignatureSize || DEFAULT_SIGNATURE_SIZE) * 2;
+            // Only embedding throws it, so the parsed token is known here.
+            if (
+                error instanceof PlaceholderTooSmallError &&
+                tsResponse &&
+                attempt < MAX_RETRIES
+            ) {
+                const { token } = tsResponse;
+                if (token.length > MAX_SIGNATURE_SIZE) throw capError(token.length);
+                const nextSize = TimestampSession.calculateOptimalSize(token);
                 // Cap automatic growth and never repeat an identical too-small
                 // reservation or issue an extra TSA request past the cap.
                 const cappedSize = Math.min(nextSize, MAX_SIGNATURE_SIZE);
