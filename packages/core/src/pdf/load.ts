@@ -63,6 +63,7 @@ export interface LoadPdfOptions {
 
 /** Private members of the exactly pinned dependency parser used below. */
 interface SeekableBytes {
+    slice(start: number, end: number): Uint8Array;
     offset(): number;
     moveTo(offset: number): void;
 }
@@ -218,6 +219,10 @@ export async function loadPdfDocument(
         ParseSpeeds.Slow
     ) as unknown as ParserInternals;
     const budget = new PdfWorkBudget(pdfBytes.length);
+    // The parser copies the contents of every stream. They are only read, so a
+    // view is enough. It would show later changes of the caller's array, but no
+    // stream contents ever leave this library or get written again.
+    parser.bytes.slice = (start, end) => pdfBytes.subarray(start, end);
     meterReads(parser.bytes, budget);
     parser.parseIndirectObject = () => parseIndirectObject(parser, budget);
 

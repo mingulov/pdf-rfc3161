@@ -171,9 +171,9 @@ function largestPhysicalHeaderObjectNumber(pdfBytes: Uint8Array): number {
     const budget = createHeaderScanBudget(pdfBytes.length);
 
     for (let offset = 0; offset < pdfBytes.length; offset++) {
-        if (!isAsciiDigit(pdfBytes[offset]) || isAsciiDigit(pdfBytes[offset - 1])) {
-            continue;
-        }
+        // Runs for every byte of the document, so the common case comes first.
+        const byte = pdfBytes[offset] ?? 0;
+        if (byte < 0x30 || byte > 0x39 || isAsciiDigit(pdfBytes[offset - 1])) continue;
 
         const object = readHeaderInteger(pdfBytes, offset);
         const generationSeparator = scanHeaderSeparators(pdfBytes, object.next, budget);
