@@ -950,7 +950,7 @@ The one-call `timestampPdf()` path initially reserves 8KB for the RFC 3161
 token, including when LTV is enabled, because it adds the candidate validation
 material after embedding that token. If the token does not fit, the one-call
 retry loop grows the placeholder. A directly constructed `TimestampSession`
-uses a 16KB default when `enableLTV: true` and 8KB otherwise. Set
+uses a 16KB default, and 8KB with `enableLTV: false`. Set
 `signatureSize` explicitly if the TSA token for your policy requires more
 space.
 
@@ -1100,6 +1100,8 @@ If you were invoking the CLI with an explicit positive flag (e.g.
 `pdf-rfc3161-cli timestamp ... --ltv`), drop the flag -- the protections are
 now on by default. To restore the 0.1.x CLI behaviour of producing a
 non-LTV signature, pass `--no-ltv` explicitly.
+
+0.5.0 has changed this back for LTV data: it is off by default, and `--ltv` turns it on.
 
 `archive --no-update` previously was documented but ineffective. It now skips
 embedded OCSP/CRL candidates from verified existing document timestamps. Their

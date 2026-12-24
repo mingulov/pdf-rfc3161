@@ -165,4 +165,18 @@ describe("Unified API Tests", () => {
         expect(changelog).toContain("TSA statuses 4/5 are always fatal");
         expect(cliSource).toContain("Deprecated no-op: TSA statuses 4/5 are always fatal");
     });
+
+    // npm shows the one of its package, which was forgotten when the default changed.
+    it.each([
+        ["README.md", "enableLTV: true"],
+        ["packages/core/README.md", "enableLTV: true"],
+        ["packages/cli/README.md", "--ltv"],
+    ])("says in %s how to turn LTV data on, not off", (name, option) => {
+        const url = new URL("../../../../" + name, import.meta.url);
+        const readme = readFileSync(url, "utf8").replace(/\s{1,100}/g, " ");
+
+        expect(readme).toContain(option);
+        expect(readme).not.toMatch(/LTV( data)? is (on|enabled) by default/i);
+        expect(readme).toMatch(/\btwo\b.{1,10}(requests|--ltv)/);
+    });
 });

@@ -192,7 +192,7 @@ describe("TimestampSession", () => {
         it("should use LTV_SIGNATURE_SIZE when enableLTV is undefined", () => {
             const session = new TimestampSession(pdfBytes);
 
-            expect(session.signatureSize).toBe(16384); // LTV is enabled by default
+            expect(session.signatureSize).toBe(16384); // Room for a whole certificate chain
         });
 
         it("should allow manual signature size override", () => {

@@ -25,12 +25,16 @@ await writeFile("document-timestamped.pdf", result.pdf);
 FreeTSA is used here only as a testing/development endpoint. Selecting a TSA URL does not trust
 its timestamps; choose a production TSA and verification roots according to your policy.
 
-LTV is enabled by default. The library collects and embeds certificates, CRLs, and OCSP responses as DSS candidate material. This is validation input only: it does not establish TSA trust, validate revocation freshness, or guarantee long-term validity. Set `enableLTV: false` to skip automatic candidate-material collection.
+This sends one request to the TSA and adds no LTV data. With `enableLTV: true` the library also
+collects certificates, CRLs, and OCSP responses and embeds them, so that the timestamp can still be
+checked when the servers of the CA no longer answer. This takes two requests, and some TSAs charge for
+each. The data is validation input only: it does not establish TSA trust, validate revocation
+freshness, or guarantee long-term validity. `archiveTimestamp` can add it later, as long as the
+certificate of the TSA is valid.
 
 `timestampPdf()` initially reserves 8 KB for the timestamp token and retries with a larger
-placeholder if needed. A directly constructed `TimestampSession` defaults to 16 KB with LTV
-enabled and 8 KB otherwise. Omit `signatureSize` or set it to `0` to use the selected API path's
-default.
+placeholder if needed. A directly constructed `TimestampSession` reserves 16 KB, or 8 KB with
+`enableLTV: false`. Omit `signatureSize` or set it to `0` to use these defaults.
 
 ## Trust is caller-owned
 
