@@ -9,7 +9,9 @@ import {
     PDFRef,
     PDFString,
 } from "pdf-lib-incremental-save";
-import { TimestampErrorCode } from "../../../core/src/index.js";
+import { inspectPdfTimestamps, TimestampErrorCode } from "../../../core/src/index.js";
+import { TimestampSession } from "../../../core/src/session.js";
+import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";
 import { preparePdfForTimestamp } from "../../../core/src/pdf/prepare.js";
 
 interface FormFixtureOptions {
@@ -315,6 +317,25 @@ describe("preparePdfForTimestamp form preservation", () => {
         await expect(prepareError(await oversizedFieldHierarchyPdf())).resolves.toMatchObject({
             code: TimestampErrorCode.PDF_ERROR,
         });
+    });
+
+    it("signs a form only when the reader can still read it with the new field", async () => {
+        // The reader accepts 10,000 fields and the timestamp is one of them.
+        await expect(
+            prepareError(await oversizedFieldHierarchyPdf(10_000))
+        ).resolves.toMatchObject({ code: TimestampErrorCode.PDF_ERROR });
+
+        const session = new TimestampSession(await oversizedFieldHierarchyPdf(9_999), {
+            enableLTV: false,
+        });
+        const request = await session.createTimestampRequest();
+        const { response } = await createRFC3161TokenFixtureFromRequest(request, {
+            form: "response",
+        });
+        const signed = await session.embedTimestampToken(response);
+        const inspection = await inspectPdfTimestamps(signed);
+        expect(inspection.unreadable).toEqual([]);
+        expect(inspection.timestamps).toHaveLength(1);
     });
 });
 

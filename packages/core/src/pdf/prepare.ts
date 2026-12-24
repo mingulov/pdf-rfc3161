@@ -243,7 +243,8 @@ function collectFieldNames(context: PDFDict["context"], fields: PDFArray): Set<s
         if (depth >= MAX_FIELD_HIERARCHY_DEPTH) {
             throw pdfError("Field hierarchy exceeds the supported depth");
         }
-        if (++entryCount > MAX_FIELD_HIERARCHY_NODES) {
+        // The new timestamp field needs one entry too, or the reader could not find it.
+        if (++entryCount >= MAX_FIELD_HIERARCHY_NODES) {
             throw pdfError("Field hierarchy exceeds the supported node count");
         }
         const field = resolvePdfDict(context, rawField, "Field");
