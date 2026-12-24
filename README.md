@@ -308,6 +308,9 @@ const result = await archiveTimestamp({
 });
 ```
 
+`result.renewedTimestamps` is the number of valid earlier timestamps. If it is `0`, nothing was
+renewed: the PDF only got a new timestamp.
+
 ### Extract and Verify Timestamps
 
 Extract timestamps from an existing PDF:
