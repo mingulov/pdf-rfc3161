@@ -695,7 +695,7 @@ function calculateByteRanges(
 }
 
 /**
- * Updates the ByteRange values in a prepared PDF.
+ * Writes the ByteRange values into a prepared PDF, in place, and returns it.
  *
  * @internal Exported for PDF-invariant regression tests only; not part of
  * the package surface.
@@ -754,10 +754,6 @@ function replaceByteRangeAt(
     const finalStr = basicStr + " ".repeat(padding);
 
     // Strict in-place replacement
-    const result = new Uint8Array(pdfBytes);
-    const replacement = new TextEncoder().encode(finalStr);
-
-    result.set(replacement, index);
-
-    return result;
+    pdfBytes.set(new TextEncoder().encode(finalStr), index);
+    return pdfBytes;
 }

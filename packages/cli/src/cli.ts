@@ -52,6 +52,11 @@ function wholeNumber(minimum: number): (value: string) => number {
     };
 }
 
+/** The library takes a plain Uint8Array; Buffer methods behave differently. */
+function withoutCopy({ buffer, byteOffset, length }: Buffer<ArrayBuffer>): Uint8Array {
+    return new Uint8Array(buffer, byteOffset, length);
+}
+
 /**
  * Shows control and text-direction characters as escapes. Text from a PDF, a
  * certificate or a server could otherwise change the terminal or add a line
@@ -175,7 +180,7 @@ program
 
                 // Read input PDF
                 const pdfBytes = await readFile(inputFile);
-                const pdfData = new Uint8Array(pdfBytes);
+                const pdfData = withoutCopy(pdfBytes);
 
                 if (options.verbose) {
                     console.log(`Read ${String(pdfBytes.length)} bytes from ${inputFile}`);
@@ -311,7 +316,7 @@ program
                 }
 
                 const pdfBytes = await readFile(inputFile);
-                const pdfData = new Uint8Array(pdfBytes);
+                const pdfData = withoutCopy(pdfBytes);
 
                 if (cmdOptions.verbose) {
                     console.log("Processing document...");
@@ -407,7 +412,7 @@ program
 
                 // Read input PDF
                 const pdfBytes = await readFile(inputFile);
-                const pdfData = new Uint8Array(pdfBytes);
+                const pdfData = withoutCopy(pdfBytes);
 
                 // One pass finds and verifies all timestamps and counts the LTV data.
                 const {

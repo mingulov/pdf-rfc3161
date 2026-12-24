@@ -285,7 +285,7 @@ async function collectLTVData(
  */
 export async function timestampPdf(options: TimestampOptions): Promise<TimestampResult> {
     const captured = captureOptions(options);
-    const { pdf, enableLTV = true, revocationData, ignoreEncryption } = captured;
+    const { enableLTV = true, revocationData, ignoreEncryption } = captured;
 
     if (!enableLTV) {
         const signed = await appendTimestamp(captured);
@@ -297,7 +297,9 @@ export async function timestampPdf(options: TimestampOptions): Promise<Timestamp
         const isEmpty = Object.values(ltvData).every((items) => items.length === 0);
         const sealed = await appendTimestamp({
             ...captured,
-            pdf: isEmpty ? pdf : await addDSS(pdf, ltvData, { ignoreEncryption }),
+            pdf: isEmpty
+                ? captured.pdf
+                : await addDSS(captured.pdf, ltvData, { ignoreEncryption }),
         });
         return {
             pdf: sealed.pdf,
@@ -310,14 +312,15 @@ export async function timestampPdf(options: TimestampOptions): Promise<Timestamp
 
     // The first token supplies the certificates and the placeholder size.
     const first = await appendTimestamp({ ...captured, optimizePlaceholder: false });
+    // The input is the start of the first result; a second copy is not needed.
+    captured.pdf = first.pdf.subarray(0, captured.pdf.length);
     const { ltvData, errors } = await collectLTVData(first.token);
-    const pdfWithLTV = await addDSS(pdf, ltvData, { ignoreEncryption });
+    captured.pdf = await addDSS(captured.pdf, ltvData, { ignoreEncryption });
 
     let final: SignedRevision;
     try {
         final = await appendTimestamp({
             ...captured,
-            pdf: pdfWithLTV,
             optimizePlaceholder: false,
             signatureSize: captured.optimizePlaceholder
                 ? TimestampSession.calculateOptimalSize(first.token)

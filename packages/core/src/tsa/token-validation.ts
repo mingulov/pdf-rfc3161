@@ -44,8 +44,16 @@ const HASH_LENGTHS: Readonly<Record<HashAlgorithm, number>> = {
     "SHA-512": 64,
 };
 
-export interface TimestampRequestContext {
+export interface TimestampRequestContext extends RequestParameters {
     data: Uint8Array;
+}
+
+/** Like {@link TimestampRequestContext}, for a caller that has hashed the data already. */
+export interface HashedRequestContext extends RequestParameters {
+    digest: Uint8Array;
+}
+
+interface RequestParameters {
     hashAlgorithm: HashAlgorithm;
     nonce: Uint8Array;
     policy?: string;
@@ -500,7 +508,7 @@ function positiveRequestNonceValue(bytes: Uint8Array): Uint8Array | undefined {
 
 async function validateRequestBinding(
     tstInfo: pkijs.TSTInfo,
-    context: TimestampRequestContext
+    context: TimestampRequestContext | HashedRequestContext
 ): Promise<void> {
     const expectedOid = expectedHashOid(context.hashAlgorithm);
     if (tstInfo.messageImprint.hashAlgorithm.algorithmId !== expectedOid) {
@@ -512,10 +520,15 @@ async function validateRequestBinding(
     if (responseDigest.length !== HASH_LENGTHS[context.hashAlgorithm]) {
         throw verificationFailed("Timestamp message-imprint has an invalid digest length");
     }
-    await ensureWebCrypto();
-    const expectedDigest = new Uint8Array(
-        await crypto.subtle.digest(context.hashAlgorithm, toArrayBuffer(context.data))
-    );
+    let expectedDigest: Uint8Array;
+    if ("digest" in context) {
+        expectedDigest = context.digest;
+    } else {
+        await ensureWebCrypto();
+        expectedDigest = new Uint8Array(
+            await crypto.subtle.digest(context.hashAlgorithm, toArrayBuffer(context.data))
+        );
+    }
     if (!bytesEqual(responseDigest, expectedDigest)) {
         throw verificationFailed("Timestamp message-imprint does not match the prepared PDF bytes");
     }
@@ -1198,7 +1211,7 @@ function externalCertificates(options: TimestampResponseValidationOptions): pkij
  */
 export async function validateTimestampToken(
     responseOrToken: Uint8Array,
-    context: TimestampRequestContext,
+    context: TimestampRequestContext | HashedRequestContext,
     options: TimestampResponseValidationOptions = {}
 ): Promise<ValidatedTimestampToken> {
     const parsed = parseTimestampToken(responseOrToken);

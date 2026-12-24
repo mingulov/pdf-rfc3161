@@ -19,6 +19,7 @@ pnpm test:full          # workspace tests, corpus robustness (missing/empty/all-
 # Filtered:
 pnpm --filter pdf-rfc3161-tests test
 pnpm --filter pdf-rfc3161-tests test:integration   # needs LIVE_TSA_TESTS=true
+pnpm --filter pdf-rfc3161-tests benchmark          # CPU and peak memory by hand, needs `pnpm build`
 pnpm --filter pdf-rfc3161-demo dev                 # Vite dev server
 ```
 

@@ -1,9 +1,11 @@
 import { preparePdfForTimestamp, type PreparedPDF, type PrepareOptions } from "./pdf/prepare.js";
 import { extractBytesToHash } from "./pdf/embed.js";
-import { createTimestampRequest } from "./tsa/index.js";
+import { createTimestampRequestFromHash } from "./tsa/index.js";
+import { toArrayBuffer } from "./utils.js";
+import { ensureWebCrypto } from "./utils/web-crypto.js";
 import { embedTimestampToken } from "./pdf/embed.js";
 import { extractLTVData, addDSS, completeLTVData } from "./pdf/ltv.js";
-import { validateTimestampToken, type TimestampRequestContext } from "./tsa/token-validation.js";
+import { validateTimestampToken, type HashedRequestContext } from "./tsa/token-validation.js";
 import {
     type HashAlgorithm,
     TimestampErrorCode,
@@ -93,7 +95,7 @@ export class TimestampSession {
     private disposed = false;
     private operation: object | null = null;
     /** Exact request binding captured for the mandatory pre-embed validator. */
-    private currentRequestContext: TimestampRequestContext | null = null;
+    private currentRequestContext: HashedRequestContext | null = null;
     private ltvErrors: string[] = [];
 
     // Store mutable prepare options directly to allow updates
@@ -240,12 +242,26 @@ export class TimestampSession {
                     signatureSize: this.signatureSize,
                 }));
             this.assertOperation(operation);
-            const bytesToHash = extractBytesToHash(prepared);
-            const { request, nonce } = await createTimestampRequest(bytesToHash, requestOptions);
+            const { hashAlgorithm } = requestOptions;
+            await ensureWebCrypto();
+            // Only the digest is kept; the hashed bytes are a copy of the document.
+            const digest = new Uint8Array(
+                await crypto.subtle.digest(
+                    hashAlgorithm,
+                    toArrayBuffer(extractBytesToHash(prepared))
+                )
+            );
             this.assertOperation(operation);
+            const { request, nonce } = createTimestampRequestFromHash(
+                digest,
+                hashAlgorithm,
+                requestOptions
+            );
             // Publish preparation and request context together, only after success.
             this.prepared = prepared;
-            this.currentRequestContext = { data: bytesToHash, nonce, ...requestOptions };
+            this.currentRequestContext = { digest, nonce, ...requestOptions };
+            // The update was appended, so the original is the start of the result.
+            this.pdfBytes = prepared.bytes.subarray(0, this.pdfBytes.length);
             return request;
         } catch (error) {
             // Invalidation takes precedence over a late dependency rejection.
