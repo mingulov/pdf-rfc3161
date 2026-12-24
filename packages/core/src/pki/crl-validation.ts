@@ -228,16 +228,16 @@ function serialIdentityBytes(serial: asn1js.Integer): Uint8Array | null {
  * authoritative, and structural collection is untouched. Returns a full
  * unknown diagnostic, or null when complete.
  *
- * Intentional divergence from the OCSP twin: pkijs exposes
- * `encodeTBS()` on certificates but marks it protected on
- * CertificateRevocationList, so it is reached through a structural
- * cast (verified present at runtime on pkijs 3.4.1).
+ * pkijs marks `encodeTBS()` as protected on CertificateRevocationList, so
+ * this uses the public `toSchema(true)`, which encodes the same fields.
  */
 function checkCrlTbsCompleteness(crl: pkijs.CertificateRevocationList): string | null {
     let forced: Uint8Array;
     try {
-        const withEncodeTbs = crl as unknown as { encodeTBS(): asn1js.Sequence };
-        forced = new Uint8Array(withEncodeTbs.encodeTBS().toBER(false));
+        // The first element of the re-encoded list is the TBSCertList.
+        const [tbs] = (crl.toSchema(true) as asn1js.Sequence).valueBlock.value;
+        if (tbs === undefined) throw new Error("TBSCertList is missing");
+        forced = new Uint8Array(tbs.toBER(false));
     } catch {
         return "CRL: TBSCertList is malformed; revocation status unknown";
     }
