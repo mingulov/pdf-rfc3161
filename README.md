@@ -152,7 +152,6 @@ RFC 3161 EKU requirement.
 | `requireTimestampingEKU`    | `true` (0.2.0)   | `true`                                            |
 | `requireCertValidAtGenTime` | `true` (0.2.0)   | `true`                                            |
 | `strictESSValidation`       | `false`          | `true`                                            |
-| `ignoreEncryption`          | `false`          | leave as `false`                                  |
 
 ## Command-line interface
 
@@ -385,7 +384,8 @@ Options:
 | `omitModificationTime`      | `boolean`    | No       | `undefined` and `true` omit `/M`; explicit `false` restores legacy metadata                                                         |
 | `optimizePlaceholder`       | `boolean`    | No       | Optimize signature size (default: false)                                                                                            |
 | `rejectOnRevocationWarning` | `boolean`    | No       | Deprecated no-op retained for source compatibility; TSA statuses 4/5 are always fatal                                               |
-| `ignoreEncryption`          | `boolean`    | No       | Diagnostic parser opt-in for encryption-flagged PDFs across preparation and DSS updates; no password decryption (default: false)      |
+| `password`                  | `string \| Uint8Array` | No | Password of an encrypted PDF, see [Encrypted PDFs](#encrypted-pdfs)                                                              |
+| `ignoreEncryption`          | `boolean`    | No       | Deprecated, without effect. Use `password`                                                                                          |
 | `revocationData`            | `LTVData`    | No       | Caller-provided candidate material, needs one TSA request; caller is responsible for trust                                           |
 
 Returns a `TimestampResult` with the timestamped PDF, timestamp info, and optional candidate
@@ -652,13 +652,30 @@ const verified = await verifyTimestamp(ts, {
 });
 ```
 
+## Encrypted PDFs
+
+Pass the user or the owner password as `password`. Every function that takes a PDF has this option:
+
+```typescript
+const { pdf } = await timestampPdf({ pdf: encrypted, tsa, password: "secret" });
+const timestamps = await verifyPdfTimestamps(pdf, { trustStore, password: "secret" });
+```
+
+The result is encrypted like the original and opens with the same passwords. A missing or wrong
+password fails with `PASSWORD_ERROR` before anything is sent to the TSA.
+
+- A PDF that everybody can open, but not change, needs no password. The library does not enforce the
+  permissions in such a file, for example "no signing". Check that you may add a timestamp.
+- All password encryption of PDF 1.1 to 2.0 is supported: RC4 with 40 to 128 bits, and AES with 128
+  and 256 bits. RC4 and 40-bit keys are not safe, and a timestamp does not change that.
+- A PDF 2.0 file with an integrity code (ISO/TS 32004) can be read, but not signed, because every
+  addition would break the code.
+- To list timestamps without the password, use `extractTimestamps(pdf, { ignoreEncryption: true })`.
+  Texts such as `reason` are then unreadable.
+
 ## Limitations
 
-- Encrypted/password-protected PDFs are rejected by default (`PDF_ERROR`).
-  Pass `ignoreEncryption: true` (or the CLI `--ignore-encryption` flag on
-  the timestamp and verify commands) as an explicit opt-in to load them
-  without decrypting, e.g. for diagnostic tooling. Password-based
-  decryption is not supported.
+- PDFs that are encrypted for certificates instead of a password are not supported
 - The library creates document timestamps, not signature timestamps on existing signatures
 - The signer expects a clean, structurally valid input PDF. It preserves existing bytes and
   is not a PDF sanitizer, repair tool, or hostile-file validation gateway.

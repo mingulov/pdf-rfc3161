@@ -33,13 +33,23 @@ Signing:
 - `timestampPdfMultiple` no longer fails when one of several TSAs fails. It returns the PDF with
   the timestamps it got and lists the others in `tsaErrors`. Compare `timestamps.length` with the
   number of TSAs if you need all of them. It still fails if no TSA works.
-
 - `ltvErrors`, and `errors` of `completeLTVData`, now have an entry only if something is missing
   or a certificate is reported as revoked. A failed download is only logged when another address
   worked. New are messages for certificates that name no issuer, OCSP or CRL address. The texts
   have changed, so do not compare them.
 - LTV data of other programs is repaired, not refused: entries of the DSS that lead nowhere are
   removed, and a stream that only a VRI entry names is added to the main list.
+
+Encrypted PDFs:
+
+- Encrypted PDFs can be signed and verified. Pass the new option `password`. The result keeps its
+  encryption.
+- A PDF that opens without a password, but restricts what readers may do, is now signed instead of
+  refused with `PDF_ERROR`. The library does not enforce these permissions. If your program relied
+  on the error, check for the encryption yourself.
+- If the password is missing or wrong, the new code is `PASSWORD_ERROR`; it was `PDF_ERROR`.
+- `ignoreEncryption: true` no longer has an effect when signing. It used to add plain texts to an
+  encrypted file, which damaged it. `extractTimestamps` and `verifyPdfTimestamps` still accept it.
 
 Reading timestamps:
 

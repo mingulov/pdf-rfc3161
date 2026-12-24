@@ -47,8 +47,13 @@ For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
   instances of the exported `TimestampError`, and `setLogger` works for them too. The
   package is a quarter smaller.
 
+- **Breaking:** `ignoreEncryption` no longer has an effect when signing, where it damaged
+  encrypted files. A PDF that opens without a password is now signed.
+
 ### Added
 
+- Encrypted PDFs can be signed, renewed and verified with the new option `password`. The
+  result stays encrypted. RC4 and AES are supported, up to PDF 2.0.
 - `TimestampSession.addLTVData` writes the LTV data before the timestamp.
 - `fallbackTsas`: other TSAs to try when the first one fails.
 - `signal` cancels a call, `totalTimeout` limits its whole duration, and `fetch` replaces
