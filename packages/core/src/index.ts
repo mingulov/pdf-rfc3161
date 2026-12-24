@@ -18,6 +18,7 @@ import {
     verifyPdfTimestamps,
     inspectPdfTimestamps,
     type ExtractedTimestamp,
+    type TimestampStatus,
     type ExtractInputOptions,
 } from "./pdf/extract.js";
 
@@ -115,6 +116,7 @@ export {
     verifyPdfTimestamps,
     inspectPdfTimestamps,
     type ExtractedTimestamp,
+    type TimestampStatus,
     type ExtractInputOptions,
 };
 export type { DSSInfo } from "./pdf/dss-info.js";

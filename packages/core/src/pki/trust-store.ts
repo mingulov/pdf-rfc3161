@@ -2,7 +2,11 @@ import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
 import { TimestampError, TimestampErrorCode } from "../types.js";
 import { toArrayBuffer } from "../utils.js";
+import { countPemCertificates, readCertificateFile } from "./certificate-file.js";
+import { isCertValidAtTime, validityOk } from "./pki-utils.js";
 import { snapshotDateMs } from "../utils/date.js";
+import { invalidArgument, toBytes } from "../utils/input.js";
+import { subtleCrypto } from "../utils/web-crypto.js";
 
 /**
  * Parses DER-encoded certificate bytes, returning undefined when they do
@@ -60,10 +64,10 @@ function parseTrustStoreCertificate(bytes: Uint8Array): pkijs.Certificate | unde
  */
 export interface TrustStore {
     /**
-     * Adds a trusted certificate to the store
+     * Adds trusted certificates to the store. The library never calls it.
      * @param cert DER-encoded certificate or pkijs.Certificate object
      */
-    addCertificate(cert: Uint8Array | pkijs.Certificate): void;
+    addCertificate?(cert: Uint8Array | pkijs.Certificate): void;
 
     /**
      * Verifies that the first certificate chains back to a trusted root.
@@ -203,22 +207,29 @@ export class SimpleTrustStore implements TrustStore {
     private trustedCerts: pkijs.Certificate[] = [];
 
     /**
-     * Adds a trusted certificate (e.g. Root CA) to the store
-     * @param cert DER-encoded certificate or pkijs.Certificate
+     * Trusts a root CA, or one self-signed TSA certificate. A file may be DER,
+     * PEM or PKCS #7. If it holds several certificates, all of them are trusted.
+     * @param cert The contents of the file, or a parsed certificate
+     * @throws `INVALID_ARGUMENT` if one of the certificates cannot be read
      */
-    addCertificate(cert: Uint8Array | pkijs.Certificate): void {
+    addCertificate(cert: Uint8Array | ArrayBuffer | string | pkijs.Certificate): void {
         if (cert instanceof pkijs.Certificate) {
             this.trustedCerts.push(cert);
-        } else {
-            const parsed = parseTrustStoreCertificate(cert);
-            if (!parsed) {
-                throw new TimestampError(
-                    TimestampErrorCode.INVALID_RESPONSE,
-                    "Failed to parse trusted certificate"
-                );
-            }
-            this.trustedCerts.push(parsed);
+            return;
         }
+        const file =
+            typeof cert === "string"
+                ? new TextEncoder().encode(cert)
+                : toBytes(cert, "cert");
+        const found = readCertificateFile(file);
+        const parsed = found.flatMap(({ bytes }) => parseTrustStoreCertificate(bytes) ?? []);
+        const expected = Math.max(1, found.length, countPemCertificates(file));
+        if (parsed.length < expected) {
+            throw invalidArgument(
+                "Failed to parse trusted certificate. Pass the contents of a DER or PEM file"
+            );
+        }
+        this.trustedCerts.push(...parsed);
     }
 
     /**
@@ -250,6 +261,8 @@ export class SimpleTrustStore implements TrustStore {
                 "verifyChainAtTime checkDate must be a finite date"
             );
         }
+        // Throws: otherwise every certificate would seem untrusted.
+        subtleCrypto();
         if (chain.length === 0) return false;
         if (this.trustedCerts.length === 0) return false;
 
@@ -287,11 +300,12 @@ export class SimpleTrustStore implements TrustStore {
             .slice(1)
             .filter((candidate) => !bytesEqual(candidate.tbs, target.tbs));
 
-        // A self-signed target that is itself a pinned anchor needs no issuer.
-        // Any other pinned target still has to chain to another anchor.
-        const pinned = preparedAnchors.find((anchor) => bytesEqual(anchor.der, target.der));
-        if (pinned !== undefined && target.cert.subject.isEqual(target.cert.issuer)) {
-            return isValidPath([target.cert, pinned.cert], checkMs);
+        // A self-signed target that is itself a pinned anchor needs no issuer,
+        // and no CA flag either, because it issues nothing. Any other pinned
+        // target still has to chain to another anchor.
+        const pinned = preparedAnchors.some((anchor) => bytesEqual(anchor.der, target.der));
+        if (pinned && target.cert.subject.isEqual(target.cert.issuer)) {
+            return validityOk(target.cert) && isCertValidAtTime(target.cert, new Date(checkMs));
         }
 
         // Every path starts with the target, so an unrelated trusted

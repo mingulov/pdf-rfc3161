@@ -1,8 +1,10 @@
 import { preparePdfForTimestamp, type PreparedPDF, type PrepareOptions } from "./pdf/prepare.js";
 import { extractBytesToHash } from "./pdf/embed.js";
 import { createTimestampRequestFromHash } from "./tsa/index.js";
+import { assertHashAlgorithm } from "./tsa/config.js";
 import { toArrayBuffer } from "./utils.js";
-import { ensureWebCrypto } from "./utils/web-crypto.js";
+import { toBytes } from "./utils/input.js";
+import { subtleCrypto } from "./utils/web-crypto.js";
 import { embedTimestampToken } from "./pdf/embed.js";
 import { assertTimestampReadable } from "./pdf/extract.js";
 import {
@@ -27,7 +29,7 @@ import {
     SIGNATURE_SIZE_OPTIMIZE_ADD,
     SIGNATURE_SIZE_OPTIMIZE_ALIGN,
     assertValidSignatureSize,
-    assertPdfWithinSize,
+    readPdfInput,
     isOwnCall,
     markOwnCall,
     pdfSizeCeiling,
@@ -106,10 +108,13 @@ export class TimestampSession {
      * @param pdfBytes The original PDF bytes
      * @param options Session configuration options
      */
-    constructor(pdfBytes: Uint8Array, options: TimestampSessionOptions = {}) {
-        assertPdfWithinSize(pdfBytes, options.maxSize, pdfSizeCeiling(options.prepareOptions));
+    constructor(pdfBytes: Uint8Array | ArrayBuffer, options: TimestampSessionOptions = {}) {
+        this.pdfBytes = readPdfInput(
+            pdfBytes,
+            options.maxSize,
+            pdfSizeCeiling(options.prepareOptions)
+        );
         assertValidSignatureSize(options.prepareOptions?.signatureSize);
-        this.pdfBytes = pdfBytes;
         this.options = options;
         this.currentPrepareOptions = {
             ...(options.prepareOptions ?? {}),
@@ -217,6 +222,7 @@ export class TimestampSession {
                 policy: reqOptions.policy,
                 requestCertificate: reqOptions.requestCertificate ?? true,
             };
+            assertHashAlgorithm(requestOptions.hashAlgorithm);
             // Disposed sessions are already rejected on admission, so this is a
             // fresh session with empty input bytes.
             if (this.pdfBytes.length === 0 && this.prepared === null) {
@@ -232,20 +238,15 @@ export class TimestampSession {
                 // The limit is for the input, which was checked before it grew.
                 markOwnCall(prepareOptions);
             } else {
-                assertPdfWithinSize(
-                    this.pdfBytes,
-                    this.options.maxSize,
-                    pdfSizeCeiling(prepareOptions)
-                );
+                readPdfInput(this.pdfBytes, this.options.maxSize, pdfSizeCeiling(prepareOptions));
             }
             const prepared =
                 this.prepared ?? (await preparePdfForTimestamp(this.pdfBytes, prepareOptions));
             this.assertOperation(operation);
             const { hashAlgorithm } = requestOptions;
-            await ensureWebCrypto();
             // Only the digest is kept; the hashed bytes are a copy of the document.
             const digest = new Uint8Array(
-                await crypto.subtle.digest(
+                await subtleCrypto().digest(
                     hashAlgorithm,
                     toArrayBuffer(extractBytesToHash(prepared))
                 )
@@ -273,7 +274,7 @@ export class TimestampSession {
 
     /** Checks the response against the last request, before anything uses it. */
     private async readResponse(
-        responseOrToken: Uint8Array,
+        responseOrToken: Uint8Array | ArrayBuffer,
         signerCertificates: Uint8Array[] | undefined,
         operation: object
     ): Promise<{ prepared: PreparedPDF; token: Uint8Array }> {
@@ -284,9 +285,11 @@ export class TimestampSession {
                 "Session not ready: call createTimestampRequest first"
             );
         }
-        const { token } = await validateTimestampToken(responseOrToken, context, {
-            signerCertificates,
-        });
+        const { token } = await validateTimestampToken(
+            toBytes(responseOrToken, "response"),
+            context,
+            { signerCertificates }
+        );
         this.assertOperation(operation);
         return { prepared, token };
     }
@@ -301,7 +304,7 @@ export class TimestampSession {
      * @returns The data in the PDF, and a message for each gap in it
      */
     async addLTVData(
-        responseOrToken: Uint8Array,
+        responseOrToken: Uint8Array | ArrayBuffer,
         options: TimestampResponseValidationOptions & LTVSettings = {}
     ): Promise<CompletedLTVData> {
         this.assertOperation(null);
@@ -353,7 +356,7 @@ export class TimestampSession {
      * @returns The final timestamped PDF bytes
      */
     async embedTimestampToken(
-        responseOrToken: Uint8Array,
+        responseOrToken: Uint8Array | ArrayBuffer,
         validationOptions: TimestampResponseValidationOptions = {}
     ): Promise<Uint8Array> {
         this.assertOperation(null);

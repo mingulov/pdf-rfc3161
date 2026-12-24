@@ -32,12 +32,6 @@ export { getCRLDistributionPoints } from "./pki/crl-utils.js";
 export { fetchCRL, parseCRLInfo, getCRLCircuitState } from "./pki/crl-client.js";
 export { fetchOCSPResponse, getOCSPCircuitState } from "./pki/ocsp-client.js";
 
-// Lazy crypto bootstrap. Most callers can ignore this -- `createTimestampRequest`
-// awaits it automatically. The sync `createTimestampRequestFromHash` does not
-// poll for crypto, so callers in environments with lazy-initialised
-// `globalThis.crypto` may want to invoke this once at startup. See the JSDoc
-// on `createTimestampRequestFromHash` in `tsa/request.ts` for context.
-export { ensureWebCrypto } from "./utils/web-crypto.js";
 // Diagnostic URL rendering (origin plus path; credentials, query, and
 // fragment removed) for CLI output and other log paths that echo URLs.
 export { formatDiagnosticUrl } from "./utils/url.js";

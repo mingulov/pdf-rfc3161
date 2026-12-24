@@ -16,7 +16,7 @@ import {
 } from "pdf-lib-incremental-save";
 import {
     DEFAULT_SIGNATURE_SIZE,
-    assertPdfWithinSize,
+    readPdfInput,
     pdfSizeCeiling,
     assertValidSignatureSize,
 } from "../constants.js";
@@ -449,15 +449,15 @@ function registerFrozenSignatureDictionary(
  * Prepares a PDF for DocTimeStamp by adding a signature field with placeholder content.
  * Returns the prepared PDF and information needed to calculate the final ByteRange.
  *
- * @param pdfBytes - Original PDF bytes
+ * @param pdf - Original PDF bytes
  * @param options - Preparation options
  * @returns Prepared PDF with placeholder and byte range info
  */
 export async function preparePdfForTimestamp(
-    pdfBytes: Uint8Array,
+    pdf: Uint8Array | ArrayBuffer,
     options: PrepareOptions = {}
 ): Promise<PreparedPDF> {
-    assertPdfWithinSize(pdfBytes, undefined, pdfSizeCeiling(options));
+    const pdfBytes = readPdfInput(pdf, undefined, pdfSizeCeiling(options));
     assertValidSignatureSize(options.signatureSize);
     const signatureSize =
         options.signatureSize === undefined || options.signatureSize === 0

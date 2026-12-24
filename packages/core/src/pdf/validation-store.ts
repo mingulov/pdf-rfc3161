@@ -11,7 +11,8 @@ import {
 } from "pdf-lib-incremental-save";
 import { TimestampError, TimestampErrorCode, type ExtractOptions } from "../types.js";
 import { bytesToHex, toArrayBuffer } from "../utils.js";
-import { ensureWebCrypto } from "../utils/web-crypto.js";
+import { toBytes } from "../utils/input.js";
+import { subtleCrypto } from "../utils/web-crypto.js";
 import type { LTVData } from "./ltv.js";
 import {
     applyLastRevisionXrefFormat,
@@ -220,13 +221,12 @@ function resolveSignatureField(pdfDoc: PDFDocument, fieldName: string): Resolved
         matches = collectAcroFormFields(pdfDoc, { strictParentLinks: true })
             .filter((field) => field.fieldName === fieldName)
             .map((field) =>
-                field.ref === undefined ? { value: field.field } : { value: field.field, ref: field.ref }
+                field.ref === undefined
+                    ? { value: field.field }
+                    : { value: field.field, ref: field.ref }
             );
     } catch (error) {
-        throw validationStoreError(
-            error instanceof Error ? error.message : String(error),
-            error
-        );
+        throw validationStoreError(error instanceof Error ? error.message : String(error), error);
     }
 
     if (matches.length === 0) {
@@ -352,9 +352,8 @@ async function vriKeyForSignatureField(pdfDoc: PDFDocument, fieldName: string): 
     }
 
     const contentsValueBytes = contents.value.asBytes();
-    await ensureWebCrypto();
     const hash = new Uint8Array(
-        await crypto.subtle.digest("SHA-1", toArrayBuffer(contentsValueBytes))
+        await subtleCrypto().digest("SHA-1", toArrayBuffer(contentsValueBytes))
     );
     return PDFName.of(bytesToHex(hash).toUpperCase());
 }
@@ -491,7 +490,12 @@ function repairExistingData(
             if (list === undefined) continue;
             if (dropDeadEntries(context, list.value)) markForSave(snapshot, list, entry, vri, dss);
 
-            const global = resolveValidationArray(context, dss.value, dssKey, list.value.size() > 0);
+            const global = resolveValidationArray(
+                context,
+                dss.value,
+                dssKey,
+                list.value.size() > 0
+            );
             const known = new Set(global?.array.asArray());
             for (const ref of list.value.asArray()) {
                 if (known.has(ref)) continue;
@@ -572,10 +576,11 @@ function updateVri(
  * existing DSS entries or VRI data.
  */
 export async function updateValidationStore(
-    pdfBytes: Uint8Array,
+    pdf: Uint8Array | ArrayBuffer,
     update: ValidationStoreUpdate,
     options?: ExtractOptions
 ): Promise<Uint8Array> {
+    const pdfBytes = toBytes(pdf, "pdf");
     try {
         assertPdfNotCutOff(pdfBytes);
         const pdfDoc = await loadPdfDocument(pdfBytes, {

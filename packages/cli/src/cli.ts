@@ -405,7 +405,7 @@ program
 
                 let trustStore: TrustStore | undefined;
                 if (options.trustStore) {
-                    trustStore = await loadTrustStoreFromPem(options.trustStore);
+                    trustStore = await loadTrustStore(options.trustStore);
                     if (options.verbose) {
                         console.log(`Trust store loaded from ${options.trustStore}`);
                     }
@@ -589,30 +589,14 @@ KNOWN TSA SERVERS:
 `
 );
 
-async function loadTrustStoreFromPem(path: string): Promise<TrustStore> {
-    const pem = await readFile(path, "utf-8");
-    const certs: pkijs.Certificate[] = [];
-    const blocks =
-        pem.match(/-----BEGIN CERTIFICATE-----([\s\S]+?)-----END CERTIFICATE-----/g) ?? [];
-    for (const block of blocks) {
-        const base64 = block
-            .replace(/-----BEGIN CERTIFICATE-----/, "")
-            .replace(/-----END CERTIFICATE-----/, "")
-            .replace(/\s/g, "");
-        const der = Buffer.from(base64, "base64");
-        const asn1 = asn1js.fromBER(
-            der.buffer.slice(der.byteOffset, der.byteOffset + der.byteLength)
-        );
-        if (asn1.offset === -1) {
-            throw new Error(`Failed to parse certificate in ${path}`);
-        }
-        certs.push(new pkijs.Certificate({ schema: asn1.result }));
-    }
-    if (certs.length === 0) {
-        throw new Error(`No PEM certificates found in ${path}`);
-    }
+async function loadTrustStore(path: string): Promise<TrustStore> {
     const store = new SimpleTrustStore();
-    for (const c of certs) store.addCertificate(c);
+    try {
+        store.addCertificate(await readFile(path));
+    } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new Error(`Cannot use ${path} as trust store: ${reason}`, { cause: error });
+    }
     return store;
 }
 

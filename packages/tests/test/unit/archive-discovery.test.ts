@@ -480,7 +480,7 @@ describe("archive malformed document-timestamp discovery", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(timestampPdf).mockImplementation(async (options: TimestampOptions) => ({
-            pdf: options.pdf,
+            pdf: new Uint8Array(options.pdf),
             timestamp: {
                 genTime: new Date("2024-01-01T00:00:00Z"),
                 policy: "1.2.3.4.5",
@@ -566,7 +566,7 @@ describe("archive nested document-timestamp discovery", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(timestampPdf).mockImplementation(async (options: TimestampOptions) => ({
-            pdf: options.pdf,
+            pdf: new Uint8Array(options.pdf),
             timestamp: {
                 genTime: new Date("2024-01-01T00:00:00Z"),
                 policy: "1.2.3.4.5",
@@ -620,7 +620,7 @@ describe("archive malformed AcroForm discovery", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(timestampPdf).mockImplementation(async (options: TimestampOptions) => ({
-            pdf: options.pdf,
+            pdf: new Uint8Array(options.pdf),
             timestamp: {
                 genTime: new Date("2024-01-01T00:00:00Z"),
                 policy: "1.2.3.4.5",
@@ -680,7 +680,7 @@ describe("archive resolved signature-value document-timestamp markers", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(timestampPdf).mockImplementation(async (options: TimestampOptions) => ({
-            pdf: options.pdf,
+            pdf: new Uint8Array(options.pdf),
             timestamp: {
                 genTime: new Date("2024-01-01T00:00:00Z"),
                 policy: "1.2.3.4.5",
@@ -763,7 +763,7 @@ describe("timestamp discovery prefiltering", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(timestampPdf).mockImplementation(async (options: TimestampOptions) => ({
-            pdf: options.pdf,
+            pdf: new Uint8Array(options.pdf),
             timestamp: {
                 genTime: new Date("2024-01-01T00:00:00Z"),
                 policy: "1.2.3.4.5",

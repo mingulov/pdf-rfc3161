@@ -1,7 +1,7 @@
 import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
 import { getLogger } from "../utils/logger.js";
-import { ensureWebCrypto } from "../utils/web-crypto.js";
+import { subtleCrypto } from "../utils/web-crypto.js";
 import { bytesToHex } from "../utils.js";
 import { preferWebUrls } from "../utils/url.js";
 
@@ -120,16 +120,17 @@ export function certificatesByteEqual(a: pkijs.Certificate, b: pkijs.Certificate
 /**
  * Returns true when `issuer` actually issued `cert`: the issuer/subject
  * names match and the target signature verifies with the issuer public
- * key. Never throws; any failure means issuance is not established.
+ * key. Any failure means issuance is not established. Throws only where
+ * Web Crypto is missing.
  * Establishes issuance only, never trust.
  */
 export async function verifyIssuance(
     cert: pkijs.Certificate,
     issuer: pkijs.Certificate
 ): Promise<boolean> {
+    subtleCrypto();
     try {
         if (!issuer.subject.isEqual(cert.issuer)) return false;
-        await ensureWebCrypto();
         return await cert.verify(issuer);
     } catch {
         return false;
@@ -204,8 +205,7 @@ export async function resolveVerifiedIssuer(
 ): Promise<pkijs.Certificate | undefined> {
     const named = candidates.filter(
         (candidate) =>
-            !certificatesByteEqual(candidate, cert) &&
-            candidate.subject.isEqual(cert.issuer)
+            !certificatesByteEqual(candidate, cert) && candidate.subject.isEqual(cert.issuer)
     );
     if (named.length === 0) return undefined;
     const aki = authorityKeyIdentifier(cert);

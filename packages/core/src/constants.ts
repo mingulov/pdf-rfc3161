@@ -1,4 +1,5 @@
 import { TimestampError, TimestampErrorCode } from "./types.js";
+import { toBytes } from "./utils/input.js";
 
 /**
  * OID constants for hash algorithms and other cryptographic identifiers
@@ -213,16 +214,16 @@ export function resolveMaxPdfSize(maxSize: number | undefined, ceiling = MAX_PDF
 }
 
 /**
- * Resolves the effective input PDF ceiling from a caller `maxSize` override
- * and rejects over-ceiling inputs with `PDF_ERROR` before any PDF parsing.
- * Single home of the ceiling throw so the message bytes stay identical at
- * every entry point.
+ * Returns the bytes of the caller's PDF. Every entry point calls this before it
+ * parses anything. It refuses other types with `INVALID_ARGUMENT`, and a PDF
+ * above the caller's `maxSize` or the ceiling with `PDF_ERROR`.
  */
-export function assertPdfWithinSize(
-    pdfBytes: Uint8Array,
+export function readPdfInput(
+    pdf: Uint8Array | ArrayBuffer,
     maxSize: number | undefined,
     ceiling = MAX_PDF_SIZE
-): void {
+): Uint8Array {
+    const pdfBytes = toBytes(pdf, "pdf");
     const maxPdfSize = resolveMaxPdfSize(maxSize, ceiling);
     if (pdfBytes.length > maxPdfSize) {
         throw new TimestampError(
@@ -230,6 +231,7 @@ export function assertPdfWithinSize(
             `PDF exceeds maximum supported size of ${maxPdfSize.toString()} bytes`
         );
     }
+    return pdfBytes;
 }
 
 /**

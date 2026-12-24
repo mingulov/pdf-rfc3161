@@ -6,11 +6,8 @@
  * which cannot fail. Every test below parses bytes produced by the shared
  * signed-token fixture and asserts the detected outcome.
  *
- * pkijs 3.4.1 exposes no signingCertificate/signingCertificateV2 shape on
- * a parsed SignerInfo, so the lenient pki-utils parse keeps both ESS
- * fields absent on every real token; the strict response path instead
- * scans the signed attributes for the ESS OIDs and reports real
- * detection. Both behaviors are pinned below.
+ * The lenient parser for reading PDFs and the strict one for responses
+ * describe a token in the same way.
  */
 
 import { describe, expect, it } from "vitest";
@@ -39,35 +36,24 @@ describe("ESSCertIDv2 Detection", () => {
         );
         expect(info.messageDigest).toBe(bytesToHex(expectedDigest));
 
-        // pkijs exposes no signingCertificateV2 on parse, so detection
-        // stays absent even for a genuinely v2-signed token.
-        expect(info.usesESSCertIDv2).toBeUndefined();
-        expect(info.certIdHashAlgorithm).toBeUndefined();
+        expect(info.usesESSCertIDv2).toBe(true);
+        expect(info.certIdHashAlgorithm).toBe("SHA-256");
     });
 
-    it("keeps ESS detection absent across v1, missing and combined modes", async () => {
-        for (const ess of ["v1", "missing", "both"] as const) {
-            const fixture = await createRFC3161TokenFixture({ ess, form: "raw" });
-            const info = parseTimestampToken(fixture.rawToken);
-
-            expect(info.usesESSCertIDv2).toBeUndefined();
-            expect(info.certIdHashAlgorithm).toBeUndefined();
-            expect(info.hasCertificate).toBe(true);
-            expect(info.policy).toBe("1.2.3.4.5");
-        }
-    });
-
-    it("detects the ESS mode on the full response form", async () => {
+    it("detects the ESS mode in a response and in a token", async () => {
         const cases = [
-            { ess: "v2", usesESSCertIDv2: true, certIdHashAlgorithm: undefined },
+            { ess: "v2", usesESSCertIDv2: true, certIdHashAlgorithm: "SHA-256" },
             { ess: "v1", usesESSCertIDv2: false, certIdHashAlgorithm: "SHA-1" },
             { ess: "missing", usesESSCertIDv2: undefined, certIdHashAlgorithm: undefined },
             // Both attributes present: the v2 attribute wins.
-            { ess: "both", usesESSCertIDv2: true, certIdHashAlgorithm: undefined },
+            { ess: "both", usesESSCertIDv2: true, certIdHashAlgorithm: "SHA-256" },
         ] as const;
         for (const { ess, usesESSCertIDv2, certIdHashAlgorithm } of cases) {
             const fixture = await createRFC3161TokenFixture({ ess, form: "response" });
             const parsed = parseTimestampResponse(fixture.response);
+            expect(parseTimestampToken(fixture.rawToken)).toMatchObject(
+                Object.fromEntries(Object.entries(parsed.info).filter(([, value]) => value))
+            );
 
             expect(parsed.info.usesESSCertIDv2).toBe(usesESSCertIDv2);
             expect(parsed.info.certIdHashAlgorithm).toBe(certIdHashAlgorithm);

@@ -3,21 +3,8 @@ import * as asn1js from "asn1js";
 import { OID_TO_HASH_ALGORITHM } from "../constants.js";
 import { TimestampError, TimestampErrorCode, type TimestampInfo } from "../types.js";
 import { toArrayBuffer, bytesToHex } from "../utils.js";
+import { describeSigningCertificateId } from "../tsa/token-validation.js";
 export { hasTimestampingEKU } from "../tsa/token-validation.js";
-
-/**
- * ESSCertIDv2 hash algorithm for an OID, or undefined when the OID is not
- * one the library names. Unknown stays unknown: callers treat absence as
- * "not detected", never as a known algorithm. A SHA-1 OID in the v2
- * position likewise stays absent (preserved behavior); only the legacy
- * v1 attribute reports SHA-1, set directly at the use site.
- */
-export function certIdHashAlgorithmForOid(
-    oid: string
-): "SHA-256" | "SHA-384" | "SHA-512" | undefined {
-    const name = OID_TO_HASH_ALGORITHM[oid];
-    return name === "SHA-256" || name === "SHA-384" || name === "SHA-512" ? name : undefined;
-}
 
 /**
  * Extracts TimestampInfo from a ContentInfo containing SignedData with TSTInfo.
@@ -94,41 +81,7 @@ export function extractTimestampInfoFromContentInfo(contentInfo: pkijs.ContentIn
     const hasCertificate =
         signedData.certificates !== undefined && signedData.certificates.length > 0;
 
-    // Detect ESSCertID vs ESSCertIDv2 format
-    let certIdHashAlgorithm: "SHA-1" | "SHA-256" | "SHA-384" | "SHA-512" | undefined;
-    let usesESSCertIDv2: boolean | undefined;
-
-    if (signedData.signerInfos.length > 0) {
-        const signerInfo = signedData.signerInfos[0] as pkijs.SignerInfo & {
-            signingCertificateV2?: {
-                certs?: {
-                    hashAlgorithm?: { algorithmId: string };
-                }[];
-            };
-            signingCertificate?: unknown;
-        };
-
-        // Check for ESSCertIDv2 (RFC 5816) - signingCertificateV2 attribute
-        if (signerInfo.signingCertificateV2) {
-            usesESSCertIDv2 = true;
-            // Extract hash algorithm from the certID in signingCertificateV2
-            const signingCertV2 = signerInfo.signingCertificateV2;
-            if (signingCertV2.certs && signingCertV2.certs.length > 0) {
-                const certID = signingCertV2.certs[0];
-                if (certID?.hashAlgorithm?.algorithmId) {
-                    certIdHashAlgorithm = certIdHashAlgorithmForOid(
-                        certID.hashAlgorithm.algorithmId
-                    );
-                }
-            }
-        }
-        // Check for legacy ESSCertID - signingCertificate attribute
-        else if (signerInfo.signingCertificate) {
-            usesESSCertIDv2 = false;
-            // Legacy ESSCertID always uses SHA-1 for certificate identification
-            certIdHashAlgorithm = "SHA-1";
-        }
-    }
+    const [signerInfo] = signedData.signerInfos;
 
     // Extract nonce (optional in TSTInfo) for replay-defence checks
     let nonce: Uint8Array | undefined;
@@ -145,8 +98,7 @@ export function extractTimestampInfoFromContentInfo(contentInfo: pkijs.ContentIn
         hashAlgorithmOID,
         messageDigest,
         hasCertificate,
-        certIdHashAlgorithm,
-        usesESSCertIDv2,
+        ...(signerInfo !== undefined && describeSigningCertificateId(signerInfo)),
         nonce,
     };
 }

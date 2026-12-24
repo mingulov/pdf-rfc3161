@@ -2,7 +2,7 @@ import * as asn1js from "asn1js";
 import * as pkijs from "pkijs";
 import { TimestampError, TimestampErrorCode } from "../types.js";
 import { toArrayBuffer, bytesToHex } from "../utils.js";
-import { ensureWebCrypto } from "../utils/web-crypto.js";
+import { subtleCrypto } from "../utils/web-crypto.js";
 import { readCrlStructure, type CrlEntry, type CrlStructure } from "./crl-structure.js";
 import {
     createDerDecodeBudget,
@@ -1470,7 +1470,7 @@ async function evaluateCRLEvidence(
         budget
     );
     if (issuerKeyFailure !== null) return unknownEvidence(issuerKeyFailure);
-    await ensureWebCrypto();
+    subtleCrypto();
     const verified = await verifyTbsSignature(
         structure.signedBytes,
         crl.signatureValue,

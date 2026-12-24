@@ -14,6 +14,7 @@ import {
     type PDFRef,
 } from "pdf-lib-incremental-save";
 import { TimestampError, TimestampErrorCode } from "../types.js";
+import { toBytes } from "../utils/input.js";
 
 /**
  * Bytes one load may read from the file: a fixed allowance plus a multiple of
@@ -223,12 +224,9 @@ export async function loadPdfDocument(
     pdfBytes: Uint8Array,
     options: LoadPdfOptions
 ): Promise<PDFDocument> {
+    // Without a length, the parser would never reach the end of the file.
+    pdfBytes = toBytes(pdfBytes, "pdf");
     const { ignoreEncryption } = options;
-    if (!(pdfBytes instanceof Uint8Array)) {
-        // Keep the dependency's own argument errors.
-        return PDFDocument.load(pdfBytes, { updateMetadata: false, ignoreEncryption });
-    }
-
     // Slow is the PDFDocument.load default: yield every 100 objects.
     const parser = PDFParser.forBytesWithOptions(
         pdfBytes,

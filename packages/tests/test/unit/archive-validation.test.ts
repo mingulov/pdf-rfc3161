@@ -90,9 +90,9 @@ describe("archive document-timestamp renewal PDF boundary", () => {
         const input = await createPdfWithExistingDssAndVri();
         let timestampInput: Uint8Array | undefined;
         vi.mocked(timestampPdf).mockImplementation(async (options: TimestampOptions) => {
-            timestampInput = options.pdf;
+            timestampInput = new Uint8Array(options.pdf);
             return {
-                pdf: options.pdf,
+                pdf: new Uint8Array(options.pdf),
                 timestamp: {
                     genTime: new Date("2024-01-01T00:00:00Z"),
                     policy: "1.2.3.4.5",

@@ -7,6 +7,7 @@ import { toArrayBuffer } from "../utils.js";
 import type { OperationBudgetLimits } from "../utils/operation-budget.js";
 import type { RevocationFetchContext } from "../pki/validation-types.js";
 import { loadPdfDocument } from "./load.js";
+import { toBytes } from "../utils/input.js";
 import { updateValidationStore } from "./validation-store.js";
 
 /**
@@ -155,7 +156,7 @@ export function extractLTVData(timestampToken: Uint8Array): LTVData {
  * ```
  */
 export async function addDSS(
-    pdfBytes: Uint8Array,
+    pdfBytes: Uint8Array | ArrayBuffer,
     ltvData: LTVData,
     options?: ExtractOptions
 ): Promise<Uint8Array> {
@@ -172,7 +173,7 @@ export interface AddVRIForSignatureOptions extends ExtractOptions {
  * The VRI key is derived from the complete decoded, padded /Contents bytes.
  */
 export async function addVRIForSignature(
-    pdfBytes: Uint8Array,
+    pdfBytes: Uint8Array | ArrayBuffer,
     signature: { fieldName: string },
     options: AddVRIForSignatureOptions
 ): Promise<Uint8Array> {
@@ -238,7 +239,7 @@ function legacyValidationData(
  * @deprecated Use {@link addVRIForSignature} with a signature field name and raw validation data.
  */
 export async function addVRI(
-    pdfBytes: Uint8Array,
+    pdfBytes: Uint8Array | ArrayBuffer,
     signingCert: pkijs.Certificate,
     revocationData: { crls?: Uint8Array[]; ocspResponses?: Uint8Array[] },
     options: DeprecatedVRIOptions = {}
@@ -255,7 +256,7 @@ export async function addVRI(
  * @deprecated Use {@link addVRIForSignature} with a signature field name and raw validation data.
  */
 export async function addVRIEnhanced(
-    pdfBytes: Uint8Array,
+    pdfBytes: Uint8Array | ArrayBuffer,
     signingCert: pkijs.Certificate,
     options: AddVRIEnhancedOptions = {}
 ): Promise<Uint8Array> {
@@ -296,12 +297,13 @@ export { completeLTVData } from "./ltv-completion.js";
  * @returns Counts of Certs, CRLs, and OCSPs in the DSS
  */
 export async function getDSSInfo(
-    pdfBytes: Uint8Array,
+    pdfBytes: Uint8Array | ArrayBuffer,
     options?: ExtractOptions
 ): Promise<DSSInfo | null> {
+    const pdf = toBytes(pdfBytes, "pdf");
     try {
         return readDSSInfo(
-            await loadPdfDocument(pdfBytes, {
+            await loadPdfDocument(pdf, {
                 ignoreEncryption: options?.ignoreEncryption ?? false,
             })
         );
