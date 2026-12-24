@@ -22,7 +22,7 @@ import { sendTimestampRequest, parseTimestampResponse } from "./tsa/index.js";
 
 import { assertTimestampReadable } from "./pdf/extract.js";
 import { extractLTVData, completeLTVData, addDSS } from "./pdf/ltv.js";
-import { bytesToHex } from "./utils.js";
+import { findOtherCertificates } from "./pdf/ltv-completion.js";
 import { assertUsableTsa } from "./tsa/config.js";
 import { assertOptions, invalidArgument, readPassword } from "./utils/input.js";
 import { withinLimits } from "./utils/limits.js";
@@ -345,12 +345,9 @@ async function finishSigning(
         };
     }
 
-    const embedded = new Set(ltvData.certificates.map(bytesToHex));
-    if (extractLTVData(final.token).certificates.some((cert) => !embedded.has(bytesToHex(cert)))) {
-        errors.push(
-            "The TSA sent other certificates with the final timestamp than those the LTV data was collected for"
-        );
-    }
+    errors.push(
+        ...findOtherCertificates(extractLTVData(final.token).certificates, ltvData.certificates)
+    );
     return { signed: final, ltvData, errors };
 }
 
@@ -410,7 +407,8 @@ const collectsLTV = ({ enableLTV, revocationData }: TimestampOptions): boolean =
  *   - `NETWORK_ERROR` if the response exceeds the size cap, or all retries
  *     are exhausted.
  *   - `TIMEOUT` if the per-attempt deadline or `totalTimeout` is exhausted.
- *   - `CIRCUIT_OPEN` if the per-URL circuit breaker is open.
+ *   - `PASSWORD_ERROR` if the PDF is encrypted, and `password` is missing or
+ *     wrong.
  *   - `INVALID_RESPONSE` / `MALFORMED_RESPONSE` if the TSA response
  *     cannot be parsed.
  *   - `VERIFICATION_FAILED` if the TSA response fails pre-embed request

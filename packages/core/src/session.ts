@@ -14,6 +14,7 @@ import {
     type CompletedLTVData,
     type LTVSettings,
 } from "./pdf/ltv.js";
+import { findOtherCertificates } from "./pdf/ltv-completion.js";
 import { validateTimestampToken, type HashedRequestContext } from "./tsa/token-validation.js";
 import {
     type Bytes,
@@ -96,8 +97,8 @@ export class TimestampSession {
     /** Exact request binding captured for the mandatory pre-embed validator. */
     private currentRequestContext: HashedRequestContext | null = null;
     private ltvErrors: string[] = [];
-    /** The PDF contains LTV data from this session, and may be larger than the input. */
-    private hasLTVData = false;
+    /** What this session has added to the PDF, which may then be larger than the input. */
+    private ltvData: { certificates: Uint8Array[]; errors: string[] } | undefined;
 
     // Store mutable prepare options directly to allow updates
     private currentPrepareOptions: PrepareOptions;
@@ -148,7 +149,11 @@ export class TimestampSession {
         return this.options.enableLTV !== false ? LTV_SIGNATURE_SIZE : DEFAULT_SIGNATURE_SIZE;
     }
 
-    /** Copy of the messages from the latest collection of LTV data; reset on dispose. */
+    /**
+     * What the LTV data lacks. After `embedTimestampToken`, this also says if the
+     * TSA used other certificates than in the response for `addLTVData`. Reset on
+     * dispose.
+     */
     getLTVErrors(): readonly string[] {
         return [...this.ltvErrors];
     }
@@ -187,6 +192,7 @@ export class TimestampSession {
         this.prepared = null;
         this.currentRequestContext = null;
         this.ltvErrors = [];
+        this.ltvData = undefined;
         this.currentPrepareOptions.password = undefined;
         this.currentPrepareOptions = {};
     }
@@ -248,7 +254,7 @@ export class TimestampSession {
                 ...this.currentPrepareOptions,
                 signatureSize: this.signatureSize,
             };
-            if (this.hasLTVData) {
+            if (this.ltvData !== undefined) {
                 // The limit is for the input, which was checked before it grew.
                 markOwnCall(prepareOptions);
             } else {
@@ -349,7 +355,11 @@ export class TimestampSession {
             this.assertOperation(operation);
 
             this.pdfBytes = pdf;
-            this.hasLTVData = true;
+            // Copies, because the caller gets the original.
+            this.ltvData = {
+                certificates: [...completed.data.certificates],
+                errors: [...completed.errors],
+            };
             this.ltvErrors = [...completed.errors];
             // The last request was for the document without the data.
             this.prepared = null;
@@ -376,7 +386,8 @@ export class TimestampSession {
         this.assertOperation(null);
         const operation = (this.operation = {});
         try {
-            const appendsLTV = this.options.enableLTV === true && !this.hasLTVData;
+            const { ltvData } = this;
+            const appendsLTV = this.options.enableLTV === true && ltvData === undefined;
             if (appendsLTV) this.ltvErrors = [];
             const { password } = this.currentPrepareOptions;
             const readsBack = !isOwnCall(this.currentPrepareOptions);
@@ -397,6 +408,13 @@ export class TimestampSession {
             if (readsBack) {
                 await assertTimestampReadable(finalPdf, token, password);
                 this.assertOperation(operation);
+            }
+            if (ltvData !== undefined) {
+                const { certificates } = extractLTVData(token);
+                this.ltvErrors = [
+                    ...ltvData.errors,
+                    ...findOtherCertificates(certificates, ltvData.certificates),
+                ];
             }
             return finalPdf;
         } catch (error) {
