@@ -6,6 +6,7 @@ import { loadPdfDocument } from "../../../core/src/pdf/load.js";
 import { getDSSInfo } from "../../../core/src/pdf/ltv.js";
 import { preparePdfForTimestamp } from "../../../core/src/pdf/prepare.js";
 import { updateValidationStore } from "../../../core/src/pdf/validation-store.js";
+import { expectQuick } from "../utils/time-limit.js";
 
 const encoder = new TextEncoder();
 const HEAD = "%PDF-1.7\n1 0 obj\n<<\n/Type /Pages\n>>\nendobj\n";
@@ -67,7 +68,7 @@ describe("dependency parser work budget", () => {
         const started = performance.now();
         await expect(extractTimestamps(malformed(loop ?? ""))).rejects.toMatchObject(BUDGET_ERROR);
         // Spending the whole budget on the loop takes over two seconds.
-        expect(performance.now() - started).toBeLessThan(1_000);
+        expectQuick(started, 1_000);
     });
 
     it("protects timestamp preparation", async () => {
@@ -84,7 +85,7 @@ describe("dependency parser work budget", () => {
         const started = performance.now();
         await expect(getDSSInfo(malformed(`x${"0".repeat(SIZE)}`))).resolves.toBeNull();
         // The result alone cannot show the bound: unguarded, this takes ~25 s.
-        expect(performance.now() - started).toBeLessThan(10_000);
+        expectQuick(started, 10_000);
     });
 
     it.each([
@@ -191,7 +192,7 @@ describe("stream content work budget", () => {
         const outcome = await extractTimestamps(pdf).catch((error: unknown) => error);
         // Without a limit, version 2.11.1 needs minutes. Later ones read the
         // shared object only once, so the file is accepted.
-        expect(performance.now() - started).toBeLessThan(5_000);
+        expectQuick(started, 5_000);
         if (outcome instanceof Error) expect(outcome).toMatchObject(BUDGET_ERROR);
         else expect(outcome).toEqual([]);
     });
