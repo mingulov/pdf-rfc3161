@@ -21,6 +21,7 @@ import { PlaceholderTooSmallError } from "./pdf/embed.js";
 import { sendTimestampRequest, parseTimestampResponse } from "./tsa/index.js";
 
 import { assertTimestampReadable } from "./pdf/extract.js";
+import { pdfToUpdate } from "./pdf/header.js";
 import { extractLTVData, completeLTVData, addDSS } from "./pdf/ltv.js";
 import { findOtherCertificates } from "./pdf/ltv-completion.js";
 import { assertUsableTsa } from "./tsa/config.js";
@@ -120,7 +121,7 @@ interface CapturedOptions extends SigningOptions {
 function captureOptions(options: TimestampOptions): CapturedOptions {
     assertOptions(options);
     const { tsa, fallbackTsas = [], maxSize, signatureSize, revocationData } = options;
-    const pdf = readPdfInput(options.pdf, maxSize, pdfSizeCeiling(options));
+    const pdf = pdfToUpdate(readPdfInput(options.pdf, maxSize, pdfSizeCeiling(options)));
     for (const candidate of [tsa, ...fallbackTsas]) {
         assertUsableTsa(candidate);
         if (candidate.requestCertificate === false) {

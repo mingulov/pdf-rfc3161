@@ -7,6 +7,7 @@ import { readPassword, toBytes } from "./utils/input.js";
 import { subtleCrypto } from "./utils/web-crypto.js";
 import { embedTimestampToken } from "./pdf/embed.js";
 import { assertTimestampReadable } from "./pdf/extract.js";
+import { pdfToUpdate } from "./pdf/header.js";
 import {
     extractLTVData,
     addDSS,
@@ -114,10 +115,12 @@ export class TimestampSession {
         const nested = prepareOptions ?? {};
         // The password is only in currentPrepareOptions, where dispose() removes it.
         this.options = rest;
-        this.pdfBytes = readPdfInput(
-            pdfBytes,
-            options.maxSize,
-            pdfSizeCeiling(isOwnCall(options) ? options : nested)
+        this.pdfBytes = pdfToUpdate(
+            readPdfInput(
+                pdfBytes,
+                options.maxSize,
+                pdfSizeCeiling(isOwnCall(options) ? options : nested)
+            )
         );
         this.currentPrepareOptions = {
             // Also passes on the mark of an own call.

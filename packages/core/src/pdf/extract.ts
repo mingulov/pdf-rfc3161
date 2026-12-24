@@ -24,6 +24,7 @@ import { toBytes } from "../utils/input.js";
 import { subtleCrypto } from "../utils/web-crypto.js";
 import { parsePdfDate } from "../utils/pdf-date.js";
 import { type DSSInfo, readDSSInfo } from "./dss-info.js";
+import { pdfToRead } from "./header.js";
 import { hexStringSpan, loadPdfDocument } from "./load.js";
 import { getLogger } from "../utils/logger.js";
 import {
@@ -610,7 +611,7 @@ async function discoverTimestamps(
     options: ExtractInputOptions | undefined,
     archiveDetailed: boolean
 ): Promise<ArchiveTimestampDiscovery> {
-    const pdfBytes = readPdfInput(pdf, options?.maxSize, MAX_GROWN_PDF_SIZE);
+    const pdfBytes = pdfToRead(readPdfInput(pdf, options?.maxSize, MAX_GROWN_PDF_SIZE));
     let pdfDoc;
     try {
         pdfDoc = await loadPdfDocument(pdfBytes, {
@@ -802,7 +803,7 @@ async function verifyOneTimestamp(
         // Step 1: Verify document hash if PDF is provided. Use the parsed
         // TSTInfo rather than caller-supplied metadata.
         if (options.pdf) {
-            const pdf = toBytes(options.pdf, "pdf");
+            const pdf = pdfToRead(toBytes(options.pdf, "pdf"));
             assertTimestampByteRange(pdf, timestamp.byteRange, timestamp.contentsValueBytes);
             const dataToHash = extractBytesFromByteRange(pdf, timestamp.byteRange);
             const hashBuffer = await subtleCrypto().digest(
@@ -1206,7 +1207,7 @@ export async function inspectPdfTimestamps(
     // Freeze the call-time instant before discovery awaits; discovery
     // itself never reads chainValidationTime.
     const frozen = freezeValidationTime(options);
-    const pdf = toBytes(pdfBytes, "pdf");
+    const pdf = pdfToRead(toBytes(pdfBytes, "pdf"));
     const { timestamps, unreadable, dss } = await discoverTimestamps(pdf, options, false);
     return {
         timestamps: await verifyTimestampList(timestamps, withOwn(frozen, "pdf", pdf)),

@@ -92,6 +92,8 @@ read MIGRATION.md before you update.
 
 - Older timestamps are found whatever the structure of the original PDF is. 0.4.4
   could find only the newest one, for example in PDFs with text before the header.
+- A timestamp in a PDF with text before its header, such as mail headers, was invalid in Acrobat.
+  The result now leaves that text out. A file whose positions count from that text is refused.
 - `archiveTimestamp` copies its input at the start. A buffer that the caller
   changed during the call could damage the older timestamps in the result.
 - Large CRLs no longer lose their LTV data. Lists with more than about 2,000 revoked

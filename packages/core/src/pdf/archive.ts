@@ -6,6 +6,7 @@ import {
     verifyTimestampList,
     withOwn,
 } from "./extract.js";
+import { pdfToUpdate } from "./header.js";
 import { assertPdfNotCutOff } from "./internals.js";
 import { addDSS, extractLTVData, completeLTVData, type LTVData } from "./ltv.js";
 import {
@@ -125,7 +126,7 @@ async function renewTimestamps(
     for (const candidate of [tsa, ...(fallbackTsas ?? [])]) assertUsableTsa(candidate);
     assertValidSignatureSize(options.signatureSize);
     // The caller could change the buffer while a request is pending.
-    const pdf = new Uint8Array(readPdfInput(options.pdf, options.maxSize));
+    const pdf = new Uint8Array(pdfToUpdate(readPdfInput(options.pdf, options.maxSize)));
     assertPdfNotCutOff(pdf);
 
     // 1. Extract all existing timestamps

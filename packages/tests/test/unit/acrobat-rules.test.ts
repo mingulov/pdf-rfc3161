@@ -55,6 +55,10 @@ const formWithGapInside = (gap: string): Uint8Array =>
         ],
     });
 
+/** Mail programs and web servers sometimes leave text there. */
+const withText = (pdf: Uint8Array): Uint8Array =>
+    Buffer.concat([Buffer.from("X-Mailer: text\r\n\r\n"), pdf]);
+
 const INPUTS: [string, () => Uint8Array | Promise<Uint8Array>][] = [
     ["an ordinary form", () => formWith("4 0 R")],
     ["a form with null", () => formWith("null 4 0 R null")],
@@ -79,6 +83,8 @@ const INPUTS: [string, () => Uint8Array | Promise<Uint8Array>][] = [
     ["no form and a classic table", () => makeInput(false)],
     ["no form and cross-reference streams", () => makeInput(true)],
     ["a linearized file", qpdfLinearizedBasePdf],
+    ["text before the header, and a classic table", async () => withText(await makeInput(false))],
+    ["text before the header, and streams", async () => withText(await makeInput(true))],
     ["the form for the manual Acrobat check", () => createInput(true)],
 ];
 
@@ -136,6 +142,16 @@ describe("the check reports what Acrobat rejected", () => {
         );
         expect(await acrobatProblems(broken)).toEqual([
             expect.stringContaining("is not found through /Fields"),
+        ]);
+    });
+
+    it("a position that leads elsewhere", async () => {
+        const signed = await timestampPdf({ pdf: await makeInput(false), tsa, enableLTV: false });
+        const text = Buffer.from(signed.pdf).toString("latin1");
+        const entry = /\d{10} 00000 n/.exec(text.slice(text.lastIndexOf("\nxref\n")))?.[0] ?? "";
+        const wrong = `${String(Number(entry.slice(0, 10)) + 1).padStart(10, "0")} 00000 n`;
+        expect(await acrobatProblems(edit(signed.pdf, entry, wrong))).toEqual([
+            expect.stringMatching(/^object \d{1,3} is not at \d{1,6}$/),
         ]);
     });
 

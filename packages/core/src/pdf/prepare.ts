@@ -23,6 +23,7 @@ import {
 import { TimestampError, TimestampErrorCode } from "../types.js";
 import { MAX_FIELD_HIERARCHY_DEPTH, MAX_FIELD_HIERARCHY_NODES } from "./field-traversal.js";
 import { encryptionOf } from "./encryption-state.js";
+import { pdfToUpdate } from "./header.js";
 import { loadPdfDocument } from "./load.js";
 import {
     appendUpdate,
@@ -465,7 +466,7 @@ export async function preparePdfForTimestamp(
     pdf: Uint8Array | ArrayBuffer,
     options: PrepareOptions = {}
 ): Promise<PreparedPDF> {
-    const pdfBytes = readPdfInput(pdf, undefined, pdfSizeCeiling(options));
+    const pdfBytes = pdfToUpdate(readPdfInput(pdf, undefined, pdfSizeCeiling(options)));
     assertValidSignatureSize(options.signatureSize);
     const signatureSize =
         options.signatureSize === undefined || options.signatureSize === 0
