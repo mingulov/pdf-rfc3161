@@ -121,19 +121,25 @@ export const MAX_PDF_SIZE = 250 * 1024 * 1024;
  */
 export const MAX_GROWN_PDF_SIZE = MAX_PDF_SIZE + 64 * 1024 * 1024;
 
-const GROWN_PDF = Symbol("pdf-rfc3161: size of the caller's PDF already checked");
+const OWN_CALL = Symbol("pdf-rfc3161: options passed on by this library");
 
 /**
- * Marks options whose PDF is the caller's checked input plus our own updates.
+ * Marks options that one function of this library passes on to another. The
+ * first one has checked the caller's PDF, which may have grown since, and will
+ * read back the PDF that it returns.
  * The mark survives a spread and never appears in the public types.
  */
-export function markGrownPdf<T extends object>(options: T): T {
-    return Object.assign(options, { [GROWN_PDF]: true });
+export function markOwnCall<T extends object>(options: T): T {
+    return Object.assign(options, { [OWN_CALL]: true });
+}
+
+export function isOwnCall(options: object | undefined): boolean {
+    return options !== undefined && OWN_CALL in options;
 }
 
 /** Default size limit for the PDF that belongs to these options. */
 export function pdfSizeCeiling(options: object | undefined): number {
-    return options !== undefined && GROWN_PDF in options ? MAX_GROWN_PDF_SIZE : MAX_PDF_SIZE;
+    return isOwnCall(options) ? MAX_GROWN_PDF_SIZE : MAX_PDF_SIZE;
 }
 
 /**

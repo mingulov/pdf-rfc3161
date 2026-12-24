@@ -1,11 +1,12 @@
 import { timestampPdf } from "../timestamp-pdf.js";
-import { assertPdfWithinSize, assertValidSignatureSize, markGrownPdf } from "../constants.js";
+import { assertPdfWithinSize, assertValidSignatureSize, markOwnCall } from "../constants.js";
 import {
     discoverArchiveTimestamps,
     freezeValidationTime,
     verifyTimestampList,
     withOwn,
 } from "./extract.js";
+import { assertPdfNotCutOff } from "./internals.js";
 import { addDSS, extractLTVData, completeLTVData, type LTVData } from "./ltv.js";
 import {
     TimestampError,
@@ -89,7 +90,6 @@ export interface ArchiveTimestampOptions extends TimestampOptions {
  */
 export async function archiveTimestamp(options: ArchiveTimestampOptions): Promise<TimestampResult> {
     const {
-        pdf,
         tsa,
         includeExistingRevocationData = true,
         strictExistingVerification = false,
@@ -99,8 +99,11 @@ export async function archiveTimestamp(options: ArchiveTimestampOptions): Promis
     // Freeze the caller-owned validation instant before discovery awaits.
     const frozenExisting = freezeValidationTime(existingTimestampVerifyOptions ?? {});
 
-    assertPdfWithinSize(pdf, options.maxSize);
+    assertPdfWithinSize(options.pdf, options.maxSize);
     assertValidSignatureSize(options.signatureSize);
+    // The caller could change the buffer while a request is pending.
+    const pdf = new Uint8Array(options.pdf);
+    assertPdfNotCutOff(pdf);
 
     // 1. Extract all existing timestamps
     const discovery = await discoverArchiveTimestamps(pdf, {
@@ -235,7 +238,7 @@ export async function archiveTimestamp(options: ArchiveTimestampOptions): Promis
             "archiveTimestamp: `enableLTV: true` is ignored; archive manages LTV internally."
         );
     }
-    const finalOptions = markGrownPdf<TimestampOptions>({
+    const finalOptions = markOwnCall<TimestampOptions>({
         pdf: currentPdf,
         tsa,
         signatureFieldName: options.signatureFieldName ?? "ArchiveTimestamp",

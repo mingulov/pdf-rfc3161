@@ -7,6 +7,15 @@ import { PDFDocument } from "pdf-lib-incremental-save";
 
 const embedSpy = vi.hoisted(() => vi.fn(() => new Uint8Array([0x25, 0x50, 0x44, 0x46])));
 
+// These results are not real PDFs, so nothing can be read back from them.
+vi.mock(
+    "../../../core/src/pdf/extract.js",
+    async (importOriginal: <T = unknown>() => Promise<T>) => ({
+        ...(await importOriginal<typeof import("../../../core/src/pdf/extract.js")>()),
+        assertTimestampReadable: () => Promise.resolve(),
+    })
+);
+
 vi.mock("../../../core/src/pdf/embed.js", async (importOriginal: <T = unknown>() => Promise<T>) => {
     const original = await importOriginal<typeof import("../../../core/src/pdf/embed.js")>();
     return {

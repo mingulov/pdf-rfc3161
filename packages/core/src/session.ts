@@ -4,6 +4,7 @@ import { createTimestampRequestFromHash } from "./tsa/index.js";
 import { toArrayBuffer } from "./utils.js";
 import { ensureWebCrypto } from "./utils/web-crypto.js";
 import { embedTimestampToken } from "./pdf/embed.js";
+import { assertTimestampReadable } from "./pdf/extract.js";
 import { extractLTVData, addDSS, completeLTVData } from "./pdf/ltv.js";
 import { validateTimestampToken, type HashedRequestContext } from "./tsa/token-validation.js";
 import {
@@ -21,6 +22,7 @@ import {
     SIGNATURE_SIZE_OPTIMIZE_ALIGN,
     assertValidSignatureSize,
     assertPdfWithinSize,
+    isOwnCall,
     pdfSizeCeiling,
 } from "./constants.js";
 
@@ -292,6 +294,7 @@ export class TimestampSession {
             const context = this.currentRequestContext;
             const shouldEnableLTV = this.options.enableLTV !== false;
             const ignoreEncryption = this.currentPrepareOptions.ignoreEncryption;
+            const readsBack = !isOwnCall(this.currentPrepareOptions);
             const validation = {
                 signerCertificates: validationOptions.signerCertificates?.slice(),
             };
@@ -311,6 +314,10 @@ export class TimestampSession {
                 this.assertOperation(operation);
                 this.ltvErrors = completed.errors;
                 finalPdf = await addDSS(finalPdf, completed.data, { ignoreEncryption });
+                this.assertOperation(operation);
+            }
+            if (readsBack) {
+                await assertTimestampReadable(finalPdf, token, ignoreEncryption);
                 this.assertOperation(operation);
             }
             return finalPdf;
