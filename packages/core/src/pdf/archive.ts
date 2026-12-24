@@ -69,6 +69,14 @@ export interface ArchiveTimestampOptions extends TimestampOptions {
     revocationData?: TimestampOptions["revocationData"];
 }
 
+export interface ArchiveTimestampResult extends TimestampResult {
+    /**
+     * How many earlier timestamps were valid, so that their LTV data is in the
+     * result. With 0, nothing was renewed: the PDF only has a new timestamp.
+     */
+    renewedTimestamps: number;
+}
+
 /**
  * Renews RFC 3161 document timestamps in a PDF.
  *
@@ -91,7 +99,9 @@ export interface ArchiveTimestampOptions extends TimestampOptions {
  * await writeFile("doc-lta.pdf", result.pdf);
  * ```
  */
-export async function archiveTimestamp(options: ArchiveTimestampOptions): Promise<TimestampResult> {
+export async function archiveTimestamp(
+    options: ArchiveTimestampOptions
+): Promise<ArchiveTimestampResult> {
     assertOptions(options);
     return withinLimits(options, (signal) => renewTimestamps(options, signal));
 }
@@ -99,7 +109,7 @@ export async function archiveTimestamp(options: ArchiveTimestampOptions): Promis
 async function renewTimestamps(
     options: ArchiveTimestampOptions,
     signal: AbortSignal | undefined
-): Promise<TimestampResult> {
+): Promise<ArchiveTimestampResult> {
     const {
         tsa,
         fallbackTsas,
@@ -276,7 +286,8 @@ async function renewTimestamps(
     // timestamp's; the key stays absent when both are clean.
     const ltvErrors = ltvResult.errors.concat(finalResult.ltvErrors ?? []);
     if (ltvErrors.length > 0) finalResult.ltvErrors = ltvErrors;
-    return finalResult;
+    const renewedTimestamps = verifiedTimestamps.filter(({ verified }) => verified).length;
+    return { ...finalResult, renewedTimestamps };
 }
 
 /**

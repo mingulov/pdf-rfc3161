@@ -23,7 +23,12 @@ import {
 
 import { type CompletedLTVData, type LTVData, type LTVSettings } from "./pdf/ltv.js";
 
-import { archiveTimestamp, timestampPdfLTA, type ArchiveTimestampOptions } from "./pdf/archive.js";
+import {
+    archiveTimestamp,
+    timestampPdfLTA,
+    type ArchiveTimestampOptions,
+    type ArchiveTimestampResult,
+} from "./pdf/archive.js";
 
 import { TimestampSession, type TimestampSessionOptions } from "./session.js";
 export type { PrepareOptions } from "./pdf/prepare.js";
@@ -134,6 +139,7 @@ export { getDefaultTrustStore } from "./pki/default-trust-store.js";
 export type {
     LTVData,
     ArchiveTimestampOptions,
+    ArchiveTimestampResult,
     TrustStore,
     LTVSettings,
     CompletedLTVData,
