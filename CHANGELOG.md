@@ -42,6 +42,8 @@ MIGRATION.md.
 - CLI: a full disk, Ctrl+C or a second run with the same output no longer damages
   an existing output file.
 - PDF forms with `null` or missing objects can be signed again, as in 0.1.4.
+  Acrobat Reader shows no signature that comes after such an entry in the form,
+  so the new field is placed before it.
 - New objects never take the number of a missing object that the PDF still
   refers to.
 - A form with exactly 10,000 fields is refused. It was signed, but its timestamp
@@ -77,7 +79,7 @@ MIGRATION.md.
   1.5 GB instead of 2.3 GB.
 - RFC 5544 envelopes say that the timestamp covers the metadata only when you
   set `hashProtected`. The default was `true`.
-- The ESM bundle ceiling moves from 274 to 282 KiB for the changes above.
+- The ESM bundle ceiling moves from 274 to 283 KiB for the changes above.
 
 ## [0.4.3] - 2026-12-17
 
