@@ -43,6 +43,10 @@ export default defineConfig({
             },
         ],
         setupFiles: ["./test/setup.ts"],
+        // The counters make tight loops up to 24 times slower, see test/utils/time-limit.ts.
+        env: process.argv.some((argument) => argument.startsWith("--coverage"))
+            ? { COUNTS_COVERAGE: "true" }
+            : {},
         alias: {
             "pdf-rfc3161/internals": resolve(coreSrc, "internals.ts"),
             "pdf-rfc3161/advanced": resolve(coreSrc, "advanced.ts"),

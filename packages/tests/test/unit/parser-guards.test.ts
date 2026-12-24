@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { extractTimestamps } from "pdf-rfc3161";
 import { HOSTILE_PDFS } from "../utils/hostile-pdfs.js";
+import { expectQuick } from "../utils/time-limit.js";
 
 describe("guards around the parser of the PDF library", () => {
     // Without its guard, a file takes up to 14 seconds, minutes, or over 400 MB.
@@ -9,7 +10,7 @@ describe("guards around the parser of the PDF library", () => {
         const pdf = build(size);
         const started = performance.now();
         const outcome = await extractTimestamps(pdf).catch((error: unknown) => error);
-        expect(performance.now() - started).toBeLessThan(4_000);
+        expectQuick(started, 4_000);
         if (outcome instanceof Error) {
             expect(outcome).toMatchObject({
                 code: "PDF_ERROR",
