@@ -1,10 +1,43 @@
+import * as asn1js from "asn1js";
+import * as pkijs from "pkijs";
 import { TimestampError, TimestampErrorCode } from "pdf-rfc3161";
+
+export const messageOf = (error: unknown): string =>
+    error instanceof Error ? error.message : String(error);
+
+/** Whether a PDF needs a password, or another one. */
+export const needsPassword = (error: unknown): boolean =>
+    error instanceof TimestampError && error.code === TimestampErrorCode.PASSWORD_ERROR;
+
+/**
+ * The certificate that signed a token. The signature names it; the order of the
+ * certificates says nothing.
+ */
+export function findSigner(
+    token: Uint8Array,
+    certificates: pkijs.Certificate[]
+): pkijs.Certificate | undefined {
+    const content = new pkijs.ContentInfo({ schema: asn1js.fromBER(token).result });
+    const { signerInfos } = new pkijs.SignedData({ schema: content.content });
+    const id: unknown = signerInfos[0]?.sid;
+    if (!(id instanceof pkijs.IssuerAndSerialNumber)) return undefined;
+    return certificates.find(
+        ({ issuer, serialNumber }) =>
+            issuer.isEqual(id.issuer) && serialNumber.isEqual(id.serialNumber)
+    );
+}
+
+/** The common name (OID 2.5.4.3) of a certificate's owner or issuer. */
+export function commonName(name: pkijs.RelativeDistinguishedNames): string {
+    const entry = name.typesAndValues.find(({ type }) => type === "2.5.4.3");
+    return entry === undefined ? "Unknown" : String(entry.value.valueBlock.value);
+}
 
 /**
  * Text for the error box. Only network errors get the CORS advice.
  */
 export function describeTimestampError(error: unknown): string {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = messageOf(error);
     if (error instanceof TimestampError && error.code === TimestampErrorCode.NETWORK_ERROR) {
         return `Network Error: ${message}. Most public TSAs block browser requests (CORS). Try 'Manual Mode'.`;
     }

@@ -24,13 +24,13 @@ test.describe('Automatic LTV Flow', () => {
         // Click it!
         await page.getByTestId('btn-automatic-fetch').click();
 
-        // Should move to Step 3&4 automatically
-        await expect(page.locator('h3:has-text("Step 3 & 4")')).toBeVisible({ timeout: 15000 });
+        // Go on without the files that the certificates need
+        await expect(page.getByTestId('ltv-step-3')).toBeVisible({ timeout: 15000 });
+        await page.getByTestId('btn-add-ltv').click();
 
-        // Finalize
-        await page.getByTestId('btn-finalize-ltv').click();
-
-        // Verify success
-        await expect(page.getByTestId('ltv-success-message')).toBeVisible();
+        // The PDF has changed, so it needs a second response
+        await expect(page.getByTestId('ltv-step-4')).toBeVisible();
+        await page.getByTestId('btn-automatic-fetch').click();
+        await expect(page.getByTestId('ltv-success-message')).toBeVisible({ timeout: 15000 });
     });
 });

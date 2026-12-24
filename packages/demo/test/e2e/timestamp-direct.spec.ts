@@ -80,7 +80,7 @@ test.describe('Add Timestamp - Direct Mode', () => {
             await page.setInputFiles('input[type="file"]', filePath);
 
             // Use a local mocked URL; Playwright serves its response without a network hop.
-            await page.locator('select').selectOption('custom');
+            await page.locator('select').selectOption('');
             await page.locator('#tsa-url-custom').fill(LOCAL_TSA_URL);
 
             // Click Sign PDF
