@@ -446,14 +446,13 @@ describe("earlier signature downstream verification (T10 C04)", () => {
         expect(restored.ocspCount).toBe(0);
         expect(restored.token).toBe(original.token);
         expect(restored.contentsValueBytes).toBe(original.contentsValueBytes);
-        expect(restored.contentsObject).toBe(original.contentsObject);
         expect(restored.byteRange).toBe(original.byteRange);
         expect(original.verified).toBe(true);
         expect(Object.hasOwn(original, "verificationError")).toBe(false);
         expect(failed.verified).toBe(false);
     });
 
-    it("clears prior evidence when the next attempt cannot build its signature index", async () => {
+    it("clears prior evidence when the next attempt gets another PDF", async () => {
         stubTsaFetch();
         const { pdf } = await timestampPdf({
             pdf: await makeInput(false),
@@ -463,15 +462,9 @@ describe("earlier signature downstream verification (T10 C04)", () => {
         const [original] = await verifyPdfTimestamps(pdf);
         if (original === undefined) throw new Error("Fixture has no timestamp");
         Object.freeze(original);
-        // The real lexical scanner refuses an object containing too many
-        // retained array entries before geometry/hash/CMS verification.
-        const oversizedObject = new TextEncoder().encode(
-            `1 0 obj\n[${"0 ".repeat(100_001)}]\nendobj\n`
-        );
-
-        const failed = await verifyTimestamp(original, { pdf: oversizedObject });
+        const failed = await verifyTimestamp(original, { pdf: await makeInput(false) });
         expect(failed.verified).toBe(false);
-        expect(failed.verificationError).toContain("retained structure limit");
+        expect(failed.verificationError).toContain("extends beyond the PDF");
         expect(failed.verificationErrorCode).toBe(TimestampErrorCode.VERIFICATION_FAILED);
         expect(failed.info.policy).toBe(original.info.policy);
         expect(failed.info).not.toBe(original.info);

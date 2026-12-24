@@ -347,7 +347,6 @@ describe("offline PAdES validation-tool policy", () => {
             "utf8"
         );
         expect(limitations).toContain("raw active offsets or revision ownership");
-        expect(limitations).toContain("ambiguous project signature occurrence fails closed");
         expect(limitations).toMatch(/targeted ByteRange checks do not harden the loader/i);
         expect(limitations).toMatch(/future work\s+separate/);
     });

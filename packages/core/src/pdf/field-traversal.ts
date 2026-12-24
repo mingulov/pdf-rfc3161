@@ -22,8 +22,6 @@ export interface ResolvedAcroFormField {
     isWidget: boolean;
     /** Values inherited through the AcroForm /Kids hierarchy, nearest first. */
     inheritedValue(key: string): PDFObject | undefined;
-    /** Indirect object that physically owns an inherited value, when one exists. */
-    inheritedOwnerRef(key: string): PDFRef | undefined;
 }
 
 export interface FieldTraversalOptions {
@@ -43,17 +41,6 @@ export class FieldLimitError extends Error {}
 interface ResolvedPdfValue<T extends PDFObject> {
     value: T;
     ref?: PDFRef;
-}
-
-interface FieldLineageNode {
-    field: PDFDict;
-    /**
-     * The nearest indirect object that serializes this direct or indirect
-     * field dictionary. This is not necessarily the field's own reference:
-     * a direct child can be serialized inside an indirect parent or /Kids
-     * array object.
-     */
-    ownerRef?: PDFRef;
 }
 
 function resolvePdfValue<T extends PDFObject>(
@@ -127,7 +114,6 @@ export function collectAcroFormFields(
     const visited = new Set<PDFObject>();
     // Every entry counts, also skipped ones: many fields can share one /Kids.
     let entryCount = 0;
-    const catalogRef = context.getObjectRef(pdfDoc.catalog);
 
     /** With `continueOnError`, the limit ends the whole walk, not one branch. */
     const isExhausted = (): boolean => entryCount > MAX_FIELD_HIERARCHY_NODES;
@@ -137,8 +123,7 @@ export function collectAcroFormFields(
         parentName: string | undefined,
         expectedParent: PDFRef | undefined,
         isRootField: boolean,
-        containingRef: PDFRef | undefined,
-        inheritance: readonly FieldLineageNode[],
+        inheritance: readonly PDFDict[],
         depth: number
     ): void => {
         let identity: PDFObject | undefined;
@@ -210,16 +195,7 @@ export function collectAcroFormFields(
                 }
             }
 
-            // A direct field is serialized in its nearest indirect container. Keep
-            // that ref with inherited values so raw /Contents ByteRange validation
-            // can bind a direct /V dictionary to the selected field, rather than
-            // accepting an identical token from another object.
-            const ownerRef = resolved.ref ?? containingRef;
-
-            const lineage: readonly FieldLineageNode[] = [
-                { field: resolved.value, ownerRef },
-                ...inheritance,
-            ];
+            const lineage: readonly PDFDict[] = [resolved.value, ...inheritance];
             result.push({
                 field: resolved.value,
                 ref: resolved.ref,
@@ -228,15 +204,8 @@ export function collectAcroFormFields(
                 inheritedValue: (key: string): PDFObject | undefined => {
                     const keyName = PDFName.of(key);
                     for (const node of lineage) {
-                        const value = node.field.get(keyName);
+                        const value = node.get(keyName);
                         if (value !== undefined) return value;
-                    }
-                    return undefined;
-                },
-                inheritedOwnerRef: (key: string): PDFRef | undefined => {
-                    const keyName = PDFName.of(key);
-                    for (const node of lineage) {
-                        if (node.field.get(keyName) !== undefined) return node.ownerRef;
                     }
                     return undefined;
                 },
@@ -251,14 +220,12 @@ export function collectAcroFormFields(
             );
             if (kids !== undefined) {
                 const nextParentName = fieldName ?? parentName;
-                const kidsContainingRef = kids.ref ?? ownerRef;
                 for (let index = 0; index < kids.value.size() && !isExhausted(); index += 1) {
                     visitField(
                         kids.value.get(index),
                         nextParentName,
                         resolved.ref,
                         false,
-                        kidsContainingRef,
                         lineage,
                         depth + 1
                     );
@@ -278,7 +245,6 @@ export function collectAcroFormFields(
             undefined,
             undefined,
             true,
-            fields.ref ?? acroForm.ref ?? catalogRef,
             [],
             0
         );

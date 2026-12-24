@@ -27,7 +27,7 @@ vi.mock(
             // The real preserving clone: archive wiring tests must forward
             // the production options object, not a stub.
             withOwn: actual.withOwn,
-            verifyTimestampsWithSharedIndex: vi.fn(
+            verifyTimestampList: vi.fn(
                 async (timestamps: unknown[], options: unknown) =>
                     Promise.all(
                         timestamps.map((timestamp) => verifyTimestamp(timestamp, options))

@@ -5,7 +5,7 @@ import {
     extractTimestamps,
     verifyPdfTimestamps,
     verifyTimestamp,
-    verifyTimestampsWithSharedIndex,
+    verifyTimestampList,
     type ExtractedTimestamp,
 } from "../../../core/src/pdf/extract.js";
 import { preparePdfForTimestamp, type PreparedPDF } from "../../../core/src/pdf/prepare.js";
@@ -203,17 +203,6 @@ function appendPdfBytes(pdf: Uint8Array, suffix: string): Uint8Array {
     return result;
 }
 
-function terminalStartXrefOffset(pdf: Uint8Array): number {
-    const text = new TextDecoder("latin1").decode(pdf);
-    const marker = text.lastIndexOf("startxref");
-    if (marker < 0) throw new Error("Reference PDF has no startxref marker");
-    const offset = Number.parseInt(text.slice(marker + "startxref".length), 10);
-    if (!Number.isSafeInteger(offset) || offset < 0) {
-        throw new Error("Reference PDF has an invalid startxref offset");
-    }
-    return offset;
-}
-
 describe("RFC 3161 PDF ByteRange geometry", () => {
     it.each(SIGNED_MALFORMED_RANGES)(
         "rejects %s even when its timestamp token was signed for that range",
@@ -377,7 +366,7 @@ describe("RFC 3161 PDF ByteRange geometry", () => {
         const verifyCms = vi.spyOn(tokenValidation, "verifyTimestampCmsSignature");
 
         try {
-            const verified = await verifyTimestampsWithSharedIndex([first, tooExpensive, alias], {
+            const verified = await verifyTimestampList([first, tooExpensive, alias], {
                 pdf,
                 strictESSValidation: true,
             });
@@ -401,7 +390,6 @@ describe("RFC 3161 PDF ByteRange geometry", () => {
                 expect(result?.info).toBe(input.info);
                 expect(result?.token).toBe(input.token);
                 expect(result?.contentsValueBytes).toBe(input.contentsValueBytes);
-                expect(result?.contentsObject).toBe(input.contentsObject);
                 for (const key of ["certificates", "crlCount", "ocspCount"]) {
                     expect(Object.hasOwn(result ?? {}, key)).toBe(false);
                 }
@@ -442,30 +430,21 @@ describe("RFC 3161 PDF ByteRange geometry", () => {
         await expect(extractTimestamps(relabeled)).resolves.toHaveLength(1);
     });
 
-    it("requires the final revision to end at a lexical EOF, allowing only trailing whitespace", async () => {
-        const reference = await signedPdfForRange();
-        const whitespaceOnly = appendPdfBytes(reference.pdf, " \n\t");
-        const trailingGarbage = appendPdfBytes(reference.pdf, "\nnot-a-pdf-revision");
+    // Anyone can append something to a file, with or without a cross-reference
+    // section. The timestamp still proves the part that it covers.
+    it.each([" \n\t", "\nnot-a-pdf-revision", "\nstartxref\n9\n%%EOF"])(
+        "says that a timestamp does not cover the %j after it",
+        async (suffix: string) => {
+            const { pdf } = await signedPdfForRange();
 
-        await expect(extractTimestamps(whitespaceOnly)).resolves.toHaveLength(1);
-        await expect(extractTimestamps(trailingGarbage)).resolves.toEqual([]);
-        await expect(verifyTimestamp(reference.timestamp, { pdf: trailingGarbage })).resolves.toMatchObject({
-            verified: false,
-        });
-    });
-
-    it("rejects a forged terminal startxref that points back to an earlier xref", async () => {
-        const reference = await signedPdfForRange();
-        const forged = appendPdfBytes(
-            reference.pdf,
-            `\nstartxref\n${terminalStartXrefOffset(reference.pdf).toString()}\n%%EOF`
-        );
-
-        await expect(extractTimestamps(forged)).resolves.toEqual([]);
-        await expect(verifyTimestamp(reference.timestamp, { pdf: forged })).resolves.toMatchObject({
-            verified: false,
-        });
-    });
+            await expect(verifyPdfTimestamps(pdf)).resolves.toMatchObject([
+                { verified: true, coversWholeDocument: true },
+            ]);
+            await expect(verifyPdfTimestamps(appendPdfBytes(pdf, suffix))).resolves.toMatchObject([
+                { verified: true, coversWholeDocument: false },
+            ]);
+        }
+    );
 
     it("never lets options.pdf replace the PDF argument", async () => {
         const valid = await signedPdfForRange();

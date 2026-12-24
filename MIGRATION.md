@@ -2,6 +2,15 @@
 
 This document covers breaking changes between major releases of `pdf-rfc3161`.
 
+## 0.4.4 -> 0.5.0
+
+Reading timestamps:
+
+- A timestamp followed by something that is not a regular PDF update used to be unreadable. It is
+  now reported like any earlier timestamp: `verified` is about the bytes that it covers, and
+  `coversWholeDocument` is `false`.
+- `ExtractedTimestamp` no longer has the internal fields `contentsObject` and `contentsDirectValue`.
+
 ## 0.4.3 -> 0.4.4
 
 Check scripts that call the CLI. `pdf-rfc3161 verify` now fails in cases that used to pass:
@@ -644,7 +653,6 @@ Every verification-failure result now sets the adopted
 | Escaping non-`TimestampError` | `VERIFICATION_FAILED` |
 | Escaping `TimestampError` | its own code |
 | Unsupported `verifyChainAtTime` / non-finite date | `INVALID_ARGUMENT` |
-| Unbuildable shared signature index | `PDF_ERROR` |
 | Batch verification work-budget exhaustion | `VERIFICATION_FAILED` |
 
 A `trustStore.verifyChain` that throws `TimestampError` now surfaces

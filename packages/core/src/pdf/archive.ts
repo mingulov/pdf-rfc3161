@@ -3,9 +3,8 @@ import { assertPdfWithinSize, assertValidSignatureSize, markGrownPdf } from "../
 import {
     discoverArchiveTimestamps,
     freezeValidationTime,
-    verifyTimestampsWithSharedIndex,
+    verifyTimestampList,
     withOwn,
-    type ExtractedTimestamp,
 } from "./extract.js";
 import { addDSS, extractLTVData, completeLTVData, type LTVData } from "./ltv.js";
 import {
@@ -66,20 +65,6 @@ export interface ArchiveTimestampOptions extends TimestampOptions {
     revocationData?: TimestampOptions["revocationData"];
 }
 
-function signatureValueKey(timestamp: ExtractedTimestamp): string | undefined {
-    if (timestamp.contentsObject === undefined) return undefined;
-    const [offset1, length1, offset2, length2] = timestamp.byteRange;
-    return [
-        timestamp.contentsObject.objectNumber,
-        timestamp.contentsObject.generationNumber,
-        timestamp.contentsDirectValue ? "direct" : "indirect",
-        offset1,
-        length1,
-        offset2,
-        length2,
-    ].join(":");
-}
-
 /**
  * Renews RFC 3161 document timestamps in a PDF.
  *
@@ -130,9 +115,8 @@ export async function archiveTimestamp(options: ArchiveTimestampOptions): Promis
     }
     const existingTimestamps = discovery.timestamps;
 
-    // 2. Verify existing values in field order. Strict discovery supplies its
-    // scanner, so renewal neither reparses the PDF nor falls back to public
-    // permissive discovery. Shared /V values are verified once, sequentially.
+    // 2. Verify existing values in field order, without parsing the PDF again.
+    // Shared /V values are verified once, sequentially.
     //
     // Audit F7: always forward `pdf` so the document-hash check runs --
     // without it, a token signing an earlier revision of a tampered PDF
@@ -140,11 +124,7 @@ export async function archiveTimestamp(options: ArchiveTimestampOptions): Promis
     // caller's `existingTimestampVerifyOptions` (trustStore, opt-outs)
     // override / augment as needed.
     const verifyOpts: VerificationOptions = withOwn(frozenExisting, "pdf", pdf);
-    const verifiedTimestamps = await verifyTimestampsWithSharedIndex(
-        existingTimestamps,
-        verifyOpts,
-        discovery.occurrenceIndex
-    );
+    const verifiedTimestamps = await verifyTimestampList(existingTimestamps, verifyOpts);
 
     const allCerts = new Set<string>();
     const certificates = [...(options.revocationData?.certificates ?? [])];
@@ -160,7 +140,7 @@ export async function archiveTimestamp(options: ArchiveTimestampOptions): Promis
     // A failed token never supplies validation material. It might be malformed,
     // bind an earlier document revision, or use a different signer than its
     // certificate set suggests.
-    const collectedSignatureValues = new Set<string>();
+    const collectedSignatureValues = new Set<Uint8Array>();
     for (const verified of verifiedTimestamps) {
         if (!verified.verified) {
             const message = `Existing timestamp '${verified.fieldName}' failed verification: ${
@@ -181,11 +161,8 @@ export async function archiveTimestamp(options: ArchiveTimestampOptions): Promis
         // certificates, and embedded revocation data are identical, so avoid
         // repeated parsing and DER conversion while retaining per-field
         // warning/error behavior above.
-        const valueKey = signatureValueKey(verified);
-        if (valueKey !== undefined) {
-            if (collectedSignatureValues.has(valueKey)) continue;
-            collectedSignatureValues.add(valueKey);
-        }
+        if (collectedSignatureValues.has(verified.contentsValueBytes)) continue;
+        collectedSignatureValues.add(verified.contentsValueBytes);
 
         // Verification selects the signer by CMS SID. Archive renewal does not
         // need to select a signer itself, so retain every embedded certificate

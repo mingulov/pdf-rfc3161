@@ -31,7 +31,7 @@ vi.mock(
             // The real preserving clone: archive wiring tests must forward
             // the production options object, not a stub.
             withOwn: actual.withOwn,
-            verifyTimestampsWithSharedIndex: vi.fn(
+            verifyTimestampList: vi.fn(
                 async (timestamps: unknown[], options: unknown) =>
                     Promise.all(
                         timestamps.map((timestamp) => verifyTimestamp(timestamp, options))
@@ -71,7 +71,7 @@ import {
     discoverArchiveTimestamps,
     extractTimestamps,
     verifyTimestamp,
-    verifyTimestampsWithSharedIndex,
+    verifyTimestampList,
 } from "../../../core/src/pdf/extract.js";
 import { addDSS, completeLTVData, extractLTVData } from "../../../core/src/pdf/ltv.js";
 import { timestampPdf } from "../../../core/src/timestamp-pdf.js";
@@ -315,22 +315,19 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
             coversWholeDocument: true,
             verified: false,
             byteRange: [0, 100, 200, 50] as [number, number, number, number],
-            contentsObject: { objectNumber: 42, generationNumber: 0 },
         };
         const first = { ...sharedValue, fieldName: "First" };
         const second = { ...sharedValue, fieldName: "Second", token: Uint8Array.of(0x30, 0x10) };
         const certificate = {
             toSchema: () => ({ toBER: () => Uint8Array.of(0x30, 0x01, 0x01).buffer }),
         };
-        const occurrenceIndex = {} as never;
         vi.mocked(discoverArchiveTimestamps).mockResolvedValueOnce({
             timestamps: [first, second],
             malformedFieldNames: [],
             unreadable: [],
             dss: null,
-            occurrenceIndex,
         });
-        vi.mocked(verifyTimestampsWithSharedIndex).mockResolvedValueOnce([
+        vi.mocked(verifyTimestampList).mockResolvedValueOnce([
             { ...first, verified: true, certificates: [certificate] as never },
             { ...second, verified: true, certificates: [certificate] as never },
         ]);
@@ -343,10 +340,9 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
 
         await archiveTimestamp({ pdf: mockPdf, tsa: mockTsaConfig });
 
-        expect(vi.mocked(verifyTimestampsWithSharedIndex)).toHaveBeenCalledWith(
+        expect(vi.mocked(verifyTimestampList)).toHaveBeenCalledWith(
             [first, second],
-            { pdf: mockPdf },
-            occurrenceIndex
+            { pdf: mockPdf }
         );
         expect(vi.mocked(extractLTVData)).toHaveBeenCalledTimes(1);
     });
@@ -574,7 +570,7 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
             checkDate.setTime(Date.parse("2035-01-01T00:00:00Z"));
             await pending;
 
-            const forwarded = vi.mocked(verifyTimestampsWithSharedIndex).mock.calls[0]?.[1] as
+            const forwarded = vi.mocked(verifyTimestampList).mock.calls[0]?.[1] as
                 | { chainValidationTime?: unknown }
                 | undefined;
             const frozen = forwarded?.chainValidationTime;
