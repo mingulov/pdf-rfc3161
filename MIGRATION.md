@@ -21,6 +21,8 @@ In the library:
 - Signed files now end with a line break after `%%EOF`.
 - `maxSize` limits only the PDF that you pass in, not the larger result. Without `maxSize`,
   verification accepts files up to 314 MiB, so every file that can be signed can be verified.
+- `createTimeStampedData` sets `hashProtected` to false by default. Pass `true` only when the
+  timestamp covers the metadata too. Keys of `otherMetaData` must be object identifiers.
 
 ## 0.4.2 -> 0.4.3
 

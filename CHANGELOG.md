@@ -7,6 +7,78 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
 
+## [0.4.4] - 2026-12-24
+
+Scripts that call `pdf-rfc3161 verify` should check its new exit codes; see
+MIGRATION.md.
+
+### Security
+
+- Verification with a trust store always finishes. A PDF whose timestamp
+  contains two CA certificates that sign each other kept `verifyPdfTimestamps`
+  and `verify --trust-store` running forever, with growing memory. Services that
+  verify uploaded PDFs with a trust store should update.
+- `verify` showed text from the PDF unfiltered. Control characters in a field
+  name or reason could change the terminal or add a line that looks like a
+  successful result. They are now shown as escapes, also in error messages and
+  in the library's log.
+- A later update could replace the reason, location, contact and date of a
+  timestamp by redefining its dictionary inside an object stream. The new text
+  was shown next to the still valid timestamp. Such a timestamp is now reported
+  as unreadable.
+- A small PDF whose form fields share one long list of useless entries no
+  longer keeps the reader busy. A 63 KB file took 31 seconds.
+
+### Fixed
+
+- Timestamps in PDFs exported by Microsoft Word are found again. Versions 0.2.0
+  to 0.4.3 signed such files correctly but then reported no timestamp. The
+  files need no re-signing.
+- Timestamps are also found when another tool appended its update directly after
+  `%%EOF`, and when `endstream` directly follows stream data.
+- The newest timestamp is found whatever the structure of the original PDF is.
+  PDFs with text before the header, or with an uncompressed attached PDF, were
+  signed, but the timestamp was then not found.
+- CLI: a full disk, Ctrl+C or a second run with the same output no longer damages
+  an existing output file.
+- PDF forms with `null` or missing objects can be signed again, as in 0.1.4.
+- New objects never take the number of a missing object that the PDF still
+  refers to.
+- A form with exactly 10,000 fields is refused. It was signed, but its timestamp
+  was then not found.
+- A large PDF with several timestamps no longer fails with "work budget
+  exhausted", and a PDF signed just below the size limit can be verified.
+- A pinned root is accepted when the timestamp also contains a cross-signed copy
+  of it. An expired path no longer hides another valid one.
+- CRLs and issuer certificates are fetched when the CA lists an `ldap://` address
+  before the `http://` one, as Microsoft CAs do.
+- An error for a refused request contains the text and the failure code that the
+  TSA sent.
+- `archiveTimestamp` returns the `ltvData` that it wrote.
+- An issuer certificate address that does not return a DER certificate is
+  reported in `ltvErrors`.
+- RFC 5544 envelopes: a metadata key that is not an object identifier is
+  rejected. It was written as an empty identifier.
+- Demo: an unreadable PDF shows its error instead of "No Timestamps Found".
+
+### Added
+
+- `inspectPdfTimestamps` returns the verified timestamps, the timestamps that
+  could not be read with the reason, and the number of LTV entries.
+
+### Changed
+
+- CLI `verify` exits 1 when the PDF has no timestamp or one that cannot be read.
+  It warns when the PDF was extended after its newest timestamp.
+- CLI `--timeout` and `--retry` accept only whole numbers.
+- `maxSize` limits the PDF that you pass in, not the larger result.
+- Signed files end with a line break after `%%EOF`.
+- Large PDFs need less memory and CPU time. A 240 MB PDF with LTV data peaks at
+  1.5 GB instead of 2.3 GB.
+- RFC 5544 envelopes say that the timestamp covers the metadata only when you
+  set `hashProtected`. The default was `true`.
+- The ESM bundle ceiling moves from 274 to 282 KiB for the changes above.
+
 ## [0.4.3] - 2026-12-17
 
 ### Fixed
