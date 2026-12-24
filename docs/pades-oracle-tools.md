@@ -6,18 +6,11 @@ artifact URLs, and SHA-256 values are defined once in
 `packages/tests/scripts/pades-oracles.ts`.
 
 CI, release, and manual publish run on `ubuntu-24.04`. The installer downloads
-only the fixed HTTPS artifacts below from official Ubuntu hosts, refuses
+only the fixed HTTPS artifacts of qpdf, OpenSSL and their libraries from official Ubuntu hosts, refuses
 redirects, and verifies each committed SHA-256 and Debian package metadata.
 It then uses `dpkg-deb --extract` into a policy-versioned local test directory.
 Package maintainer scripts never run, the runner's dpkg database is never
 changed, and neither host OpenSSL nor host qpdf is downgraded or replaced.
-
-| Package      | Ubuntu 24.04 revision | Artifact                                                                                                                                                      | SHA-256                                                            |
-| ------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| qpdf         | `11.9.0-1.1ubuntu0.1` | [qpdf_11.9.0-1.1ubuntu0.1_amd64.deb](https://snapshot.ubuntu.com/ubuntu/20261118T000000Z/pool/universe/q/qpdf/qpdf_11.9.0-1.1ubuntu0.1_amd64.deb)             | `b50d1aca530cd8f7b68214f8b19bdf348c6c01b7110ca1c335e6662cdb442af8` |
-| libqpdf29t64 | `11.9.0-1.1ubuntu0.1` | [libqpdf29t64_11.9.0-1.1ubuntu0.1_amd64.deb](https://snapshot.ubuntu.com/ubuntu/20261118T000000Z/pool/main/q/qpdf/libqpdf29t64_11.9.0-1.1ubuntu0.1_amd64.deb) | `8ffa418e72ab62013d7bd97b737f6eac8311853e50e4972b3db414c6fdbab445` |
-| OpenSSL      | `3.0.13-0ubuntu3.17`  | [openssl_3.0.13-0ubuntu3.17_amd64.deb](https://snapshot.ubuntu.com/ubuntu/20261118T000000Z/pool/main/o/openssl/openssl_3.0.13-0ubuntu3.17_amd64.deb)          | `05835f66bc11c55bfdaf39ad673914630a8c8e7acb82bf19dfe433a8ee88429b` |
-| libssl3t64   | `3.0.13-0ubuntu3.17`  | [libssl3t64_3.0.13-0ubuntu3.17_amd64.deb](https://snapshot.ubuntu.com/ubuntu/20261118T000000Z/pool/main/o/openssl/libssl3t64_3.0.13-0ubuntu3.17_amd64.deb)    | `39d433d97273dab1943ae15ad362d8c3dcd7c7f77135c67a15fd6a079dd7bc46` |
 
 The installer exports the local `usr/bin` directory through `GITHUB_PATH` and
 the local library directory through `GITHUB_ENV` for subsequent workflow
@@ -46,8 +39,9 @@ Sources and licenses:
 ## Run from a clean checkout
 
 The pinned binary installer supports an Ubuntu 24.04 AMD64 runner. The runner
-must already provide Node.js 26 with pnpm and `uv` 0.13.9; CI installs
-those exact prerequisites before this recipe. Verify them first, then install
+must already provide Node.js 26 with pnpm, Java 17 or newer with Maven, and the
+`uv` version from `.github/actions/pades-tools/action.yml`, which installs the
+same tools in CI. Verify them first, then install
 the locked Python environment and binary artifacts. `test:interoperability`
 deliberately fails if the required tools are missing or have different
 versions:
@@ -57,8 +51,9 @@ node --version
 pnpm --version
 uv --version
 pnpm install --frozen-lockfile
-uv python install 3.12.16
-uv venv --python 3.12.16 /tmp/pdf-rfc3161-pades-python
+python_version=$(cat packages/tests/python/.python-version)
+uv python install "$python_version"
+uv venv --python "$python_version" /tmp/pdf-rfc3161-pades-python
 uv pip install --python /tmp/pdf-rfc3161-pades-python/bin/python \
   --require-hashes -r packages/tests/python/requirements.lock
 pnpm --filter pdf-rfc3161-tests run install:pades-oracles
@@ -80,7 +75,7 @@ and exact binary policy with its ephemeral Python installation.
 2. Update the command version, package revision, artifact filename, URL, and
    SHA-256 together in `pades-oracles.ts`. Include direct runtime packages,
    such as `libqpdf29t64` for qpdf and `libssl3t64` for OpenSSL.
-3. Update this table, source links, and license notice if the Ubuntu package
+3. Update the source links and the license notice above if the Ubuntu package
    location or licensing changes.
 4. On Ubuntu 24.04, run
    `pnpm --filter pdf-rfc3161-tests run install:pades-oracles`, then

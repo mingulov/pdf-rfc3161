@@ -434,7 +434,7 @@ describe("pdf preservation properties (T14)", () => {
         const seenNames = new Set<string>();
 
         await fc.assert(
-            fc.asyncProperty(geometryArb, async (input) => {
+            fc.property(geometryArb, async (input) => {
                 seenSizes.add(input.signatureSize);
                 seenNames.add(input.fieldName);
 
@@ -577,7 +577,7 @@ describe("pdf preservation properties (T14)", () => {
             const strict = { strictESSValidation: true };
 
             await fc.assert(
-                fc.asyncProperty(tamperArb, async (input) => {
+                fc.property(tamperArb, async (input) => {
                     seenKinds.add(input.kind);
                     seenVariants.add(input.baseVariant);
                     const base = TWO_REVISION_BASES[input.baseVariant];

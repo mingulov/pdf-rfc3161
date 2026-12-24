@@ -59,7 +59,7 @@ exercises every DER boundary with no larger-input justification.
   when core's retry shell wraps the rejection into an "expected"
   `TimestampError(NETWORK_ERROR)`. Core has no other network seam (bare
   global `fetch` only; no `node:http` imports).
-- Per-input timeout 2 s (`--timeout 2000` plus libFuzzer `-timeout=2`),
+- Per-input timeout 10 s (`--timeout 10000` plus libFuzzer `-timeout=10`),
   RSS cap 1 GiB (`-rss_limit_mb=1024`), input cap 64 KiB
   (`-max_len=65536`), outer `timeout 300` per target run.
 

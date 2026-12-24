@@ -23,8 +23,8 @@ and [ETSI TS 102 778-4](https://www.etsi.org/deliver/etsi_TS/102700_102799/10277
 | -------------------- | -------------------------------------------------- | -------------------------- |
 | qpdf                 | PDF syntax, xref, and JSON object-graph input      | CMS/TSA trust or DSS policy |
 | OpenSSL              | RFC 3161 token and imprint cryptography            | PDF object semantics       |
-| pyHanko 0.38.2       | timestamp discovery, integrity, local-root trust   | normative VRI-key encoding |
-| EU DSS 6.2           | DocTimeStamp ETSI indication under direct leaf trust | chain-to-root, revocation |
+| pyHanko              | timestamp discovery, integrity, local-root trust   | normative VRI-key encoding |
+| EU DSS               | DocTimeStamp ETSI indication under direct leaf trust | chain-to-root, revocation |
 | Adobe Acrobat Reader | manual viewer classification and UI/trust behavior | deterministic CI           |
 
 The matrix describes the project-owned test layer, not a claim that every listed tool
@@ -91,7 +91,7 @@ the structural issue #61/#62 mutation fixtures. Assert the expected outcomes and
 when zero fixtures are checked. Such a differential must not replace the required PDF
 structure, RFC 3161 cryptography, local-root trust, or manual viewer checks above.
 
-EU DSS 6.2 is the first validator admitted under this policy: Maven Central
+EU DSS is the first validator admitted under this policy: Maven Central
 `eu.europa.ec.joinup.sd-dss` modules `dss-pades`, `dss-validation`,
 `dss-pades-pdfbox`, and `dss-utils-apache-commons`, exercised with
 project-owned unsigned, RSA/SHA-256, and EC/SHA-384 fixtures plus a
@@ -113,14 +113,14 @@ This section is technical release guidance, not legal advice. Recheck the exact 
 and all transitive dependencies before distribution.
 
 - [qpdf](https://github.com/qpdf/qpdf/blob/main/LICENSE.txt) is Apache-2.0, and
-  [pyHanko 0.38.2](https://github.com/MatthiasValvekens/pyHanko/blob/v0.38.2/LICENSE)
+  [pyHanko](https://github.com/MatthiasValvekens/pyHanko/blob/v0.38.2/LICENSE)
   is MIT. [OpenSSL 3](https://docs.openssl.org/3.0/man7/migration_guide/) is Apache-2.0.
   They are suitable as separately installed CI tools for this MIT project; they are not
   bundled into the published JavaScript package.
 - Any additional comparison tool must remain outside the published JavaScript package
   until its exact release, transitive dependencies, redistribution model, and required
   notices have been reviewed.
-- [EU DSS 6.2](https://github.com/esig/dss) core is LGPL-2.1. It runs here as a
+- [EU DSS](https://github.com/esig/dss) core is LGPL-2.1. It runs here as a
   separately built CI tool in its own JVM process (Maven Central artifacts,
   checksum-verified on download) and is never bundled into the published
   JavaScript package.

@@ -67,12 +67,24 @@ const PINNED_ORACLE_INSTALLATION_GUIDANCE =
     "Run pnpm --filter pdf-rfc3161-tests run install:pades-oracles.";
 const PYHANKO_INSTALL_GUIDANCE =
     "Install hash-locked pyHanko with uv pip install --system --require-hashes -r packages/tests/python/requirements.lock.";
-const EXPECTED_PYHANKO_VERSION = "0.38.2";
-const EXPECTED_CERTVALIDATOR_VERSION = "0.33.0";
-const EXPECTED_VERIFIEDBY_VERSION = "0.1.0";
+const EXPECTED_PYHANKO_VERSION = pinnedVersion(
+    "../python/requirements.lock",
+    /^pyhanko==([\d.]{1,20}) /m
+);
+const EXPECTED_CERTVALIDATOR_VERSION = pinnedVersion(
+    "../python/requirements.lock",
+    /^pyhanko-certvalidator==([\d.]{1,20}) /m
+);
+const EXPECTED_VERIFIEDBY_VERSION = pinnedVersion(
+    "../package.json",
+    /"verifiedby": "([\d.]{1,20})"/
+);
 const DSS_INSTALL_GUIDANCE =
     "Install a JDK 17+ and Maven 3.9+, then rerun: the DSS oracle builds from packages/tests/dss-oracle.";
-const EXPECTED_DSS_VERSION = "6.2";
+const EXPECTED_DSS_VERSION = pinnedVersion(
+    "../dss-oracle/pom.xml",
+    /<dss\.version>([\d.]{1,20})</
+);
 const ID_SIGNED_DATA = "1.2.840.113549.1.7.2";
 const OCSP_URL = "http://ocsp.example.com/";
 const CRL_URL = "http://crl.example.com/tsa.crl";
@@ -80,6 +92,13 @@ const CLOCK_SKEW_MS = 5 * 60 * 1000;
 const SIGNATURE_SIZE = 16384;
 
 class UsageError extends Error {}
+
+/** Reads a version from the file that decides what gets installed. */
+function pinnedVersion(path: string, pattern: RegExp): string {
+    const version = pattern.exec(readFileSync(new URL(path, import.meta.url), "utf8"))?.[1];
+    if (version === undefined) throw new Error(`No version found in ${path}`);
+    return version;
+}
 
 interface ConformanceOptions {
     outputDirectory?: string;

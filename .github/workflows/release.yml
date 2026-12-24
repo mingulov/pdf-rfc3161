@@ -45,24 +45,10 @@ jobs:
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-            - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
-
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+            - name: Set up Node.js and the dependencies
+              uses: ./.github/actions/setup
               with:
-                  node-version: 26
-                  package-manager-cache: false
-
-            - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-              with:
-                  python-version: "3.12.16"
-
-            - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-              with:
-                  version: "0.13.9"
-                  checksum: "a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5"
-
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+                  cache: ""
 
             - name: Reject unapplied changesets
               shell: bash
@@ -98,14 +84,8 @@ jobs:
                   node packages/tests/scripts/release-metadata.ts prepare \
                     "$EXPECTED_VERSION" "$RUNNER_TEMP/release-notes.md"
 
-            - name: Install pinned PAdES validation tools
-              run: pnpm --filter pdf-rfc3161-tests run install:pades-oracles
-
-            - name: Verify pinned PAdES validation-tool versions
-              run: pnpm --filter pdf-rfc3161-tests run assert:pades-oracles
-
-            - name: Install pyHanko
-              run: uv pip install --system --require-hashes -r packages/tests/python/requirements.lock
+            - name: Set up the PAdES validation tools
+              uses: ./.github/actions/pades-tools
 
             - name: Build
               run: pnpm -r build

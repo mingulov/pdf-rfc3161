@@ -1,10 +1,9 @@
 version: 2
 
-# Scheduled version updates are disabled (limit 0): bumps are handled by a
-# monthly manual rollup PR instead of per-dependency bot PRs, because pnpm
-# overrides, packed-consumer pins, and fixture compatibility need a single
-# human-verified update. This limit does not affect Dependabot security
-# updates (repo setting), which should stay enabled for CVE coverage.
+# Scheduled version updates are disabled (limit 0): one manual pull request
+# updates everything together, see "Updating dependencies" in CONTRIBUTING.md.
+# The limit does not affect Dependabot security updates, a repository setting
+# that should stay on.
 
 updates:
   - package-ecosystem: npm
@@ -31,7 +30,9 @@ updates:
           - "tsup"
 
   - package-ecosystem: github-actions
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: monthly
     open-pull-requests-limit: 0

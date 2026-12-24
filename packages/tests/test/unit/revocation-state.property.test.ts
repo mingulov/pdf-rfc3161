@@ -680,13 +680,13 @@ describe("revocation state properties (T14)", () => {
         };
     }, 120000);
 
-    it("separates cache entries exactly like the reference model", () => {
+    it("separates cache entries exactly like the reference model", async () => {
         let hits = 0;
         let misses = 0;
         let clears = 0;
         let sets = 0;
 
-        fc.assert(
+        await fc.assert(
             fc.property(fc.array(cacheOpArb, { minLength: 1, maxLength: 25 }), (ops) => {
                 const cache = new InMemoryValidationCache();
                 const model = new Map<string, Uint8Array>();
@@ -758,7 +758,7 @@ describe("revocation state properties (T14)", () => {
         const checkMs = CHECK_DATE.getTime();
 
         await fc.assert(
-            fc.asyncProperty(identityArb, async (input) => {
+            fc.property(identityArb, async (input) => {
                 seenCombos.add(`${input.issuerMode}|${input.evidence}`);
                 const issuer =
                     input.issuerMode === "explicit-correct"
@@ -879,7 +879,7 @@ describe("revocation state properties (T14)", () => {
         const checkMs = CHECK_DATE.getTime();
 
         await fc.assert(
-            fc.asyncProperty(fallbackArb, async (input) => {
+            fc.property(fallbackArb, async (input) => {
                 seenCombos.add(
                     `${input.preferOCSP ? "ocsp-first" : "crl-first"}|${input.ocsp}|${input.crl}`
                 );

@@ -21,7 +21,7 @@
         "fuzz:replay": "node fuzz/replay.mjs",
         "fuzz:explore": "node fuzz/explore.mjs",
         "typecheck": "tsc --noEmit",
-        "lint": "eslint browser test fuzz/targets scripts/test-packed-consumer.ts scripts/test-browser-consumer.ts scripts/packed-consumer-spawn.ts scripts/local-tsa-fixture.ts scripts/packed-consumer-path.ts scripts/packed-consumer-config.ts scripts/pades-oracles.ts scripts/install-pades-oracles.ts scripts/assert-pades-oracles.ts scripts/release-metadata.ts scripts/offline-pades-conformance.ts scripts/benchmark.ts --fix"
+        "lint": "eslint browser test fuzz/targets scripts/test-packed-consumer.ts scripts/test-browser-consumer.ts scripts/packed-consumer-spawn.ts scripts/local-tsa-fixture.ts scripts/packed-consumer-path.ts scripts/packed-consumer-config.ts scripts/pades-oracles.ts scripts/install-pades-oracles.ts scripts/assert-pades-oracles.ts scripts/release-metadata.ts scripts/offline-pades-conformance.ts scripts/benchmark.ts scripts/audit-packages.ts --fix"
     },
     "dependencies": {
         "asn1js": "^4.1.0",
@@ -35,13 +35,13 @@
         "@arethetypeswrong/cli": "0.18.6",
         "@jazzer.js/core": "4.0.0",
         "@types/node": "^26.6.12",
-        "@typescript/native": "npm:typescript@7.0.2",
+        "@typescript/native": "npm:typescript@7.1.2",
         "@vitest/coverage-v8": "^5.1.2",
         "esbuild": "0.28.2",
         "eslint": "^10.17.0",
-        "fast-check": "4.11.0",
+        "fast-check": "5.0.1",
         "pdf-lib": "^1.17.1",
-        "playwright": "^1.66.0",
+        "playwright": "^1.66.1",
         "publint": "0.3.25",
         "tsx": "^4.23.16",
         "typescript": "npm:@typescript/typescript6@6.0.2",

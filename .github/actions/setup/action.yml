@@ -1,0 +1,25 @@
+name: Set up Node.js and the dependencies
+description: Installs pnpm (version from package.json), Node.js and the locked dependencies
+
+inputs:
+  node-version:
+    description: Node.js version
+    default: "26"
+  cache:
+    description: Package manager to cache for; empty in jobs that publish
+    default: pnpm
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
+
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: ${{ inputs.cache }}
+        package-manager-cache: false
+
+    - name: Install dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile

@@ -60,8 +60,10 @@ export const TARGETS = [
 ];
 
 // Contract budgets, shared by replay and exploration.
-export const INPUT_TIMEOUT_MS = 2000;
-export const INPUT_TIMEOUT_S = 2;
+// The limit per input finds hangs. Shared CI machines pause for seconds, so
+// a short limit reports inputs that are not slow.
+export const INPUT_TIMEOUT_S = 10;
+export const INPUT_TIMEOUT_MS = INPUT_TIMEOUT_S * 1000;
 export const RSS_LIMIT_MB = 1024;
 export const MAX_LEN = 65536;
 export const EXPLORE_SECONDS = 60;

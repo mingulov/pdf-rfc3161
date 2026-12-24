@@ -55,7 +55,8 @@ describe.each(Object.entries(packages))("runtime dependencies of %s", (_name, re
         const overridden = [...block.matchAll(/^ {2}'?(@?[^@':\s]+)(?:@[^':]*)?'?:/gm)].map(
             (m) => m[1]
         );
-        expect(overridden.length).toBeGreaterThan(0);
+        // Every entry must be recognized, or this test would check nothing.
+        expect(overridden).toHaveLength(block.match(/^ {2}[^\s#]/gm)?.length ?? 0);
         expect(overridden.filter((name) => names.has(name ?? ""))).toEqual([]);
     });
 });
