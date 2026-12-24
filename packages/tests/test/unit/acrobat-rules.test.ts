@@ -5,7 +5,7 @@ import {
     TimestampSession,
 } from "pdf-rfc3161";
 import { createRequire } from "node:module";
-import { PDFArray, PDFDocument, PDFName, PDFNull } from "pdf-lib-incremental-save";
+import { PDFArray, PDFDocument, PDFName, PDFNull } from "@cantoo/pdf-lib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { qpdfLinearizedBasePdf } from "../fixtures/qpdf-linearized-base.js";
 import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";

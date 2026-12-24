@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef } from "pdf-lib-incremental-save";
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef } from "@cantoo/pdf-lib";
 import { preparePdfForTimestamp } from "../../../core/src/pdf/prepare.js";
 import { embedTimestampToken, extractBytesToHash } from "../../../core/src/pdf/embed.js";
 

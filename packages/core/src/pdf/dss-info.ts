@@ -1,4 +1,4 @@
-import { PDFArray, PDFDict, type PDFDocument, PDFName } from "pdf-lib-incremental-save";
+import { PDFArray, PDFDict, type PDFDocument, PDFName } from "@cantoo/pdf-lib";
 
 /** Number of entries in the Document Security Store. */
 export interface DSSInfo {

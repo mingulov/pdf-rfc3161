@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { preparePdfForTimestamp } from "../../../core/src/pdf/prepare.js";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFDocument } from "@cantoo/pdf-lib";
 
 describe("Large PDF Handling", () => {
     it("should find signature placeholder in a large PDF", async () => {

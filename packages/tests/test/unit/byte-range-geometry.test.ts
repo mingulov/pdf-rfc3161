@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFDocument } from "@cantoo/pdf-lib";
 import { embedTimestampToken } from "../../../core/src/pdf/embed.js";
 import {
     extractTimestamps,

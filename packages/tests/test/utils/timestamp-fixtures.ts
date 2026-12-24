@@ -1,4 +1,4 @@
-import { PDFDocument, PDFName } from "pdf-lib-incremental-save";
+import { PDFDocument, PDFName } from "@cantoo/pdf-lib";
 import { vi } from "vitest";
 import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";
 

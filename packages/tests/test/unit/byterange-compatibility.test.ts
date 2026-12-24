@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFDocument } from "@cantoo/pdf-lib";
 import { preparePdfForTimestamp } from "../../../core/src/pdf/prepare.js";
 
 describe("ByteRange Compatibility Tests", () => {

@@ -6,7 +6,7 @@ import {
     PDFRawStream,
     PDFRef,
     PDFString,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import {
     preparePdfForTimestamp,
     updateByteRange,
@@ -17,7 +17,7 @@ import { addDSS, addVRIForSignature } from "../../../core/src/pdf/ltv.js";
 import { TimestampErrorCode } from "../../../core/src/types.js";
 import { timestampPdf } from "../../../core/src/index.js";
 import { verifyPdfTimestamps } from "../../../core/src/pdf/extract.js";
-import { PDFArray, PDFHexString } from "pdf-lib-incremental-save";
+import { PDFArray, PDFHexString } from "@cantoo/pdf-lib";
 import { makeInput, stubTsaFetch } from "../utils/timestamp-fixtures.js";
 import { xrefSectionFormats } from "../utils/xref-format.js";
 
@@ -207,7 +207,7 @@ describe("Regression Tests - Prepare PDF Object Collision", () => {
             .map(([ref]) => ref.objectNumber);
 
         expect(loadedReferences).toContain(5);
-        expect(loadedReferences).not.toContain(10);
+        expect(loadedReferences).toContain(10);
 
         const prepared = await preparePdfForTimestamp(input);
         const appendedReferences = objectHeaderNumbers(prepared.bytes.subarray(input.length));
@@ -229,7 +229,7 @@ describe("Regression Tests - Prepare PDF Object Collision", () => {
             .map(([ref]) => ref.objectNumber);
 
         expect(loadedReferences).toContain(5);
-        expect(loadedReferences).not.toContain(6);
+        expect(loadedReferences).toContain(6);
 
         const prepared = await preparePdfForTimestamp(input);
         const appendedReferences = objectHeaderNumbers(prepared.bytes.subarray(input.length));
@@ -250,7 +250,7 @@ describe("Regression Tests - Prepare PDF Object Collision", () => {
             .enumerateIndirectObjects()
             .map(([ref]) => ref.objectNumber);
 
-        expect(loadedReferences).not.toContain(5);
+        expect(loadedReferences).toContain(5);
 
         const updated = await addDSS(input, {
             certificates: [Uint8Array.of(0x30, 0x01)],
@@ -278,7 +278,7 @@ describe("Regression Tests - Prepare PDF Object Collision", () => {
             .map(([ref]) => ref.objectNumber);
 
         expect(loadedReferences).toContain(5);
-        expect(loadedReferences).not.toContain(10);
+        expect(loadedReferences).toContain(10);
 
         await expect(preparePdfForTimestamp(input)).rejects.toMatchObject({
             code: TimestampErrorCode.PDF_ERROR,

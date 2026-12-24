@@ -1,13 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { preparePdfForTimestamp } from "../../../core/src/pdf/prepare.js";
-import {
-    PDFArray,
-    PDFDict,
-    PDFDocument,
-    PDFName,
-    PDFRef,
-    PDFString,
-} from "pdf-lib-incremental-save";
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef, PDFString } from "@cantoo/pdf-lib";
 
 describe("Regression Tests - Timestamp Chaining", () => {
     it("should detect existing signatures and avoid rewriting PDF (LTA chaining)", async () => {

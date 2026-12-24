@@ -35,7 +35,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFDocument } from "@cantoo/pdf-lib";
 import { encryptedPdf } from "../test/fixtures/encrypted-pdfs";
 import { lastXrefFormat, xrefSections } from "../test/utils/xref-format";
 import { createLocalTsa } from "./local-tsa-fixture";
@@ -472,7 +472,7 @@ function writeViteEntry(consumerDirectory: string): string {
  * (its default). Timestamping such a file is the packaging-sensitive path: the
  * signature dictionary must stay out of object streams for the raw
  * /ByteRange//Contents placeholder bytes to keep physical file offsets, and
- * that must hold for the published tarball, whose pdf-lib-incremental-save
+ * that must hold for the published tarball, whose @cantoo/pdf-lib
  * copy is installed straight from the registry.
  */
 async function writeXrefStreamInput(consumerDirectory: string): Promise<string> {
@@ -722,7 +722,7 @@ function writeArchiveCheck(consumerDirectory: string, inputPath: string): string
     return checkPath;
 }
 
-const TREE_SHAKE_EXTERNALS = ["pdf-lib-incremental-save", "pkijs", "asn1js"];
+const TREE_SHAKE_EXTERNALS = ["@cantoo/pdf-lib", "pkijs", "asn1js"];
 
 // Identifiers that must be absent from a bundle importing only
 // `verifyPdfTimestamps`: archive renewal, the one-call/session signing

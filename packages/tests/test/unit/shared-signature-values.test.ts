@@ -4,7 +4,7 @@ import {
     PDFHexString,
     PDFName,
     PDFString,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import * as pkijs from "pkijs";
 import {
     extractTimestamps,

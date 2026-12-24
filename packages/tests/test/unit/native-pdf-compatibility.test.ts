@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFDocument } from "@cantoo/pdf-lib";
 import { timestampPdf } from "pdf-rfc3161";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { stubTsaFetch } from "../utils/timestamp-fixtures.js";

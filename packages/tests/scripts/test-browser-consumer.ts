@@ -57,14 +57,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as asn1js from "asn1js";
 import { build, type Metafile } from "esbuild";
-import {
-    PDFArray,
-    PDFDict,
-    PDFDocument,
-    PDFName,
-    PDFRef,
-    StandardFonts,
-} from "pdf-lib-incremental-save";
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef, StandardFonts } from "@cantoo/pdf-lib";
 import * as pkijs from "pkijs";
 import { chromium, firefox, webkit } from "playwright";
 import { extractSignatures, verify } from "verifiedby";
@@ -2044,7 +2037,7 @@ async function runEngine(engine: EngineName, shared: SharedGate): Promise<Engine
             ],
             [
                 "modern-manual-session",
-                { ...sealedLtv, trailingKinds: ["appended-data"], coversWholeFile: [false] },
+                { ...sealedLtv, trailingKinds: ["signature-update"], coversWholeFile: [false] },
             ],
             ["modern-default-ltv", sealedLtv],
         ]);

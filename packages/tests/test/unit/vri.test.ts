@@ -13,7 +13,7 @@ import {
     PDFRawStream,
     PDFRef,
     PDFString,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import { TimestampErrorCode } from "../../../core/src/types.js";
 import { addDSS, addVRI, addVRIForSignature } from "../../../core/src/pdf/ltv.js";
 import { cryptoEngine, generateRSAKeyPair, importKeyForCertificate } from "../utils/crypto.js";

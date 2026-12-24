@@ -8,7 +8,7 @@ import {
     PDFObject,
     PDFRawStream,
     PDFRef,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import { type Bytes, TimestampError, TimestampErrorCode, type ExtractOptions } from "../types.js";
 import { bytesToHex, toArrayBuffer } from "../utils.js";
 import { toBytes } from "../utils/input.js";
@@ -21,7 +21,8 @@ import {
     restoreLargestObjectNumber,
 } from "./internals.js";
 import { collectAcroFormFields } from "./field-traversal.js";
-import { decodePdfStream, loadPdfDocument, PdfWorkBudget } from "./load.js";
+import { decodePdfStream, loadPdfDocument } from "./load.js";
+import { PdfWorkBudget } from "./parser-guards.js";
 
 export interface ValidationStoreUpdate {
     validationData?: LTVData;

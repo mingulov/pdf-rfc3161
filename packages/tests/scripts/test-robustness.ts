@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, rmSync, statSync, readFileSync, writeFileSync
 import { tmpdir } from "node:os";
 import { execFile } from "node:child_process";
 import { timestampPdf, KNOWN_TSA_URLS } from "pdf-rfc3161";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument } from "@cantoo/pdf-lib";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -32,7 +32,10 @@ const RESULTS: TestResult[] = [];
 
 // Configuration
 const BATCH_DELAY_MS = 2500; // FreeTSA rate limit kindness
-const SKIP_PATTERNS = ["password", "encrypted"]; // Encrypted files not supported by pdf-lib
+const SKIP_PATTERNS = ["password", "encrypted"]; // These need a password
+// Damaged: one stream never ends. The PDF library loads the file without that
+// object, so core has to reject it.
+const MUST_REJECT = "017-unreadable-meta-data/unreadablemetadata.pdf";
 
 function findPdfFiles(dir: string): string[] {
     let results: string[] = [];
@@ -173,6 +176,9 @@ async function runTest() {
                 signatureSize: 16384, // Increased to accommodate FreeTSA cert chain (~5.5KB)
             });
             const duration = Date.now() - start;
+            if (relativePath === MUST_REJECT) {
+                throw new Error("Damaged PDF was timestamped instead of rejected");
+            }
 
             // Validate output PDF structure
             let pageCountBefore = 0;
@@ -236,6 +242,12 @@ async function runTest() {
             });
             passed++;
         } catch (error: any) {
+            if (relativePath === MUST_REJECT && error.code === "PDF_ERROR") {
+                console.log(`   PASS: rejected as damaged (${error.message})`);
+                RESULTS.push({ file: relativePath, status: "PASS" });
+                passed++;
+                continue;
+            }
             console.log(`   FAIL: ${error.message} (${error.code})`);
             RESULTS.push({
                 file: relativePath,

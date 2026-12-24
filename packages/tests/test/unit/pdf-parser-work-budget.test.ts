@@ -1,6 +1,6 @@
 import { deflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import { PDFCatalog, PDFContext, PDFDocument } from "pdf-lib-incremental-save";
+import { PDFCatalog, PDFContext, PDFDocument } from "@cantoo/pdf-lib";
 import { extractTimestamps, TimestampSession } from "pdf-rfc3161";
 import { loadPdfDocument } from "../../../core/src/pdf/load.js";
 import { getDSSInfo } from "../../../core/src/pdf/ltv.js";
@@ -102,7 +102,7 @@ describe("dependency parser work budget", () => {
     });
 
     it("keeps yielding to the event loop while loading many objects", async () => {
-        const pdf = await pdfWithJunkBetweenObjects("90 0 obj 1 endobj\n".repeat(5_000));
+        const pdf = await pdfWithJunkBetweenObjects("90 0 obj 1 endobj\n".repeat(60_000));
         let ticks = 0;
         const timer = setInterval(() => (ticks += 1), 0);
         try {
@@ -181,13 +181,19 @@ describe("stream content work budget", () => {
         await expect(extractTimestamps(pdf)).rejects.toMatchObject(BUDGET_ERROR);
     });
 
-    it("rejects an object stream that parses one object for every entry", async () => {
+    it("does not parse one object again for every entry of an object stream", async () => {
         const entries = Array.from({ length: 20_000 }, (_, index) => `${String(100 + index)} 0 `);
         const pdf = pdfOf(
             ONE_PAGE,
             objectStream(entries.join(""), entries.length, `(${"a".repeat(200_000)})`)
         );
-        await expect(extractTimestamps(pdf)).rejects.toMatchObject(BUDGET_ERROR);
+        const started = performance.now();
+        const outcome = await extractTimestamps(pdf).catch((error: unknown) => error);
+        // Without a limit, version 2.11.1 needs minutes. Later ones read the
+        // shared object only once, so the file is accepted.
+        expect(performance.now() - started).toBeLessThan(5_000);
+        if (outcome instanceof Error) expect(outcome).toMatchObject(BUDGET_ERROR);
+        else expect(outcome).toEqual([]);
     });
 
     it("loads object-stream contents exactly like the dependency", async () => {
@@ -204,7 +210,8 @@ describe("stream content work budget", () => {
                 .enumerateIndirectObjects()
                 .map(([ref, object]) => `${ref.toString()} ${object.toString()}`);
         const expected = dump(await PDFDocument.load(pdf, { updateMetadata: false }));
-        expect(expected).toHaveLength(503);
+        // 500 entries, three ordinary objects and the stream that holds them.
+        expect(expected).toHaveLength(504);
         expect(dump(await loadPdfDocument(pdf, { ignoreEncryption: false }))).toEqual(expected);
     });
 

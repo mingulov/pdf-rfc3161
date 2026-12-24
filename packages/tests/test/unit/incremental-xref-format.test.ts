@@ -1,4 +1,4 @@
-import { PDFRef } from "pdf-lib-incremental-save";
+import { PDFRef } from "@cantoo/pdf-lib";
 import {
     extractTimestamps,
     timestampPdf,
@@ -154,7 +154,7 @@ describe("incremental xref format matches the input PDF", () => {
         // pdfFileDetails.useObjectStreams flag is set by ANY xref stream
         // anywhere in the file, which would append a stream whose /Prev
         // points at a classic table -- a shape CoreGraphics and Ghostscript
-        // both refuse to open. See docs/pdf-lib-incremental-save-limitations.md.
+        // both refuse to open. See docs/pdf-library-limitations.md.
         expect(xrefSectionFormats(result.pdf)).toEqual(["stream", "table", "table"]);
         await expect(extractTimestamps(result.pdf)).resolves.toHaveLength(1);
     });

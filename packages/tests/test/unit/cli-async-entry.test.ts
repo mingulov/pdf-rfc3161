@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFDocument } from "@cantoo/pdf-lib";
 import { CLI_DIST_PATH, assertCliDistIsFresh } from "../utils/cli-dist.js";
 
 // This suite spawns the built CLI bundle, so it refuses to run against a
