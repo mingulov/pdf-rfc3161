@@ -34,11 +34,13 @@ export default function ValidatorPanel() {
     const [isValidating, setIsValidating] = useState(false);
     const [results, setResults] = useState<ValidationResult[]>([]);
     const [dssInfo, setDssInfo] = useState<{ certs: number; crls: number; ocsps: number } | null>(null);
+    const [error, setError] = useState<string | null>(null);
 
     const handleFileSelect = (selectedFile: File) => {
         setFile(selectedFile);
         setResults([]);
         setDssInfo(null);
+        setError(null);
     };
 
     const runValidation = async (fileOverride?: File) => {
@@ -48,6 +50,7 @@ export default function ValidatorPanel() {
         setIsValidating(true);
         setResults([]);
         setDssInfo(null);
+        setError(null);
 
         try {
             const arrayBuffer = await targetFile.arrayBuffer();
@@ -140,7 +143,7 @@ export default function ValidatorPanel() {
 
         } catch (error) {
             console.error("Validation failed", error);
-            // Show global error?
+            setError(error instanceof Error ? error.message : String(error));
         } finally {
             setIsValidating(false);
         }
@@ -193,7 +196,14 @@ export default function ValidatorPanel() {
                 </div>
             )}
 
-            {!isValidating && file && results.length === 0 && (
+            {error && (
+                <div className="bg-red-50 border border-red-200 p-6 rounded-lg text-center" role="alert" data-testid="validation-error">
+                    <h3 className="text-red-800 font-medium">This PDF could not be read</h3>
+                    <p className="text-sm text-red-700 mt-1">{error}</p>
+                </div>
+            )}
+
+            {!isValidating && !error && file && results.length === 0 && (
                 <div className="bg-amber-50 border border-amber-200 p-6 rounded-lg text-center" role="alert" data-testid="no-timestamps-message">
                     <ShieldOff className="w-12 h-12 text-amber-500 mx-auto mb-2 opacity-50" />
                     <h3 className="text-amber-800 font-medium">No Timestamps Found</h3>

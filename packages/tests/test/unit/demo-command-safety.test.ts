@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
+import { TimestampError, TimestampErrorCode } from "../../../core/src/types.js";
 import * as commandUtils from "../../../demo/src/utils.js";
 
 const HOSTILE_URLS = [
@@ -75,6 +76,21 @@ describe("demo browser-console scripts", () => {
         expect(fetch).toHaveBeenCalledWith(url, expect.objectContaining({ method: "GET" }));
     });
 
+    it.each([
+        commandUtils.generateFetchConsoleScript,
+        commandUtils.generateFetchConsoleScriptOneLiner,
+    ])("prints a large response, such as a CRL, as Base64", async (generate) => {
+        const body = Uint8Array.from({ length: 300_000 }, (_, index) => index % 251);
+        const log = vi.fn();
+        await runInNewContext(generate("https://example.invalid/root.crl"), {
+            fetch: () => Promise.resolve({ arrayBuffer: () => body.buffer }),
+            btoa,
+            console: { log },
+            navigator: { clipboard: { writeText: vi.fn() } },
+        });
+        expect(log.mock.calls.flat().includes(Buffer.from(body).toString("base64"))).toBe(true);
+    });
+
     it("quotes the diagnostic label and content type too", async () => {
         const label = '");globalThis.injected = true; //';
         const contentType = '" }, body: (globalThis.injected = true), x: "';
@@ -97,5 +113,22 @@ describe("demo browser-console scripts", () => {
             "https://example.invalid/tsr",
             expect.objectContaining({ headers: { "Content-Type": contentType } })
         );
+    });
+});
+
+describe("demo timestamp errors", () => {
+    it("explains CORS only for network errors", () => {
+        const network = commandUtils.describeTimestampError(
+            new TimestampError(TimestampErrorCode.NETWORK_ERROR, "Failed to connect")
+        );
+        expect(network).toContain("Failed to connect");
+        expect(network).toContain("CORS");
+
+        const encrypted = commandUtils.describeTimestampError(
+            new TimestampError(TimestampErrorCode.PDF_ERROR, "The PDF is encrypted")
+        );
+        expect(encrypted).toContain("The PDF is encrypted");
+        expect(encrypted).not.toMatch(/network|CORS/i);
+        expect(commandUtils.describeTimestampError("plain text")).toBe("plain text");
     });
 });

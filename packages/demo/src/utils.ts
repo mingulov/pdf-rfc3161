@@ -1,3 +1,15 @@
+import { TimestampError, TimestampErrorCode } from "pdf-rfc3161";
+
+/**
+ * Text for the error box. Only network errors get the CORS advice.
+ */
+export function describeTimestampError(error: unknown): string {
+    const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof TimestampError && error.code === TimestampErrorCode.NETWORK_ERROR) {
+        return `Network Error: ${message}. Most public TSAs block browser requests (CORS). Try 'Manual Mode'.`;
+    }
+    return message;
+}
 
 /**
  * Triggers a browser download of a Blob object.
@@ -71,7 +83,9 @@ export function generateFetchConsoleScript(url: string, bodyBytes?: Uint8Array, 
     method: "${method}",
     ${headers}${bodyText}
 }).then(r => r.arrayBuffer()).then(b => {
-    const b64 = btoa(String.fromCharCode(...new Uint8Array(b)));
+    let text = "";
+    for (const byte of new Uint8Array(b)) text += String.fromCharCode(byte);
+    const b64 = btoa(text);
     console.log(${JSON.stringify(`${label} Base64:`)});
     console.log(b64);
     try { 
@@ -91,6 +105,6 @@ export function generateFetchConsoleScriptOneLiner(url: string, bodyBytes?: Uint
     const headers = contentType ? `headers: { "Content-Type": ${JSON.stringify(contentType)} }, ` : "";
     const bodyText = bodyBytes ? `body: new Uint8Array([${Array.from(bodyBytes).join(',')}]) ` : "";
 
-    return `fetch(${JSON.stringify(url)}, { method: "${method}", ${headers}${bodyText} }).then(r => r.arrayBuffer()).then(b => { const b64 = btoa(String.fromCharCode(...new Uint8Array(b))); console.log(b64); try { navigator.clipboard.writeText(b64); } catch(e){console.log("Copy manually");} })`;
+    return `fetch(${JSON.stringify(url)}, { method: "${method}", ${headers}${bodyText} }).then(r => r.arrayBuffer()).then(b => { let text = ""; for (const byte of new Uint8Array(b)) text += String.fromCharCode(byte); const b64 = btoa(text); console.log(b64); try { navigator.clipboard.writeText(b64); } catch(e){console.log("Copy manually");} })`;
 }
 

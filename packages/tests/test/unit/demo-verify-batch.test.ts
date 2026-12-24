@@ -157,4 +157,29 @@ describe("demo trust presentation", () => {
         expect(texts).toContain("Signer:");
         expect(texts).not.toContain("TSA:");
     });
+
+    it("ValidatorPanel shows why a PDF could not be read", async () => {
+        const componentPath = fileURLToPath(
+            new URL("../../../demo/src/components/ValidatorPanel.tsx", import.meta.url)
+        );
+        const component = await import(componentPath) as { default: () => ElementShape };
+        const file = new File([Uint8Array.of(1, 2, 3)], "input.pdf");
+        const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        mocks.setState.mockClear();
+        mocks.useStateSeeds.length = 0;
+        mocks.verifyPdfTimestamps.mockRejectedValue(new Error("The PDF is encrypted"));
+
+        findFileSelect(component.default())!(file);
+        await vi.waitFor(() => {
+            expect(mocks.setState).toHaveBeenCalledWith("The PDF is encrypted");
+        });
+        errorLog.mockRestore();
+
+        // useState order: file, isValidating, results, dssInfo, error.
+        mocks.useStateSeeds.push(file, false, [], null, "The PDF is encrypted");
+        const texts: string[] = [];
+        collectText(component.default(), texts);
+        expect(texts).toContain("The PDF is encrypted");
+        expect(texts).not.toContain("No Timestamps Found");
+    });
 });
