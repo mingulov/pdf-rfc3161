@@ -31,9 +31,14 @@ export interface FieldTraversalOptions {
     strictParentLinks?: boolean;
     /** Continue with independent field-tree branches after a malformed node. */
     continueOnError?: boolean;
-    /** Receives the best available name for a skipped malformed field branch. */
-    onMalformedField?: (fieldName: string | undefined) => void;
+    /**
+     * Receives the best available name for a skipped field branch. With
+     * `limitExceeded` the branch may be valid, but this library did not read it.
+     */
+    onMalformedField?: (fieldName: string | undefined, limitExceeded: boolean) => void;
 }
+
+class FieldLimitError extends Error {}
 
 interface ResolvedPdfValue<T extends PDFObject> {
     value: T;
@@ -139,11 +144,11 @@ export function collectAcroFormFields(
         let identity: PDFObject | undefined;
         let fieldName = parentName;
         try {
-            if (depth >= MAX_FIELD_HIERARCHY_DEPTH) {
-                throw new Error("Field hierarchy exceeds the supported depth");
-            }
             if (++entryCount > MAX_FIELD_HIERARCHY_NODES) {
-                throw new Error("Field hierarchy exceeds the supported node count");
+                throw new FieldLimitError("Field hierarchy exceeds the supported node count");
+            }
+            if (depth >= MAX_FIELD_HIERARCHY_DEPTH) {
+                throw new FieldLimitError("Field hierarchy exceeds the supported depth");
             }
             const resolved = resolvePdfValue(
                 context,
@@ -261,7 +266,7 @@ export function collectAcroFormFields(
             }
         } catch (error) {
             if (!options.continueOnError) throw error;
-            options.onMalformedField?.(fieldName);
+            options.onMalformedField?.(fieldName, error instanceof FieldLimitError);
         } finally {
             if (identity !== undefined) ancestors.delete(identity);
         }

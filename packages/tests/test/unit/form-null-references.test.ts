@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PDFArray } from "pdf-lib-incremental-save";
 import { extractTimestamps, TimestampSession, verifyPdfTimestamps } from "pdf-rfc3161";
+import { inspectPdfTimestamps } from "pdf-rfc3161/internals";
 import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";
 
 // ISO 32000-1, 7.3.9 and 7.3.10: null, and a reference to an object that does
@@ -135,6 +136,48 @@ describe("many form fields that share one list of useless entries", () => {
         await expect(extractTimestamps(input)).resolves.toEqual([]);
 
         expect(get.mock.calls.length).toBeLessThan(12_000);
+    });
+
+    it("counts entries below the depth limit too", async () => {
+        // 255 nested fields, then FIELDS siblings that share the useless list.
+        const DEPTH = 255;
+        const leaves = Array.from({ length: FIELDS }, (_, i) => `${(DEPTH + 5 + i).toString()} 0 R`);
+        const chain = Array.from({ length: DEPTH }, (_, i) => {
+            const kids = i === DEPTH - 1 ? leaves.join(" ") : `${(i + 6).toString()} 0 R`;
+            return `<< /T (c) /Kids [${kids}] >>`;
+        });
+        const input = pdf({
+            catalog: "/AcroForm << /Fields [5 0 R] >>",
+            objects: [
+                `[${"null ".repeat(ENTRIES)}]`,
+                ...chain,
+                ...leaves.map(() => "<< /T (l) /Kids 4 0 R >>"),
+            ],
+        });
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const get = vi.spyOn(PDFArray.prototype, "get");
+
+        await expect(extractTimestamps(input)).resolves.toEqual([]);
+
+        expect(get.mock.calls.length).toBeLessThan(12_000);
+    });
+
+    it("reports that it did not look at every field", async () => {
+        const nested = (depth: number): string =>
+            depth === 0 ? "<< /T (x) >>" : `<< /T (x) /Kids [${nested(depth - 1)}] >>`;
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+        const tooMany = await inspectPdfTimestamps(sharedKids("null"));
+        const tooDeep = await inspectPdfTimestamps(
+            pdf({ catalog: `/AcroForm << /Fields [${nested(300)}] >>` })
+        );
+        const ordinary = await inspectPdfTimestamps(
+            pdf({ catalog: "/AcroForm << /Fields [7] >>" })
+        );
+
+        expect(tooMany.unreadableFieldNames).toHaveLength(1);
+        expect(tooDeep.unreadableFieldNames).toHaveLength(1);
+        expect(ordinary.unreadableFieldNames).toEqual([]);
     });
 
     it.each(["null", "9999 0 R"])("refuses to sign beyond the node limit (%s)", async (entry) => {
