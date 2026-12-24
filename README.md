@@ -781,6 +781,8 @@ password fails with `PASSWORD_ERROR` before anything is sent to the TSA.
   and 256 bits. RC4 and 40-bit keys are not safe, and a timestamp does not change that.
 - A PDF 2.0 file with an integrity code (ISO/TS 32004) can be read, but not signed, because every
   addition would break the code.
+- Poppler (`pdfsig`, Evince, Okular) cannot read a document timestamp in an encrypted PDF: version
+  26.01 decrypts the token, which is never encrypted. qpdf and pyHanko accept these files.
 - To list timestamps without the password, use `extractTimestamps(pdf, { ignoreEncryption: true })`.
   Texts such as `reason` are then unreadable.
 
