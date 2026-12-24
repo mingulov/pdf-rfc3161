@@ -19,14 +19,11 @@ The 0.2.0 line closed multiple high-severity findings from an internal audit (`R
 
 ## Important PDF parser boundary
 
-This project uses the official `pdf-lib-incremental-save@1.17.4` loader. Its known
-indirect-Length and physical object-stream behaviors mean that an input byte-size limit alone
-is not a safe CPU or memory boundary for hostile PDFs. Since 0.4.1 a work budget stops small
-files from causing unbounded parsing or decoding, but cost still grows with input size. See
-[pdf-lib-incremental-save 1.17.4 limitations](docs/pdf-lib-incremental-save-limitations.md)
-before broadening the supported clean-input assumption, and use a resource-limited sandbox
-where hostile inputs are in scope. The local incremental-write guards reduce object-number
-collision risk; they do not make the upstream loader a hardened parser.
+PDFs are read with `@cantoo/pdf-lib`, whose parser trusts sizes, offsets and lengths from the
+file. Our own limits stop small files from causing unbounded parsing or decoding, but cost still
+grows with the size of the input, so a limit for the size alone is not a safe boundary for
+hostile PDFs. Use a sandbox with limits for CPU time and memory if strangers can upload files.
+See [The PDF library and its limits](docs/pdf-library-limitations.md).
 
 ## Reporting a vulnerability
 
@@ -59,13 +56,13 @@ In scope:
 - Any cryptographic-integrity weakness in the signing or verify path.
 - Any SSRF / remote-code-execution / OOM path reachable from a crafted PDF, certificate, or TSA response.
 - Any case where a relying party would mistakenly trust a token they shouldn't (e.g. forged nonce, replayed response, wrong message digest accepted).
-- Resource-exhaustion vectors (ReDoS, decompression bombs in PDF objects, large response bodies). The known PDF loader boundary is documented in [pdf-lib-incremental-save 1.17.4 limitations](docs/pdf-lib-incremental-save-limitations.md); most other paths are guarded, but new ones may exist.
+- Resource-exhaustion vectors (ReDoS, decompression bombs in PDF objects, large response bodies). What is known about the PDF parser is in [The PDF library and its limits](docs/pdf-library-limitations.md); most other paths are guarded, but new ones may exist.
 
 Out of scope:
 
 - SSRF to private IPs when the caller has **explicitly** set `allowPrivateUrls: true` (this is an intentional opt-out for development environments).
 - Trust-store gaps for callers who don't pass a `trustStore` or `getDefaultTrustStore()` to `verifyTimestamp` — chain validation is the caller's responsibility until the curated default trust-store bundle ships.
-- Issues in upstream dependencies (`pkijs`, `asn1js`, `pdf-lib-incremental-save`) — please report those upstream. We will track them and bump as fixes ship.
+- Issues in upstream dependencies (`pkijs`, `asn1js`, `@cantoo/pdf-lib`) — please report those upstream. We will track them and bump as fixes ship.
 - General TSA outages, rate-limiting, or TSA-side certificate revocation handling that doesn't intersect with library behaviour.
 
 ## Hardening defaults

@@ -52,8 +52,18 @@ For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
 - **Breaking:** the CLI replaces an existing output file only if it is an earlier result for the
   same PDF, or with `--force`. It checks the output, the size of the input and swapped arguments
   before the first request.
+- PDFs are read and written with `@cantoo/pdf-lib` instead of
+  `pdf-lib-incremental-save`. An installation is 8 MB larger. A PDF with 300,000 objects takes
+  about a tenth more computing time to read.
 - The CLI writes the log of `--verbose` to standard error. `archive` no longer says "renewed" if
   there was no valid earlier timestamp.
+
+### Security
+
+- More small PDFs that kept the reader busy, or made it use hundreds of megabytes, are now read
+  quickly or refused. Before, 1 MB of text between two objects took 5.7 seconds, 9 KB with one long
+  compressed string took almost 500 MB, and 8 KB with 400 objects that share one stream took
+  2.7 GB. The limits are described in docs/pdf-library-limitations.md.
 
 ### Added
 
@@ -265,7 +275,7 @@ MIGRATION.md.
   decoded structural data. Exceeding it fails with `PDF_ERROR`. This covers
   extraction, verification, preparation, archive renewal and DSS updates.
   Memory use still grows with input size, so keep `maxSize` and a sandbox
-  for untrusted files: see docs/pdf-lib-incremental-save-limitations.md.
+  for untrusted files: see docs/pdf-library-limitations.md.
 
 ### Fixed
 

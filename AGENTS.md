@@ -41,7 +41,7 @@ packages/
   demo/   # pdf-rfc3161-demo — private; Vite + React 19 + Playwright e2e
 ```
 
-**PDF I/O quirk:** Uses `pdf-lib-incremental-save` (not vanilla `pdf-lib`) so existing signatures are preserved across timestamps. Don't switch.
+**PDF I/O quirk:** Uses `@cantoo/pdf-lib`, pinned exactly, because vanilla `pdf-lib` cannot append updates and would destroy existing signatures. Never call its `load`, `save` or `saveIncremental` in core: read with `loadPdfDocument()` and write with `appendUpdate()`. The guards in `parser-guards.ts` replace private methods of its parser. Read `docs/pdf-library-limitations.md` before changing the version.
 
 **Module-level singletons:** OCSP/CRL/cert clients use shared `CircuitBreaker` instances. Serverless cold starts reset them; long-lived processes share state across calls. Tests must call `reset*Circuits()` between cases.
 
