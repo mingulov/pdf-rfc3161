@@ -344,8 +344,9 @@ describe.concurrent("CLI options", () => {
         });
 
         it("accepts complete LTV data with --require-ltv", async () => {
-            const { run } = newCase(plainPdf, "/self-signed");
+            const { run, requestCount } = newCase(plainPdf, "/self-signed");
             expect(await run("timestamp", ["--require-ltv"])).toMatchObject({ code: 0 });
+            expect(requestCount()).toBe(2);
         });
 
         it("does not accept --require-ltv together with --no-ltv", async () => {
@@ -547,7 +548,7 @@ describe.concurrent("CLI options", () => {
 
     it("reports a result and an error of timestamp as JSON", async () => {
         const { output, run } = newCase(plainPdf, "/self-signed");
-        const result = await run("timestamp", ["--json", "--verbose"]);
+        const result = await run("timestamp", ["--ltv", "--json", "--verbose"]);
         expect(result.code).toBe(0);
         const [timestamp] = await extractTimestamps(readFileSync(output));
         expect(parse(result)).toEqual({

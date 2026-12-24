@@ -81,6 +81,7 @@ export default function TimestampPanel() {
             const result = await timestampPdf({
                 pdf: await file.arrayBuffer(),
                 tsa: { url: tsaUrl },
+                enableLTV: true,
                 password: passwordRef.current,
             });
             setLtvErrors(result.ltvErrors ?? []);

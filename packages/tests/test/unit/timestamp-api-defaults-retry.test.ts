@@ -132,8 +132,18 @@ describe("timestampPdf omitted options through optimization and retry", () => {
         state.embed.mockImplementation(state.baseEmbed);
     });
 
-    it("keeps default retry and LTV behavior when optional options are omitted", async () => {
+    it("sends one request and collects nothing when optional options are omitted", async () => {
+        state.embedAttempts = 1; // The token fits.
         const result = await timestampPdf(options);
+
+        expect(state.send).toHaveBeenCalledTimes(1);
+        expect(state.completeLtv).not.toHaveBeenCalled();
+        expect(state.addDss).not.toHaveBeenCalled();
+        expect(result).not.toHaveProperty("ltvData");
+    });
+
+    it("keeps the size of the placeholder for the second request", async () => {
+        const result = await timestampPdf({ ...options, enableLTV: true });
 
         // Two attempts for the first timestamp, then the one over the DSS.
         expect(state.sessionOptions).toHaveBeenCalledTimes(3);
@@ -303,6 +313,7 @@ describe("timestampPdf omitted options through optimization and retry", () => {
                 { url: "http://timestamp-a.mock.test" },
                 { url: "http://timestamp-b.mock.test" },
             ],
+            enableLTV: true,
         });
 
         expect(result.timestamps).toHaveLength(2);

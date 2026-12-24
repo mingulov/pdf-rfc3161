@@ -269,7 +269,7 @@ async function recordPositive(
  * follows. A manual session still appends its DSS. The catalog that names it
  * is never compressed, so the engine sees the key ("signature-update").
  */
-const SEALED_LTV_SHAPE: PositiveExpectation = {
+const SEALED_SHAPE: PositiveExpectation = {
     trailingKinds: ["none"],
     coversWholeFile: [true],
 };
@@ -320,7 +320,7 @@ export async function runPositiveJourneys(
                 `${name}-one-call-ltv`,
                 result.pdf,
                 1,
-                SEALED_LTV_SHAPE,
+                SEALED_SHAPE,
                 result.timestamp.genTime
             )
         );
@@ -369,26 +369,23 @@ export async function runPositiveJourneys(
         session.dispose();
     }
 
-    // C01 default behavior: enableLTV omitted must still sign with LTV.
-    const defaultLtv = await timestampPdf({
+    // C01 default behavior: enableLTV omitted must not collect LTV data.
+    const byDefault = await timestampPdf({
         pdf: new Uint8Array(modernInput),
         tsa: { url: urls.tsa, policy, retry: 0 },
     });
+    check(byDefault.ltvData === undefined, "default: omitted enableLTV collects no LTV data");
     check(
-        defaultLtv.ltvData?.certificates.length === 2,
-        "default-ltv: omitted enableLTV still returns the fixture chain"
-    );
-    check(
-        new Uint8Array(modernInput).every((value, index) => defaultLtv.pdf[index] === value),
-        "default-ltv: original PDF prefix preserved"
+        new Uint8Array(modernInput).every((value, index) => byDefault.pdf[index] === value),
+        "default: original PDF prefix preserved"
     );
     outputs.push(
         await recordPositive(
-            "modern-default-ltv",
-            defaultLtv.pdf,
+            "modern-default",
+            byDefault.pdf,
             1,
-            SEALED_LTV_SHAPE,
-            defaultLtv.timestamp.genTime
+            SEALED_SHAPE,
+            byDefault.timestamp.genTime
         )
     );
     return outputs;

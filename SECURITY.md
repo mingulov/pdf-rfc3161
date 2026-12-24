@@ -67,4 +67,4 @@ Out of scope:
 
 ## Hardening defaults
 
-For production deployments processing untrusted PDFs, see the README "Production checklist" section. Since 0.2.0, the previously-opt-in checks `enableLTV`, `requireTimestampingEKU`, and `requireCertValidAtGenTime` default to `true`. The remaining opt-in for stricter PAdES compliance is `strictESSValidation: true`.
+For production deployments processing untrusted PDFs, see the README "Production checklist" section. Since 0.2.0, the previously-opt-in checks `requireTimestampingEKU` and `requireCertValidAtGenTime` default to `true`. The remaining opt-in for stricter PAdES compliance is `strictESSValidation: true`.

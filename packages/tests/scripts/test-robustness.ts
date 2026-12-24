@@ -173,6 +173,7 @@ async function runTest() {
                     url: KNOWN_TSA_URLS.FREETSA,
                     timeout: 20000,
                 },
+                enableLTV: true,
                 signatureSize: 16384, // Increased to accommodate FreeTSA cert chain (~5.5KB)
             });
             const duration = Date.now() - start;

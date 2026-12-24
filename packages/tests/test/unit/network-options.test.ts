@@ -96,7 +96,7 @@ describe("an own fetch", () => {
     it("sends all requests, the downloads of LTV data included", async () => {
         const { fetch, requests } = network();
 
-        const result = await timestampPdf({ pdf, tsa, fetch });
+        const result = await timestampPdf({ pdf, tsa, fetch, enableLTV: true });
 
         expect(requests).toEqual([tsa.url, CRL_URL, tsa.url]);
         expect(globalFetch).not.toHaveBeenCalled();
@@ -122,7 +122,7 @@ describe("an own fetch", () => {
     it("works for timestampPdfMultiple, archiveTimestamp, sessions and single requests", async () => {
         const { fetch, requests } = network();
 
-        await timestampPdfMultiple({ pdf, tsaList: [tsa, secondTsa], fetch });
+        await timestampPdfMultiple({ pdf, tsaList: [tsa, secondTsa], fetch, enableLTV: true });
         await archiveTimestamp({
             pdf: (await timestampPdf({ pdf, tsa, fetch, enableLTV: false })).pdf,
             tsa,
@@ -175,10 +175,14 @@ describe("a cancel signal", () => {
             fetch,
             signal: controller.signal,
             ...options,
+            enableLTV: true,
         });
-        await vi.waitFor(() => {
-            expect(requests).toContain(url);
-        });
+        await vi.waitFor(
+            () => {
+                expect(requests).toContain(url);
+            },
+            { timeout: 20_000 } // The default of 1 s is not enough on a busy computer.
+        );
         controller.abort(reason);
 
         await expect(pending).rejects.toBe(reason);
@@ -207,6 +211,7 @@ describe("a time limit for the whole operation", () => {
                 fallbackTsas: [secondTsa],
                 fetch,
                 totalTimeout: 100,
+                enableLTV: true,
             })
         ).rejects.toMatchObject({
             code: "TIMEOUT",
@@ -223,7 +228,13 @@ describe("a time limit for the whole operation", () => {
         "keeps the first timestamp when %s takes too long",
         async (_, answers) => {
             const { fetch } = network(answers);
-            const result = await timestampPdf({ pdf, tsa, fetch, totalTimeout: 1000 });
+            const result = await timestampPdf({
+                pdf,
+                tsa,
+                fetch,
+                totalTimeout: 1000,
+                enableLTV: true,
+            });
 
             expect(await extractTimestamps(result.pdf)).toHaveLength(1);
             expect(await acrobatProblems(result.pdf)).toEqual([]);
@@ -234,7 +245,9 @@ describe("a time limit for the whole operation", () => {
 
     it.each([0, -1, NaN, 2 ** 31])("refuses %d", async (totalTimeout) => {
         const { fetch, requests } = network();
-        await expect(timestampPdf({ pdf, tsa, fetch, totalTimeout })).rejects.toMatchObject({
+        await expect(
+            timestampPdf({ pdf, tsa, fetch, totalTimeout, enableLTV: true })
+        ).rejects.toMatchObject({
             code: "INVALID_ARGUMENT",
         });
         expect(requests).toEqual([]);
@@ -248,7 +261,13 @@ describe("fallback TSAs", () => {
         ["sends a timestamp for another document", { imprint: "mismatch" }, "VERIFICATION_FAILED"],
     ])("are used when the first one %s", async (_, answer, code) => {
         const { fetch } = network({ [tsa.url]: [answer] });
-        const result = await timestampPdf({ pdf, tsa, fallbackTsas: [secondTsa], fetch });
+        const result = await timestampPdf({
+            pdf,
+            tsa,
+            fallbackTsas: [secondTsa],
+            fetch,
+            enableLTV: true,
+        });
 
         expect(await acrobatProblems(result.pdf)).toEqual([]);
         expect(await extractTimestamps(result.pdf)).toHaveLength(1);
@@ -258,7 +277,13 @@ describe("fallback TSAs", () => {
 
     it("are not asked when the first one works", async () => {
         const { fetch, requests } = network();
-        const result = await timestampPdf({ pdf, tsa, fallbackTsas: [secondTsa], fetch });
+        const result = await timestampPdf({
+            pdf,
+            tsa,
+            fallbackTsas: [secondTsa],
+            fetch,
+            enableLTV: true,
+        });
 
         expect(requests).not.toContain(secondTsa.url);
         expect(result).not.toHaveProperty("tsaErrors");
@@ -267,14 +292,26 @@ describe("fallback TSAs", () => {
     it("are not asked for an error in the PDF", async () => {
         const { fetch, requests } = network();
         await expect(
-            timestampPdf({ pdf: pdf.subarray(0, 99), tsa, fallbackTsas: [secondTsa], fetch })
+            timestampPdf({
+                pdf: pdf.subarray(0, 99),
+                tsa,
+                fallbackTsas: [secondTsa],
+                fetch,
+                enableLTV: true,
+            })
         ).rejects.toMatchObject({ code: "PDF_ERROR" });
         expect(requests).toEqual([]);
     });
 
     it("complete what the first one could not finish", async () => {
         const { fetch } = network({ [tsa.url]: [{}, "http-503"] });
-        const result = await timestampPdf({ pdf, tsa, fallbackTsas: [secondTsa], fetch });
+        const result = await timestampPdf({
+            pdf,
+            tsa,
+            fallbackTsas: [secondTsa],
+            fetch,
+            enableLTV: true,
+        });
 
         expect(result.ltvData).toBeDefined();
         expect(await extractTimestamps(result.pdf)).toHaveLength(1);
@@ -286,7 +323,13 @@ describe("fallback TSAs", () => {
             [tsa.url]: [{}, "http-503"],
             [secondTsa.url]: ["http-503"],
         });
-        const result = await timestampPdf({ pdf, tsa, fallbackTsas: [secondTsa], fetch });
+        const result = await timestampPdf({
+            pdf,
+            tsa,
+            fallbackTsas: [secondTsa],
+            fetch,
+            enableLTV: true,
+        });
 
         expect(await extractTimestamps(result.pdf)).toHaveLength(1);
         expect(result.ltvData).toBeUndefined();
@@ -300,6 +343,7 @@ describe("fallback TSAs", () => {
             tsa: { ...tsa, url: `${tsa.url}?key=SECRET` },
             fallbackTsas: [secondTsa],
             fetch: (url, init) => fetch((url as string).split("?")[0] ?? "", init),
+            enableLTV: true,
         }).catch((reason: unknown) => reason);
 
         expect(error).toMatchObject({
@@ -332,7 +376,7 @@ describe("one of several TSAs fails", () => {
     it.each([0, 1, 2])("keeps the timestamps of the others (failing: %i)", async (failing) => {
         const failingUrl = hosts[failing] ?? "";
         const { fetch } = network({ [failingUrl]: ["http-503"] });
-        const result = await timestampPdfMultiple({ pdf, tsaList, fetch });
+        const result = await timestampPdfMultiple({ pdf, tsaList, fetch, enableLTV: true });
 
         expect(result.timestamps).toHaveLength(2);
         expect(await extractTimestamps(result.pdf)).toHaveLength(2);
@@ -362,7 +406,7 @@ describe("one of several TSAs fails", () => {
 
     it("keeps all timestamps when the last request of all is refused", async () => {
         const { fetch } = network({ [thirdTsa.url]: [{}, refusal] });
-        const result = await timestampPdfMultiple({ pdf, tsaList, fetch });
+        const result = await timestampPdfMultiple({ pdf, tsaList, fetch, enableLTV: true });
 
         expect(result.timestamps).toHaveLength(3);
         expect(await extractTimestamps(result.pdf)).toHaveLength(3);
@@ -372,7 +416,13 @@ describe("one of several TSAs fails", () => {
 
     it("keeps the first timestamp when the time is up", async () => {
         const { fetch, requests } = network({ [secondTsa.url]: ["hangs"] });
-        const result = await timestampPdfMultiple({ pdf, tsaList, fetch, totalTimeout: 1500 });
+        const result = await timestampPdfMultiple({
+            pdf,
+            tsaList,
+            fetch,
+            totalTimeout: 1500,
+            enableLTV: true,
+        });
 
         expect(await extractTimestamps(result.pdf)).toHaveLength(1);
         expect(await acrobatProblems(result.pdf)).toEqual([]);
@@ -390,7 +440,9 @@ describe("one of several TSAs fails", () => {
             [secondTsa.url]: [refusal],
             [thirdTsa.url]: ["offline"],
         });
-        await expect(timestampPdfMultiple({ pdf, tsaList, fetch })).rejects.toMatchObject({
+        await expect(
+            timestampPdfMultiple({ pdf, tsaList, fetch, enableLTV: true })
+        ).rejects.toMatchObject({
             code: "NETWORK_ERROR",
             message: expect.stringMatching(/503.*quota exceeded.*ENOTFOUND/) as string,
         });

@@ -1,10 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { PDFDocument, PDFName } from "@cantoo/pdf-lib";
-import {
-    timestampPdf,
-    timestampPdfMultiple,
-    KNOWN_TSA_URLS,
-} from "pdf-rfc3161";
+import { timestampPdf, timestampPdfMultiple, KNOWN_TSA_URLS } from "pdf-rfc3161";
 import { INCOMPATIBLE_TSA_URLS } from "../../src/tsa-compatibility.js";
 
 /**
@@ -84,6 +80,7 @@ describe("Integration: LTV and Multiple Timestamps", () => {
                             { url: KNOWN_TSA_URLS.DIGICERT, timeout: 30000 },
                             { url: KNOWN_TSA_URLS.SECTIGO, timeout: 30000 },
                         ],
+                        enableLTV: true,
                     });
                 } catch (error) {
                     expect((error as Error).name).toBe("TimestampError");
@@ -97,6 +94,7 @@ describe("Integration: LTV and Multiple Timestamps", () => {
                     { url: KNOWN_TSA_URLS.DIGICERT, timeout: 30000 },
                     { url: KNOWN_TSA_URLS.SECTIGO, timeout: 30000 },
                 ],
+                enableLTV: true,
             });
 
             expect(result.pdf).toBeInstanceOf(Uint8Array);

@@ -159,6 +159,7 @@ describe("the password of an encrypted PDF on every way of signing", () => {
             pdf: encryptedPdf("aes-256"),
             tsa,
             password: PASSWORD,
+            enableLTV: true,
             ...extra,
         };
         const original = (module as unknown as Record<string, () => Promise<unknown>>)[name];

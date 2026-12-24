@@ -94,7 +94,7 @@ describe("work on the whole document", () => {
             copies.push(Math.round(((await liveBufferBytes()) - before) / pdf.length));
         });
 
-        await timestampPdfMultiple({ pdf, tsaList: [TSA, TSA, TSA] });
+        await timestampPdfMultiple({ pdf, tsaList: [TSA, TSA, TSA], enableLTV: true });
 
         expect(copies).toEqual([2, 2, 2, 3]);
     });

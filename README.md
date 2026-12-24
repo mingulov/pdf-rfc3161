@@ -99,12 +99,14 @@ bundler takes only the used part of it.
 
 ## Production checklist
 
-The defaults are strict: LTV data is collected, the certificate of the TSA must be made for
-timestamps, and it must have been valid at the time of the timestamp. What remains for you:
+The defaults are strict: the certificate of the TSA must be made for timestamps, and it must have
+been valid at the time of the timestamp. What remains for you:
 
 - **Decide which TSAs you trust.** The library contains no trusted roots. Pass a `trustStore` when
   you verify, or read `status` as described below.
-- **Look at `ltvErrors`.** The timestamp is valid also when LTV data is missing.
+- **Decide whether you need [LTV data](#ltv-long-term-validation).** It is off by default, because it
+  takes a second request to the TSA. With `enableLTV: true`, look at `ltvErrors`: the timestamp is
+  valid also when LTV data is missing.
 - **Set a limit for the size** with `maxSize`, and `totalTimeout` for the time. If strangers can
   upload files, see [Memory and large files](#memory-and-large-files).
 
@@ -171,7 +173,7 @@ these rules.
 
 | Flag                        | Default          | Recommended for prod                              |
 | --------------------------- | ---------------- | ------------------------------------------------- |
-| `enableLTV`                 | `true`           | `true`                                            |
+| `enableLTV`                 | `false`          | `true` for PDFs that you keep for years           |
 | `rejectOnRevocationWarning` | deprecated no-op | not applicable; TSA statuses 4/5 are always fatal |
 | `requireTimestampingEKU`    | `true`           | `true`                                            |
 | `requireCertValidAtGenTime` | `true`           | `true`                                            |
@@ -228,17 +230,23 @@ const result = await timestampPdf({
 });
 ```
 
-LTV is on by default and takes **two TSA requests** per timestamp. Adobe Acrobat reports a
-timestamp as invalid ("document modified") when anything follows it, so the LTV data has to be
-in the file first, and the TSA certificates are known only from a response. The first response
+A timestamp without LTV data is complete, and Adobe Acrobat shows it as valid. The LTV data is for
+later: it still shows that the certificates were good when the servers of the CA no longer answer.
+You can also add it later with [`archiveTimestamp`](#rfc-3161-document-timestamp-renewal), as long as the
+certificate of the TSA is valid.
+
+LTV is off by default, because it takes **two TSA requests** per timestamp, and some TSAs charge
+for each. Adobe Acrobat reports a timestamp as invalid ("document modified") when anything follows
+it, so the LTV data has to be in the file first, and the TSA certificates are known only from a
+response. The first response
 supplies them; the second one timestamps the file with the LTV data. If the TSA cannot be
 reached for the second request, you get the first timestamp without LTV data, and `ltvErrors`
 says why. `ltvErrors` also names every gap in the LTV data: a missing issuer, a certificate
 without revocation data, or one that is reported as revoked. It is absent if there is none.
 
-One request is enough with `enableLTV: false` or with your own `revocationData`
-(`optimizePlaceholder` adds one in both cases). Some TSAs limit how often you may ask: Sectigo
-wants 15 seconds between two requests of a script.
+With your own `revocationData`, which also turns LTV on, one request is enough.
+`optimizePlaceholder` adds a request, except with collected LTV data. Some TSAs limit how often you
+may ask: Sectigo wants 15 seconds between two requests of a script.
 
 `tsa.retry` applies to the TSA only. The downloads of certificates, OCSP responses and CRLs have
 their own fixed number of attempts, three or four. If an address fails for three downloads in a
@@ -246,7 +254,7 @@ row, the process does not ask it again for one or two minutes, and `ltvErrors` s
 breaker OPEN".
 
 Versions 0.2.0 to 0.4.2 wrote the LTV data after the timestamp. To repair such a file, verify
-it, then add one more timestamp with `enableLTV: false` (CLI: `--no-ltv`).
+it, then add one more timestamp.
 
 ### Signature-specific VRI (explicit opt-in)
 
@@ -275,7 +283,7 @@ const updatedPdf = await addVRIForSignature(
 ```
 
 Adobe Acrobat reports the newest timestamp as invalid after such an update. Add another
-timestamp with `enableLTV: false` afterwards.
+timestamp afterwards.
 
 `addVRI` and `addVRIEnhanced` are deprecated transition wrappers. See
 [MIGRATION.md](./MIGRATION.md) for the supported field-bound replacement. Archive renewal never
@@ -436,7 +444,7 @@ Options:
 | `totalTimeout`              | `number`     | No       | Time limit in ms for the whole call, with all requests and retries                                                                  |
 | `signal`                    | `AbortSignal` | No      | Cancels the call                                                                                                                    |
 | `fetch`                     | `function`   | No       | Used instead of the global `fetch`, for example for a proxy                                                                         |
-| `enableLTV`                 | `boolean`    | No       | Embed candidate DSS material (default: `true`); takes two TSA requests; not a trust or validity guarantee                            |
+| `enableLTV`                 | `boolean`    | No       | Embed LTV data (default: `false`, or `true` with `revocationData`); takes two TSA requests; not a trust or validity guarantee         |
 | `maxSize`                   | `number`     | No       | Maximum size of the PDF you pass in, in bytes (default: 250 MiB); the signed result may be larger                                   |
 | `signatureSize`             | `number`     | No       | Initial token space: 8KB for `timestampPdf()`; 16KB for a `TimestampSession`, except with `enableLTV: false`. `0` means the default. |
 | `signatureFieldName`        | `string`     | No       | Requested field-name base; deterministic suffixes avoid collisions (default: "Timestamp")                                           |

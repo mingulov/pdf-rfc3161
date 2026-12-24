@@ -136,7 +136,7 @@ export interface TimestampOptions extends NetworkOptions {
      * revocation trust, TSA trust, or long-term-validity sufficiency.
      * Takes two TSA requests unless `revocationData` is given, because the
      * material has to be in the file before the final timestamp.
-     * @default true
+     * @default false, or true if `revocationData` is given
      */
     enableLTV?: boolean;
     /**

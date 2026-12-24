@@ -53,6 +53,7 @@ describe("Integration: RFC 3161 document-timestamp renewal", () => {
                         timeout: 30000,
                     },
                     signatureFieldName: "InitialTimestamp",
+                    enableLTV: true,
                 });
 
                 expect(initialResult.pdf).toBeInstanceOf(Uint8Array);
@@ -71,6 +72,7 @@ describe("Integration: RFC 3161 document-timestamp renewal", () => {
                         timeout: 30000,
                     },
                     signatureFieldName: "InitialTimestamp",
+                    enableLTV: true,
                 });
 
                 await delay(1500);
@@ -151,6 +153,7 @@ describe("Integration: RFC 3161 document-timestamp renewal", () => {
                         url: KNOWN_TSA_URLS.DIGICERT,
                         timeout: 30000,
                     },
+                    enableLTV: true,
                 });
 
                 await delay(1500);
@@ -193,6 +196,7 @@ describe("Integration: RFC 3161 document-timestamp renewal", () => {
                         url: KNOWN_TSA_URLS.DIGICERT,
                         timeout: 30000,
                     },
+                    enableLTV: true,
                 });
 
                 await delay(1500);
