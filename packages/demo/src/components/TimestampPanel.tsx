@@ -5,11 +5,10 @@ import {
     extractTimestamps,
     TimestampSession,
     type ExtractedTimestamp,
-    TimestampError,
 } from "pdf-rfc3161";
 import FileDrop from "./FileDrop";
 import { Download, AlertCircle, Check, Loader2, FileCheck, Code, Copy } from "lucide-react";
-import { downloadBlob, base64ToUint8Array, generateCurlCommand, generateFetchConsoleScript, generateFetchConsoleScriptOneLiner } from "../utils";
+import { describeTimestampError, downloadBlob, base64ToUint8Array, generateCurlCommand, generateFetchConsoleScript, generateFetchConsoleScriptOneLiner } from "../utils";
 
 export default function TimestampPanel() {
     const [file, setFile] = useState<File | null>(null);
@@ -71,16 +70,7 @@ export default function TimestampPanel() {
             await handleSuccess(result.pdf, `timestamped-${file.name}`);
 
         } catch (err) {
-            setError(err instanceof Error ? err.message : String(err));
-            if (
-                String(err).includes("fetch") ||
-                String(err).includes("Network") ||
-                err instanceof TimestampError
-            ) {
-                setError(
-                    `Network Error: ${String(err)}. Most public TSAs block browser requests (CORS). Try 'Manual Mode'.`
-                );
-            }
+            setError(describeTimestampError(err));
         } finally {
             setLoading(false);
         }
