@@ -24,7 +24,7 @@ import { assertTimestampReadable } from "./pdf/extract.js";
 import { extractLTVData, completeLTVData, addDSS } from "./pdf/ltv.js";
 import { bytesToHex } from "./utils.js";
 import { assertUsableTsa } from "./tsa/config.js";
-import { assertOptions, invalidArgument } from "./utils/input.js";
+import { assertOptions, invalidArgument, readPassword } from "./utils/input.js";
 import { withinLimits } from "./utils/limits.js";
 import { formatDiagnosticUrl } from "./utils/url.js";
 
@@ -136,6 +136,7 @@ function captureOptions(options: TimestampOptions): CapturedOptions {
         ...options,
         maxSize: undefined,
         pdf: new Uint8Array(pdf),
+        password: readPassword(options.password),
         tsa: copyTsa(tsa),
         fallbackTsas: fallbackTsas.map(copyTsa),
         ...(options.enableLTV !== false &&
@@ -306,8 +307,8 @@ async function startSigning(options: SigningOptions, measures = false): Promise<
 
 /** Appends the LTV data behind the timestamp, so another timestamp has to follow. */
 async function appendLTVData({ options, signed, ltvData }: OpenSigning): Promise<Bytes> {
-    const { ignoreEncryption } = options;
-    const pdf = await addDSS(signed.pdf, ltvData, { ignoreEncryption });
+    const { password } = options;
+    const pdf = await addDSS(signed.pdf, ltvData, { password });
     // Both are the start of the new PDF, so the old one can be freed.
     signed.pdf = pdf.subarray(0, signed.pdf.length);
     options.pdf = pdf.subarray(0, options.pdf.length);
@@ -322,12 +323,12 @@ async function finishSigning(
     { options, signed, ltvData, errors }: OpenSigning,
     isTolerable: (error: unknown) => error is TimestampError
 ): Promise<Signing> {
-    const { ignoreEncryption } = options;
+    const { password } = options;
     let final: SignedRevision;
     try {
         final = await appendTimestamp({
             ...options,
-            pdf: await addDSS(options.pdf, ltvData, { ignoreEncryption }),
+            pdf: await addDSS(options.pdf, ltvData, { password }),
             // The first token shows the size.
             optimizePlaceholder: false,
             signatureSize: options.optimizePlaceholder
@@ -355,7 +356,7 @@ async function finishSigning(
 
 /** Timestamps with a single request: without LTV data, or with the caller's. */
 async function signOnce(options: SigningOptions): Promise<Signing> {
-    const { enableLTV = true, revocationData, ignoreEncryption } = options;
+    const { enableLTV = true, revocationData, password } = options;
     if (!enableLTV) return { signed: await appendTimestamp(options), errors: [] };
 
     const ltvData = copyRevocationData(revocationData ?? {});
@@ -365,7 +366,7 @@ async function signOnce(options: SigningOptions): Promise<Signing> {
             errors: ["LTV data was not embedded: revocationData is empty"],
         };
     }
-    const pdf = await addDSS(options.pdf, ltvData, { ignoreEncryption });
+    const pdf = await addDSS(options.pdf, ltvData, { password });
     return { signed: await appendTimestamp({ ...options, pdf }), ltvData, errors: [] };
 }
 
@@ -479,7 +480,7 @@ export async function timestampPdf(options: TimestampOptions): Promise<Timestamp
         if (result === undefined) throw noTimestamp(failures);
 
         const { signed, ltvData, errors } = result;
-        await assertTimestampReadable(signed.pdf, signed.token, captured.ignoreEncryption);
+        await assertTimestampReadable(signed.pdf, signed.token, captured.password);
         return {
             pdf: signed.pdf,
             timestamp: signed.timestamp,
@@ -533,7 +534,7 @@ export async function timestampPdfMultiple(
     if (tsa === undefined) throw invalidArgument("At least one TSA must be specified");
     const captured = captureOptions({ ...otherOptions, tsa, fallbackTsas });
     const tsas = [captured.tsa, ...captured.fallbackTsas];
-    const { ignoreEncryption } = captured;
+    const { password } = captured;
 
     return withinLimits(captured, async (signal) => {
         // Without the PDFs: each of them is as large as the document.
@@ -576,7 +577,7 @@ export async function timestampPdfMultiple(
         }
 
         if (last === undefined) throw noTimestamp(failures);
-        await assertTimestampReadable(last.pdf, last.token, ignoreEncryption);
+        await assertTimestampReadable(last.pdf, last.token, password);
         const ltvData = finished.flatMap((signing) => signing.ltvData ?? []);
         const ltvErrors = finished.flatMap(({ errors }) => errors);
         return {

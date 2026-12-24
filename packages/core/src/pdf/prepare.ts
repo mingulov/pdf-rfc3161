@@ -22,13 +22,12 @@ import {
 } from "../constants.js";
 import { TimestampError, TimestampErrorCode } from "../types.js";
 import { MAX_FIELD_HIERARCHY_DEPTH, MAX_FIELD_HIERARCHY_NODES } from "./field-traversal.js";
+import { encryptionOf } from "./encryption-state.js";
 import { loadPdfDocument } from "./load.js";
 import {
-    applyLastRevisionXrefFormat,
-    assertIncrementalWriterHeadroom,
+    appendUpdate,
     assertPdfNotCutOff,
     checkedRegister,
-    concatUpdate,
     restoreLargestObjectNumber,
 } from "./internals.js";
 
@@ -111,9 +110,11 @@ export interface PrepareOptions {
     signatureFieldName?: string;
     /** Whether to omit the modification time (/M) from the signature dictionary (default: true) */
     omitModificationTime?: boolean;
+    /** User or owner password of an encrypted PDF. The result has the same passwords. */
+    password?: string | Uint8Array;
     /**
-     * Whether to ignore PDF encryption when loading the document.
-     * @default false
+     * @deprecated Has no effect when signing. It used to write unencrypted text
+     * into an encrypted PDF, which other programs could not read. Use `password`.
      */
     ignoreEncryption?: boolean;
 }
@@ -439,10 +440,17 @@ function registerFrozenSignatureDictionary(
         );
     }
 
+    const ref = checkedRegister(sigContext, newSigDict);
+    const encryption = encryptionOf(sigContext);
+    if (encryption !== undefined) {
+        sigContext.assign(ref, encryption.encryptObject(ref, newSigDict));
+        return ref;
+    }
     // Nothing may mutate newSigDict past this point: the bytes are frozen here.
     const sigDictBytes = new Uint8Array(newSigDict.sizeInBytes());
     newSigDict.copyBytesInto(sigDictBytes, 0);
-    return checkedRegister(sigContext, PDFInvalidObject.of(sigDictBytes));
+    sigContext.assign(ref, PDFInvalidObject.of(sigDictBytes));
+    return ref;
 }
 
 /**
@@ -475,9 +483,7 @@ export async function preparePdfForTimestamp(
     // errors, but callers of this API receive TimestampError failure codes.
     let sigPdfDoc: PDFDocument;
     try {
-        sigPdfDoc = await loadPdfDocument(pdfBytes, {
-            ignoreEncryption: options.ignoreEncryption ?? false,
-        });
+        sigPdfDoc = await loadPdfDocument(pdfBytes, { password: options.password });
     } catch (error) {
         if (error instanceof TimestampError) {
             throw error;
@@ -623,16 +629,7 @@ export async function preparePdfForTimestamp(
         }
     }
 
-    // Match the LAST revision's cross-reference format (see
-    // updateValidationStore for the full rationale); the signature dictionary
-    // is registered as a pre-rendered PDFInvalidObject above so ByteRange
-    // offsets stay physical. The format has to be decided before the headroom
-    // guard, which only reserves on the stream path.
-    applyLastRevisionXrefFormat(pdfBytes, sigContext);
-    assertIncrementalWriterHeadroom(sigContext);
-    const incrementalBytes = await sigPdfDoc.saveIncremental(snapshot);
-
-    const finalBytes = concatUpdate(pdfBytes, incrementalBytes);
+    const finalBytes = await appendUpdate(pdfBytes, sigPdfDoc, snapshot);
 
     const prepared = calculateByteRanges(finalBytes, placeholderHexLength, pdfBytes.length);
     return prepared;

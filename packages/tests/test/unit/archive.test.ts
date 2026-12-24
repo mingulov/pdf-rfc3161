@@ -180,7 +180,7 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
             certificates: [],
             crls: [],
             ocspResponses: [],
-        }, { ignoreEncryption: undefined });
+        }, { password: undefined });
         expect(vi.mocked(timestampPdf)).toHaveBeenCalledWith(
             expect.objectContaining({ pdf: dssResult, enableLTV: false })
         );
@@ -199,24 +199,24 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
         await archiveTimestamp({ pdf: mockPdf, tsa: mockTsaConfig, revocationData: callerData });
 
         expect(vi.mocked(addDSS)).toHaveBeenCalledWith(mockPdf, callerData, {
-            ignoreEncryption: undefined,
+            password: undefined,
         });
     });
 
-    it("forwards ignoreEncryption to the one global DSS update", async () => {
+    it("forwards the password to the one global DSS update", async () => {
         vi.mocked(extractTimestamps).mockResolvedValue([]);
         vi.mocked(timestampPdf).mockResolvedValue(mockTimestampResult);
 
         await archiveTimestamp({
             pdf: mockPdf,
             tsa: mockTsaConfig,
-            ignoreEncryption: true,
+            password: "secret",
         });
 
         expect(vi.mocked(addDSS)).toHaveBeenCalledWith(
             mockPdf,
             { certificates: [], crls: [], ocspResponses: [] },
-            { ignoreEncryption: true }
+            { password: "secret" }
         );
     });
 
@@ -412,7 +412,7 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
                 certificates: [],
                 crls: [],
                 ocspResponses: [],
-            }, { ignoreEncryption: undefined });
+            }, { password: undefined });
         });
 
         it("strictExistingVerification: true throws on first failed verify", async () => {

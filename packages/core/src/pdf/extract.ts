@@ -590,13 +590,9 @@ export async function discoverArchiveTimestamps(
 export async function assertTimestampReadable(
     pdfBytes: Uint8Array,
     token: Uint8Array,
-    ignoreEncryption: boolean | undefined
+    password: string | Uint8Array | undefined
 ): Promise<void> {
-    const { timestamps, unreadable } = await discoverTimestamps(
-        pdfBytes,
-        { ignoreEncryption },
-        true
-    );
+    const { timestamps, unreadable } = await discoverTimestamps(pdfBytes, { password }, true);
     const isNewOne = (timestamp: ExtractedTimestamp): boolean =>
         timestamp.token.length === token.length &&
         timestamp.token.every((byte, index) => byte === token[index]);
@@ -618,9 +614,15 @@ async function discoverTimestamps(
     let pdfDoc;
     try {
         pdfDoc = await loadPdfDocument(pdfBytes, {
-            ignoreEncryption: options?.ignoreEncryption ?? false,
+            password: options?.password,
+            ignoreEncryption: options?.ignoreEncryption,
         });
     } catch (error) {
+        const isAboutPassword =
+            error instanceof TimestampError &&
+            (error.code === TimestampErrorCode.PASSWORD_ERROR ||
+                error.code === TimestampErrorCode.INVALID_ARGUMENT);
+        if (isAboutPassword) throw error;
         throw new TimestampError(
             TimestampErrorCode.PDF_ERROR,
             `Failed to parse PDF: ${error instanceof Error ? error.message : String(error)}`,

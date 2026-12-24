@@ -15,11 +15,9 @@ import { toBytes } from "../utils/input.js";
 import { subtleCrypto } from "../utils/web-crypto.js";
 import type { LTVData } from "./ltv.js";
 import {
-    applyLastRevisionXrefFormat,
-    assertIncrementalWriterHeadroom,
+    appendUpdate,
     assertPdfNotCutOff,
     checkedRegister,
-    concatUpdate,
     restoreLargestObjectNumber,
 } from "./internals.js";
 import { collectAcroFormFields } from "./field-traversal.js";
@@ -583,9 +581,7 @@ export async function updateValidationStore(
     const pdfBytes = toBytes(pdf, "pdf");
     try {
         assertPdfNotCutOff(pdfBytes);
-        const pdfDoc = await loadPdfDocument(pdfBytes, {
-            ignoreEncryption: options?.ignoreEncryption ?? false,
-        });
+        const pdfDoc = await loadPdfDocument(pdfBytes, { password: options?.password });
         const context = pdfDoc.context;
         restoreLargestObjectNumber(pdfBytes, context);
         if (update.vri !== undefined && pdfDoc.catalog.has(PDFName.of("VRI"))) {
@@ -650,18 +646,7 @@ export async function updateValidationStore(
             snapshot.markRefForSave(catalogRef);
         }
 
-        // saveIncremental picks PDFStreamWriter when the parser saw an xref
-        // stream (pdfFileDetails.useObjectStreams). The update section must use
-        // the same cross-reference format as the revision it chains to, i.e.
-        // the input's LAST one: CoreGraphics refuses a section whose /Prev
-        // points at the other format (PR#63). pdf-lib's own flag is set by any
-        // xref stream anywhere in the history, so re-derive it from the tail.
-        // PDFStreamWriter invents ObjStm/XRef refs outside checkedRegister, so
-        // decide the format first, then prove the allocation headroom.
-        applyLastRevisionXrefFormat(pdfBytes, context);
-        assertIncrementalWriterHeadroom(context);
-        const incrementalBytes = await pdfDoc.saveIncremental(snapshot);
-        return concatUpdate(pdfBytes, incrementalBytes);
+        return await appendUpdate(pdfBytes, pdfDoc, snapshot);
     } catch (error) {
         if (error instanceof TimestampError) {
             throw error;

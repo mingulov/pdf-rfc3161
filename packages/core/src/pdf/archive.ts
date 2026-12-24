@@ -16,7 +16,7 @@ import {
     type VerificationOptions,
 } from "../types.js";
 import { assertUsableTsa } from "../tsa/config.js";
-import { assertOptions } from "../utils/input.js";
+import { assertOptions, readPassword } from "../utils/input.js";
 import { withinLimits } from "../utils/limits.js";
 import { getLogger } from "../utils/logger.js";
 import { bytesToHex } from "../utils.js";
@@ -119,9 +119,8 @@ async function renewTimestamps(
     assertPdfNotCutOff(pdf);
 
     // 1. Extract all existing timestamps
-    const discovery = await discoverArchiveTimestamps(pdf, {
-        ignoreEncryption: options.ignoreEncryption,
-    });
+    const password = readPassword(options.password);
+    const discovery = await discoverArchiveTimestamps(pdf, { password });
     for (const fieldName of discovery.malformedFieldNames) {
         const message = `Existing RFC 3161 document timestamp '${fieldName}' is malformed and cannot be verified`;
         if (strictExistingVerification) {
@@ -229,9 +228,7 @@ async function renewTimestamps(
 
     // Always append exactly one additive global DSS revision. This preserves
     // existing DSS/VRI/unknown entries even when renewal adds no new bytes.
-    const currentPdf = await addDSS(pdf, completeData, {
-        ignoreEncryption: options.ignoreEncryption,
-    });
+    const currentPdf = await addDSS(pdf, completeData, { password });
 
     // 5. Add the final archive timestamp
     // Note: We also do NOT pass pdfDoc here because the bytes may have changed
@@ -259,7 +256,7 @@ async function renewTimestamps(
         fetch,
         signatureFieldName: options.signatureFieldName ?? "ArchiveTimestamp",
         signatureSize: options.signatureSize,
-        ignoreEncryption: options.ignoreEncryption,
+        password,
         reason: options.reason,
         location: options.location,
         contactInfo: options.contactInfo,

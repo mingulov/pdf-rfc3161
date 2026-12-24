@@ -1,8 +1,17 @@
 // Internal helpers for working around pdf-lib-incremental-save quirks.
 // Not part of the public API.
 
-import { PDFArray, PDFDict, PDFRef, PDFStream, type PDFObject } from "pdf-lib-incremental-save";
+import {
+    PDFArray,
+    PDFDict,
+    type PDFDocument,
+    PDFInvalidObject,
+    PDFRef,
+    PDFStream,
+    type PDFObject,
+} from "pdf-lib-incremental-save";
 import { type Bytes, TimestampError, TimestampErrorCode } from "../types.js";
+import { encryptionOf } from "./encryption-state.js";
 
 interface ObjectNumberContext {
     largestObjectNumber: number;
@@ -315,12 +324,42 @@ export function assertIncrementalWriterHeadroom(
  * writer stops right after `%%EOF`; a tool that appends its own update
  * without a line break would then produce `%%EOF900 0 obj`.
  */
-export function concatUpdate(pdfBytes: Uint8Array, update: Uint8Array): Bytes {
+function concatUpdate(pdfBytes: Uint8Array, update: Uint8Array): Bytes {
     const result = new Uint8Array(pdfBytes.length + update.length + 1);
     result.set(pdfBytes, 0);
     result.set(update, pdfBytes.length);
     result[result.length - 1] = 0x0a;
     return result;
+}
+
+/**
+ * Appends everything that the snapshot marks as changed, encrypted if the PDF
+ * is. The only way to write an update: another one could leave out a check, or
+ * put readable text into an encrypted file.
+ *
+ * The update has to use the cross-reference format of the last revision:
+ * CoreGraphics refuses a section whose /Prev points at the other format (PR#63).
+ * PDFStreamWriter invents references outside checkedRegister, so the format is
+ * decided first, and then the headroom is proven.
+ */
+export async function appendUpdate(
+    pdfBytes: Uint8Array,
+    document: PDFDocument,
+    snapshot: ReturnType<PDFDocument["takeSnapshot"]>
+): Promise<Bytes> {
+    const { context } = document;
+    applyLastRevisionXrefFormat(pdfBytes, context);
+    assertIncrementalWriterHeadroom(context);
+    const encryption = encryptionOf(context);
+    if (encryption !== undefined) {
+        for (const [ref, object] of context.enumerateIndirectObjects()) {
+            // The signature dictionary was encrypted when its bytes were fixed.
+            if (snapshot.shouldSave(ref.objectNumber) && !(object instanceof PDFInvalidObject)) {
+                context.assign(ref, encryption.encryptObject(ref, object));
+            }
+        }
+    }
+    return concatUpdate(pdfBytes, await document.saveIncremental(snapshot));
 }
 
 /** Last position of an ASCII `keyword` at or after `from`, or -1. */
