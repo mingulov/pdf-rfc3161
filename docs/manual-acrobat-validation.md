@@ -39,6 +39,12 @@ node packages/tests/scripts/generate-check-files.cjs \
   --tsa-url <https-or-http-tsa-url>
 ```
 
+Open every generated file in Adobe Acrobat Reader itself. Browser viewers, such as the one in
+Microsoft Edge, judge signatures differently, and their result says nothing about Acrobat.
+Before a release, the newest timestamp must be shown in `final-test-ltv.pdf` and in
+`final-test-form.pdf`. Both cases failed in Acrobat once while every other tool accepted the
+file. `packages/tests/test/utils/acrobat-rules.ts` checks the known causes in every test run.
+
 Select the file under test and call it `PDF` below. Do not replace it after recording its
 hash. If a live TSA was used, record its endpoint and any terms or rate-limit condition
 that affected the run. `enableLTV` variants collect candidate validation material; they
