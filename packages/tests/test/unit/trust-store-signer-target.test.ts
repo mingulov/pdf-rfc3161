@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import * as asn1js from "asn1js";
 import * as pkijs from "pkijs";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFDocument } from "@cantoo/pdf-lib";
 import { SimpleTrustStore } from "../../../core/src/pki/trust-store.js";
 import {
     verifyPdfTimestamps,

@@ -3,7 +3,7 @@ import * as asn1js from "asn1js";
 import * as pkijs from "pkijs";
 import { HASH_ALGORITHM_TO_OID } from "../../../core/src/constants.js";
 import { TimestampError, TimestampErrorCode } from "../../../core/src/types.js";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFDocument } from "@cantoo/pdf-lib";
 
 const embedSpy = vi.hoisted(() => vi.fn(() => new Uint8Array([0x25, 0x50, 0x44, 0x46])));
 

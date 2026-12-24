@@ -7,7 +7,7 @@ import type {
     PDFObject,
     PDFRawStream,
     PDFRef,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 
 export interface PdfEncryption {
     /** Decrypts the strings of a parsed object in place; streams wait until they are read. */

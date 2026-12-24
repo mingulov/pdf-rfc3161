@@ -20,7 +20,7 @@ runs on pull requests, and a finding fails its run. See `.github/workflows/fuzz.
 Jazzer.js cannot execute TypeScript targets directly, and its ESM loader
 hooks instrument per-file modules. `../tsconfig.fuzz.json` compiles
 `packages/core/src` plus `targets/` to `build/` preserving module
-structure; bare imports (`asn1js`, `pkijs`, `pdf-lib-incremental-save`)
+structure; bare imports (`asn1js`, `pkijs`, `@cantoo/pdf-lib`)
 resolve from the workspace at run time. The fuzzer instruments the
 emitted core path only (`-i fuzz/build/core`).
 

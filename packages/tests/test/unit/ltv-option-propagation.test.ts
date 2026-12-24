@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-deprecated -- the old prepareOptions still work. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFDocument } from "@cantoo/pdf-lib";
 import {
     archiveTimestamp,
     extractTimestamps,

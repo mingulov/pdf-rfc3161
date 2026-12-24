@@ -9,7 +9,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { PDFDocument, PDFRawStream } from "pdf-lib-incremental-save";
+import { PDFDocument, PDFRawStream } from "@cantoo/pdf-lib";
 import { timestampPdf, verifyPdfTimestamps } from "pdf-rfc3161";
 import { createRFC3161TokenFixtureFromRequest } from "../test/fixtures/rfc3161-token.js";
 

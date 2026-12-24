@@ -7,7 +7,7 @@ import {
     PDFNumber,
     PDFRef,
     type PDFObject,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 
 // Acrobat Reader is stricter than this library, pyHanko, qpdf and Poppler, and
 // it cannot run in CI. These rules come from files that a person opened in

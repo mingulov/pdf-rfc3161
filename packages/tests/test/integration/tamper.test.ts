@@ -1,5 +1,5 @@
 import { test, expect, describe } from "vitest";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFDocument } from "@cantoo/pdf-lib";
 import { timestampPdf, KNOWN_TSA_URLS } from "pdf-rfc3161";
 import { extractTimestamps, verifyTimestamp } from "../../../core/src/pdf/extract.js";
 

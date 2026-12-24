@@ -197,7 +197,7 @@ function writeGeneratedFiles(generated, fileSystem = fs) {
 }
 
 async function createInput(withForm) {
-    const { PDFArray, PDFDocument, PDFName, PDFNull, PDFRef } = require("pdf-lib-incremental-save");
+    const { PDFArray, PDFDocument, PDFName, PDFNull, PDFRef } = require("@cantoo/pdf-lib");
     const document = await PDFDocument.create();
     const page = document.addPage([595, 842]);
     document.setTitle("RFC 3161 manual validation sample");

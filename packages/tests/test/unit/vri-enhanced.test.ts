@@ -11,7 +11,7 @@ import {
     PDFRawStream,
     PDFRef,
     PDFString,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import { addVRIEnhanced } from "../../../core/src/pdf/ltv.js";
 import { TimestampErrorCode } from "../../../core/src/types.js";
 import { cryptoEngine, generateRSAKeyPair, importKeyForCertificate } from "../utils/crypto.js";

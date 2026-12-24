@@ -1,7 +1,7 @@
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { PDFDocument, PDFRawStream } from "pdf-lib-incremental-save";
+import { PDFDocument, PDFRawStream } from "@cantoo/pdf-lib";
 import {
     extractTimestamps,
     timestampPdf,

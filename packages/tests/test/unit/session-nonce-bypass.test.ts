@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFDocument } from "@cantoo/pdf-lib";
 import { TimestampErrorCode, TSAStatus } from "../../../core/src/types.js";
 import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";
 

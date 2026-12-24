@@ -1,4 +1,4 @@
-// Internal helpers for working around pdf-lib-incremental-save quirks.
+// What core does itself when it writes an update of a PDF.
 // Not part of the public API.
 
 import {
@@ -6,10 +6,14 @@ import {
     PDFDict,
     type PDFDocument,
     PDFInvalidObject,
+    PDFName,
+    PDFNumber,
     PDFRef,
     PDFStream,
+    PDFStreamWriter,
+    PDFWriter,
     type PDFObject,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import { type Bytes, TimestampError, TimestampErrorCode } from "../types.js";
 import { encryptionOf } from "./encryption-state.js";
 
@@ -76,9 +80,7 @@ interface HeaderScanBudget {
 
 /**
  * Reads a decimal token without ever converting an unsafe value through
- * Number. The scan is intentionally only used after `PDFDocument.load` has
- * constructed a context; the original bytes remain untrusted. This is a
- * compatibility guard for missing physical container references, not a PDF parser.
+ * Number.
  */
 function readHeaderInteger(bytes: Uint8Array, offset: number): HeaderInteger {
     let next = offset;
@@ -245,11 +247,9 @@ function largestReferencedObjectNumber(objects: readonly [PDFRef, unknown][]): n
 }
 
 /**
- * Restores the largest object number after `PDFDocument.load` has populated
- * its context. pdf-lib-incremental-save can omit physical ObjStm and XRef
- * container references from that context. The bounded raw-header scan closes
- * that writer-collision gap but is intentionally only a compatibility
- * heuristic; see docs/pdf-lib-incremental-save-limitations.md.
+ * Finds the largest object number in use, so that a new object never gets the
+ * number of another one. The library knows only the objects that it could read;
+ * damaged ones and missing ones that something still refers to count as well.
  */
 export function restoreLargestObjectNumber(
     pdfBytes: Uint8Array,
@@ -271,6 +271,28 @@ export function restoreLargestObjectNumber(
     );
     assertSupportedObjectNumber(largest, "Computed PDF object number");
     context.largestObjectNumber = largest;
+}
+
+type DocumentSnapshot = ReturnType<PDFDocument["takeSnapshot"]>;
+
+/** The library's own default: yield to the event loop every 50 objects. */
+const WRITER_OBJECTS_PER_TICK = 50;
+
+/**
+ * Writes one update with a classic table. The library lowers `/Size` by one if
+ * the highest object is not part of the update, and a reader may then ignore
+ * that object. `/Size` has to stay above every object in the file.
+ */
+class TableUpdateWriter extends PDFWriter {
+    static create(context: PDFDocument["context"], snapshot: DocumentSnapshot): TableUpdateWriter {
+        return new TableUpdateWriter(context, WRITER_OBJECTS_PER_TICK, snapshot);
+    }
+
+    protected override createTrailerDict(prevStartXRef?: number): PDFDict {
+        const trailer = super.createTrailerDict(prevStartXRef);
+        trailer.set(PDFName.of("Size"), PDFNumber.of(this.context.largestObjectNumber + 1));
+        return trailer;
+    }
 }
 
 /** PDFStreamWriter's default objectsPerStream; one ObjStm reference per chunk. */
@@ -301,8 +323,8 @@ function countIndirectObjects(context: ObjectNumberContext): number {
  * snapshot, so proving headroom for (containers + 2) keeps every invented
  * number inside the supported safe-integer range.
  *
- * saveIncremental only reaches that writer when pdfFileDetails.useObjectStreams
- * is set; the classic PDFWriter invents no references at all, and its /Size of
+ * appendUpdate only uses that writer when pdfFileDetails.useObjectStreams is
+ * set; the classic PDFWriter invents no references at all, and its /Size of
  * largestObjectNumber + 1 is already bounded by MAX_SUPPORTED_OBJECT_NUMBER.
  * Reserving for it too would reject classic updates that remain safe.
  */
@@ -341,11 +363,15 @@ function concatUpdate(pdfBytes: Uint8Array, update: Uint8Array): Bytes {
  * CoreGraphics refuses a section whose /Prev points at the other format (PR#63).
  * PDFStreamWriter invents references outside checkedRegister, so the format is
  * decided first, and then the headroom is proven.
+ *
+ * `PDFDocument.saveIncremental` is not used. It takes the format from the PDF
+ * version, decodes the `/Metadata` stream of the catalog without a limit, and
+ * refuses PDF/A-1 files with cross-reference streams.
  */
 export async function appendUpdate(
     pdfBytes: Uint8Array,
     document: PDFDocument,
-    snapshot: ReturnType<PDFDocument["takeSnapshot"]>
+    snapshot: DocumentSnapshot
 ): Promise<Bytes> {
     const { context } = document;
     applyLastRevisionXrefFormat(pdfBytes, context);
@@ -359,7 +385,10 @@ export async function appendUpdate(
             }
         }
     }
-    return concatUpdate(pdfBytes, await document.saveIncremental(snapshot));
+    const writer = context.pdfFileDetails.useObjectStreams
+        ? PDFStreamWriter.forContextWithSnapshot(context, WRITER_OBJECTS_PER_TICK, snapshot)
+        : TableUpdateWriter.create(context, snapshot);
+    return concatUpdate(pdfBytes, await writer.serializeToBuffer());
 }
 
 /** Last position of an ASCII `keyword` at or after `from`, or -1. */

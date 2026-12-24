@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_TSA_CONFIG, KNOWN_TSA_URLS, timestampPdf } from "pdf-rfc3161";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFDocument } from "@cantoo/pdf-lib";
 import * as ocspClient from "../../../core/src/pki/ocsp-client.js";
 import * as crlClient from "../../../core/src/pki/crl-client.js";
 import * as ocspUtils from "../../../core/src/pki/ocsp-utils.js";

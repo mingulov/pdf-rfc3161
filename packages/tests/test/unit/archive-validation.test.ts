@@ -5,7 +5,7 @@ import {
     PDFDocument,
     PDFName,
     PDFRawStream,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 
 vi.mock(
     "../../../core/src/pdf/extract.js",

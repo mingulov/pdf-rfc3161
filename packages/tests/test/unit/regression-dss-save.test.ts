@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { PDFDocument, PDFName, PDFArray, PDFRef, PDFDict } from "pdf-lib-incremental-save";
+import { PDFDocument, PDFName, PDFArray, PDFRef, PDFDict } from "@cantoo/pdf-lib";
 
 /**
  * Regression test for DSS (Document Security Store) saving.
@@ -68,7 +68,7 @@ describe("Regression: DSS Saving", () => {
 
         // Create a fake certificate stream
         const fakeCertData = new Uint8Array([0x30, 0x82, 0x01, 0x00, 0x00, 0x00]);
-        const { PDFRawStream } = await import("pdf-lib-incremental-save");
+        const { PDFRawStream } = await import("@cantoo/pdf-lib");
         const certStream = PDFRawStream.of(PDFDict.withContext(context), fakeCertData);
         const certRef = context.register(certStream);
 

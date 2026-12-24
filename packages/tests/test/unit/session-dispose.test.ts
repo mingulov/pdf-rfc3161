@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { TimestampSession } from "../../../core/src/session.js";
 import { TimestampError, TimestampErrorCode } from "../../../core/src/types.js";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFDocument } from "@cantoo/pdf-lib";
 import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";
 
 // Synthetic PDF bytes for the smallest valid signed-PDF skeleton suffice -- we

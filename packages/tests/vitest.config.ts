@@ -49,6 +49,9 @@ export default defineConfig({
             "pdf-rfc3161/rfcs/rfc5544": resolve(coreSrc, "rfcs/rfc5544.ts"),
             "pdf-rfc3161/rfcs/rfc8933": resolve(coreSrc, "rfcs/rfc8933.ts"),
             "pdf-rfc3161": resolve(coreSrc, "index.ts"),
+            // Another build of the PDF library, to test it before an update:
+            // PDF_LIBRARY=/path/to/node_modules/@cantoo/pdf-lib/es/index.js
+            ...(process.env.PDF_LIBRARY && { "@cantoo/pdf-lib": process.env.PDF_LIBRARY }),
         },
         coverage: {
             provider: "v8",

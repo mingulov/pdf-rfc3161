@@ -93,8 +93,9 @@
         "prepack": "pnpm run build"
     },
     "dependencies": {
+        "@cantoo/pdf-lib": "2.11.1",
         "asn1js": "^4.1.0",
-        "pdf-lib-incremental-save": "1.17.4",
+        "html-entities": "^2.6.0",
         "pkijs": "^4.0.1"
     },
     "devDependencies": {

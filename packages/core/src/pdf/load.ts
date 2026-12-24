@@ -1,64 +1,21 @@
 import {
     decodePDFRawStream,
-    ParseSpeeds,
     PDFArray,
     PDFDict,
     PDFDocument,
     type PDFHexString,
     PDFName,
+    PDFNumber,
     PDFObjectStreamParser,
     PDFParser,
     PDFRawStream,
-    PDFXRefStreamParser,
     type PDFObject,
     PDFRef,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import { TimestampError, TimestampErrorCode } from "../types.js";
 import { readPassword, toBytes } from "../utils/input.js";
 import { type PdfEncryption, setEncryption, streamContents } from "./encryption-state.js";
-
-/**
- * Bytes one load may read from the file: a fixed allowance plus a multiple of
- * the input size. One pass, keyword probes included, reads each byte fewer
- * than ten times, so only repeated scanning reaches the limit.
- */
-const READ_BASE_BYTES = 16 * 1024 * 1024;
-const READ_INPUT_FACTOR = 32;
-
-/** Bytes the structural streams of one file may expand to, all together. */
-const DECODE_BASE_BYTES = 8 * 1024 * 1024;
-const DECODE_INPUT_FACTOR = 16;
-
-/** Extra reads granted per decoded byte, enough for one pass over it. */
-const READ_DECODED_FACTOR = 8;
-
-/** Work allowance for one operation on one untrusted PDF. */
-export class PdfWorkBudget {
-    private reads: number;
-    private decoded: number;
-
-    constructor(inputBytes: number) {
-        this.reads = READ_BASE_BYTES + READ_INPUT_FACTOR * inputBytes;
-        this.decoded = DECODE_BASE_BYTES + DECODE_INPUT_FACTOR * inputBytes;
-    }
-
-    /** Charges parser reads; keeps throwing once either allowance is spent. */
-    read(bytes: number): void {
-        this.reads -= bytes;
-        if (this.reads < 0 || this.decoded < 0) {
-            throw new TimestampError(
-                TimestampErrorCode.PDF_ERROR,
-                "malformed PDF exceeds the parser work budget"
-            );
-        }
-    }
-
-    /** Charges decoder output and grants the reads to parse it once. */
-    decode(bytes: number): void {
-        this.decoded -= bytes;
-        this.read(-READ_DECODED_FACTOR * bytes);
-    }
-}
+import { type GuardedParser, guardParser, PdfWorkBudget, wordSearch } from "./parser-guards.js";
 
 export interface LoadPdfOptions {
     /** User or owner password. Without one, the empty password is tried. */
@@ -70,22 +27,13 @@ export interface LoadPdfOptions {
     ignoreEncryption?: boolean;
 }
 
-/** Private members of the exactly pinned dependency parser used below. */
-interface SeekableBytes {
-    slice(start: number, end: number): Uint8Array;
-    offset(): number;
-    moveTo(offset: number): void;
-}
-interface ParserInternals {
-    bytes: SeekableBytes;
+/** Private members of the library's parser of a whole document. */
+interface DocumentParser extends GuardedParser {
     context: PDFDocument["context"];
     parseDocument(): Promise<PDFDocument["context"]>;
     parseIndirectObject(): Promise<PDFRef>;
-    parseIndirectObjectHeader(): PDFRef;
-    parseObject(): PDFObject;
-    parseHexString(): PDFHexString;
-    skipWhitespaceAndComments(): void;
-    matchKeyword(keyword: number[]): boolean;
+    tryToParseInvalidIndirectObject(): PDFRef | undefined;
+    parseObject(ref?: PDFRef): PDFObject;
     shouldWaitForTick(): boolean;
 }
 interface GrowingDecoder {
@@ -96,7 +44,8 @@ interface GrowingDecoder {
 type DocumentConstructor = new (
     context: PDFDocument["context"],
     ignoreEncryption: boolean,
-    updateMetadata: boolean
+    updateMetadata: boolean,
+    preserveXFA: boolean
 ) => PDFDocument;
 
 const hexStringSpans = new WeakMap<PDFHexString, readonly [start: number, end: number]>();
@@ -111,22 +60,6 @@ export function hexStringSpan(
     value: PDFHexString
 ): readonly [start: number, end: number] | undefined {
     return hexStringSpans.get(value);
-}
-
-const ENDOBJ = [0x65, 0x6e, 0x64, 0x6f, 0x62, 0x6a];
-
-/**
- * Charges every byte a parser reads. It can only read bytes again after
- * `moveTo`, so counting the bytes read between seeks covers all repetition.
- */
-function meterReads(bytes: SeekableBytes, budget: PdfWorkBudget): void {
-    const seek = bytes.moveTo.bind(bytes);
-    let readFrom = bytes.offset();
-    bytes.moveTo = (offset) => {
-        budget.read(bytes.offset() - readFrom);
-        seek(offset);
-        readFrom = offset;
-    };
 }
 
 function decodeOnce(stream: PDFRawStream, budget: PdfWorkBudget): Uint8Array {
@@ -179,117 +112,171 @@ function decodedCopy(stream: PDFRawStream, contents: Uint8Array): PDFRawStream {
     return PDFRawStream.of(dict, contents);
 }
 
+const OBJECT_ZERO = PDFRef.of(0);
+
 /** How to read the objects of an encrypted file. */
 interface Decryption {
     encryption: PdfEncryption;
     /** The object with the encryption dictionary, which is not encrypted itself. */
     dictRef: PDFRef | undefined;
+    /** The objects of the first pass, still encrypted. */
+    outline: PDFDocument["context"];
 }
 
 /**
- * The dependency's `parseIndirectObject`, with its nested parsers metered.
+ * The library searches for the end of a stream whose length is in another
+ * object, and then a line break at the end of the data is lost. That spoils
+ * encrypted data. After the first pass, all lengths are known.
+ */
+function withExactLength(
+    stream: PDFRawStream,
+    { outline }: Decryption,
+    file: Uint8Array
+): PDFRawStream {
+    const { dict, contents } = stream;
+    const reference = dict.get(PDFName.of("Length"));
+    const length = reference instanceof PDFRef ? outline.lookup(reference) : undefined;
+    if (!(length instanceof PDFNumber)) return stream;
+    const missing = length.asNumber() - contents.length;
+    // Anything else than a line break means that the length is wrong.
+    if (missing === 0 || Math.abs(missing) > 2) return stream;
+    const start = contents.byteOffset - file.byteOffset;
+    return PDFRawStream.of(dict, file.subarray(start, start + length.asNumber()));
+}
+
+/**
+ * What the library needs of a cross-reference stream: the dictionary, which is
+ * a trailer. Nothing reads its entries, and the file decides how many there are.
+ * Even a damaged one keeps its trailer: `/Encrypt` must not get lost.
+ */
+function trailerOnly({ dict }: PDFRawStream): PDFRawStream {
+    const trailer = dict.clone();
+    for (const key of ["Index", "W"]) trailer.set(PDFName.of(key), dict.context.obj([]));
+    trailer.delete(PDFName.of("Filter"));
+    if (!(dict.lookup(PDFName.of("Size")) instanceof PDFNumber)) {
+        trailer.set(PDFName.of("Size"), PDFNumber.of(0));
+    }
+    return PDFRawStream.of(trailer, new Uint8Array(0));
+}
+
+/**
+ * Stands between the library's parser and the objects it reads: decrypts them,
+ * and keeps the two kinds of stream that the library decodes itself from it.
  * Object streams are left out for "outline", because they may be encrypted.
  */
-async function parseIndirectObject(
-    parser: ParserInternals,
+function interceptObjects(
+    parser: DocumentParser,
     budget: PdfWorkBudget,
+    file: Uint8Array,
     decryption: Decryption | "outline" | undefined
-): Promise<PDFRef> {
-    const start = parser.bytes.offset();
-    const ref = parser.parseIndirectObjectHeader();
-    parser.skipWhitespaceAndComments();
-    let object = parser.parseObject();
-    parser.skipWhitespaceAndComments();
-    parser.matchKeyword(ENDOBJ);
-    // A negative stream /Length can end an object before it starts. The parser
-    // would then reach this object again, forever.
-    if (parser.bytes.offset() <= start) budget.read(Infinity);
+): void {
+    const parseObject = parser.parseObject.bind(parser);
+    const parseIndirectObject = parser.parseIndirectObject.bind(parser);
+    let isIndirect = false;
+    let parsed: PDFObject | undefined;
+    let objectStream: PDFRawStream | undefined;
+    const expectIndirectObject = (): void => {
+        isIndirect = true;
+        parsed = objectStream = undefined;
+    };
 
-    const type =
-        object instanceof PDFRawStream ? object.dict.lookup(PDFName.of("Type")) : undefined;
-    if (typeof decryption === "object" && type !== PDFName.of("XRef")) {
-        if (ref !== decryption.dictRef) object = decryption.encryption.decryptObject(ref, object);
-    }
-    if (object instanceof PDFRawStream && type === PDFName.of("ObjStm")) {
-        if (decryption === "outline") return ref;
-        const nested = PDFObjectStreamParser.forStream(
-            decodedCopy(object, decodePdfStream(object, budget)),
-            () => parser.shouldWaitForTick()
-        );
-        meterReads((nested as unknown as ParserInternals).bytes, budget);
-        await nested.parseIntoContext();
-    } else if (object instanceof PDFRawStream && type === PDFName.of("XRef")) {
-        // Decoding still decides whether the stream is usable. The entry list
-        // is sized by the file's own numbers and the dependency discards it.
-        const nested = PDFXRefStreamParser.forStream(
-            decodedCopy(object, decodePdfStream(object, budget))
-        );
-        (nested as unknown as { parseEntries(): unknown[] }).parseEntries = () => [];
-        nested.parseIntoContext();
-    } else {
-        parser.context.assign(ref, object);
-    }
-    return ref;
+    // Also called for every value inside an object, but only the first call
+    // after the header is about the object itself.
+    parser.parseObject = (ref) => {
+        if (!isIndirect) return parseObject(ref);
+        isIndirect = false;
+        parsed = parseObject(ref);
+        const type =
+            parsed instanceof PDFRawStream ? parsed.dict.lookup(PDFName.of("Type")) : undefined;
+        if (parsed instanceof PDFRawStream && type === PDFName.of("XRef")) {
+            return trailerOnly(parsed);
+        }
+        if (typeof decryption === "object" && ref !== undefined && ref !== decryption.dictRef) {
+            if (parsed instanceof PDFRawStream) parsed = withExactLength(parsed, decryption, file);
+            parsed = decryption.encryption.decryptObject(ref, parsed);
+        }
+        if (!(parsed instanceof PDFRawStream) || type !== PDFName.of("ObjStm")) return parsed;
+        objectStream = parsed;
+        return parsed.dict;
+    };
+
+    parser.parseIndirectObject = async () => {
+        const start = parser.bytes.offset();
+        expectIndirectObject();
+        let ref: PDFRef;
+        try {
+            ref = await parseIndirectObject();
+        } finally {
+            isIndirect = false;
+        }
+        // A negative stream /Length can end an object before it starts. The
+        // parser would then reach this object again, forever. No object at all
+        // means that the library does not call parseObject anymore.
+        if (parser.bytes.offset() <= start || parsed === undefined) {
+            budget.read(Infinity);
+            return ref;
+        }
+        if (objectStream !== undefined && decryption !== "outline") {
+            const contents = decodePdfStream(objectStream, budget);
+            const nested = PDFObjectStreamParser.forStream(
+                decodedCopy(objectStream, contents),
+                () => parser.shouldWaitForTick()
+            );
+            guardParser(nested as unknown as GuardedParser, contents, budget);
+            await nested.parseIntoContext();
+        }
+        // The library got a stand-in for these streams.
+        parser.context.assign(ref, parsed);
+        // Always a free object. The library removes it too, but prints a line.
+        parser.context.delete(OBJECT_ZERO);
+        return ref;
+    };
+
+    // The library drops an object without an end and loads what is left. Such a
+    // file is usually a partial download.
+    const recover = parser.tryToParseInvalidIndirectObject.bind(parser);
+    parser.tryToParseInvalidIndirectObject = () => {
+        const ref = recover();
+        if (ref === undefined) {
+            throw new TimestampError(
+                TimestampErrorCode.PDF_ERROR,
+                "PDF is cut off or damaged: an object has no end"
+            );
+        }
+        return ref;
+    };
 }
 
 /**
- * The parser of `PDFDocument.load`, with a bound on the work it does.
- *
- * That parser trusts sizes, offsets and lengths from the file, so a small
- * malformed input can make it scan, decode or allocate without limit. One
- * budget covers the whole load. Once it is spent every further seek throws,
- * including the ones in the parser's own recovery paths, so the error cannot
- * be swallowed. The overrides live on this parser instance, never on the
- * shared prototype. See docs/pdf-lib-incremental-save-limitations.md.
+ * Time after which reading lets other work run. The library pauses after every
+ * 100 objects instead, however small, and a browser waits 4 ms each time.
  */
+const MAX_BUSY_MS = 10;
+
+/** Reads all objects of a file, with one budget for the whole load. */
 async function parsePdf(
     pdfBytes: Uint8Array,
     decryption?: Decryption | "outline"
 ): Promise<PDFDocument["context"]> {
-    // Slow is the PDFDocument.load default: yield every 100 objects.
-    const parser = PDFParser.forBytesWithOptions(
-        pdfBytes,
-        ParseSpeeds.Slow
-    ) as unknown as ParserInternals;
+    const parser = PDFParser.forBytesWithOptions(pdfBytes) as unknown as DocumentParser;
     const budget = new PdfWorkBudget(pdfBytes.length);
-    // The parser copies the contents of every stream. They are only read, so a
-    // view is enough. It would show later changes of the caller's array, but no
-    // stream contents ever leave this library or get written again.
-    parser.bytes.slice = (start, end) => pdfBytes.subarray(start, end);
-    meterReads(parser.bytes, budget);
-    parser.parseIndirectObject = () => parseIndirectObject(parser, budget, decryption);
-    const parseHexString = parser.parseHexString.bind(parser);
-    parser.parseHexString = () => {
-        const start = parser.bytes.offset();
-        const value = parseHexString();
-        const end = parser.bytes.offset();
+    // Stream contents are views of the caller's array and would show later changes
+    // to it, but they never leave this library and are never written again.
+    guardParser(parser, pdfBytes, budget, (value, start, end) => {
         if (end - start >= MIN_REMEMBERED_HEX_STRING) hexStringSpans.set(value, [start, end]);
-        return value;
+    });
+    interceptObjects(parser, budget, pdfBytes, decryption);
+    let busySince = performance.now();
+    parser.shouldWaitForTick = () => {
+        if (performance.now() - busySince < MAX_BUSY_MS) return false;
+        busySince = performance.now();
+        return true;
     };
-
     return parser.parseDocument();
 }
 
-const ENCRYPT = Uint8Array.from("/Encrypt", (character) => character.charCodeAt(0));
-/** How far a search can move on when it finds a byte at the end of its window. */
-const ENCRYPT_SKIPS = new Uint8Array(256).fill(ENCRYPT.length);
-ENCRYPT.forEach((code, index) => {
-    ENCRYPT_SKIPS[code] = ENCRYPT.length - 1 - index;
-});
-
 /** Whether a name in the file starts with /Encrypt. Every PDF is searched, so it is fast. */
-function mentionsEncryption(bytes: Uint8Array): boolean {
-    const last = ENCRYPT.length - 1;
-    let end = last;
-    while (end < bytes.length) {
-        const skip = ENCRYPT_SKIPS[bytes[end] ?? 0] ?? 1;
-        if (skip === 0 && ENCRYPT.every((code, index) => bytes[end - last + index] === code)) {
-            return true;
-        }
-        end += skip || ENCRYPT.length;
-    }
-    return false;
-}
+const findEncryption = wordSearch("/Encrypt");
 
 /** Finds the encryption of a file and opens it; undefined if there is none. */
 async function openDecryption(
@@ -310,6 +297,7 @@ async function openDecryption(
         return {
             encryption: await openEncryption(context, dict, password),
             dictRef: entry instanceof PDFRef ? entry : undefined,
+            outline: context,
         };
     } catch (error) {
         if (ignoreEncryption === true) return undefined;
@@ -332,7 +320,7 @@ export async function loadPdfDocument(
     const password = readPassword(options.password);
     const { ignoreEncryption = false } = options;
 
-    const maybeEncrypted = mentionsEncryption(pdfBytes);
+    const maybeEncrypted = findEncryption(pdfBytes, 0) >= 0;
     let context = await parsePdf(pdfBytes, maybeEncrypted ? "outline" : undefined);
     const decryption = await openDecryption(context, { password, ignoreEncryption });
     if (maybeEncrypted || decryption !== undefined) {
@@ -343,6 +331,7 @@ export async function loadPdfDocument(
     return new (PDFDocument as unknown as DocumentConstructor)(
         context,
         ignoreEncryption || decryption !== undefined,
-        false
+        false,
+        true
     );
 }

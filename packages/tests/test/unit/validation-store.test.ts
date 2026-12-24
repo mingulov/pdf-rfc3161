@@ -7,7 +7,7 @@ import {
     PDFName,
     PDFRawStream,
     PDFRef,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import { addDSS } from "../../../core/src/pdf/ltv.js";
 import { restoreLargestObjectNumber } from "../../../core/src/pdf/internals.js";
 import { formPdf } from "../utils/form-pdf.js";

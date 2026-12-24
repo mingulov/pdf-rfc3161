@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { TimestampSession } from "pdf-rfc3161";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFDocument } from "@cantoo/pdf-lib";
 import { getDSSInfo } from "../../core/src/pdf/ltv.js";
 import { createRFC3161TokenFixtureFromRequest } from "./fixtures/rfc3161-token.js";
 

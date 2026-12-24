@@ -4,11 +4,11 @@
  * This test ensures that timestamped PDFs remain structurally valid
  * and can be opened by PDF readers (i.e., they have pages).
  *
- * The bug was caused by `useObjectStreams: true` in pdf-lib-incremental-save
+ * The bug was caused by `useObjectStreams: true` in @cantoo/pdf-lib
  * which corrupted object streams in certain PDF versions/structures.
  */
 import { describe, it, expect } from "vitest";
-import { PDFDocument } from "pdf-lib-incremental-save";
+import { PDFDocument } from "@cantoo/pdf-lib";
 import { preparePdfForTimestamp } from "../../../core/src/pdf/prepare.js";
 
 describe("PDF Corruption Regression", () => {

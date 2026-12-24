@@ -8,7 +8,7 @@ import {
     PDFNumber,
     PDFRef,
     PDFString,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import {
     type Bytes,
     TimestampError,

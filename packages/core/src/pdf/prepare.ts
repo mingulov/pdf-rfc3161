@@ -13,7 +13,7 @@ import {
     PDFPageLeaf,
     PDFPageTree,
     type PDFContext,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import {
     DEFAULT_SIGNATURE_SIZE,
     readPdfInput,

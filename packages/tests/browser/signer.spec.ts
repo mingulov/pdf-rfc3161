@@ -266,15 +266,15 @@ async function recordPositive(
 /**
  * Expected downstream shapes. One-call signing writes the DSS first, so the
  * last timestamp covers the whole file; Acrobat rejects one that anything
- * follows. A manual session still appends its DSS, which lands in a
- * compressed stream without literal markers ("appended-data").
+ * follows. A manual session still appends its DSS. The catalog that names it
+ * is never compressed, so the engine sees the key ("signature-update").
  */
 const SEALED_LTV_SHAPE: PositiveExpectation = {
     trailingKinds: ["none"],
     coversWholeFile: [true],
 };
 const SESSION_LTV_SHAPE: PositiveExpectation = {
-    trailingKinds: ["appended-data"],
+    trailingKinds: ["signature-update"],
     coversWholeFile: [false],
 };
 const SECOND_TIMESTAMP_SHAPE: PositiveExpectation = {

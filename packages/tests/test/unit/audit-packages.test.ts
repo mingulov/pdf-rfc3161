@@ -26,7 +26,7 @@ const core = (): PackedPackage => ({
             },
             "./package.json": "./package.json",
         },
-        dependencies: { asn1js: "^4.1.0", "pdf-lib-incremental-save": "1.17.4" },
+        dependencies: { asn1js: "^4.1.0", "@cantoo/pdf-lib": "1.17.4" },
     },
 });
 

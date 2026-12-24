@@ -5,9 +5,10 @@ import {
     PDFArray,
     PDFHexString,
     PDFName,
+    PDFRawStream,
     PDFRef,
     PDFString,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import {
     archiveTimestamp,
     extractTimestamps,
@@ -19,6 +20,7 @@ import {
     verifyPdfTimestamps,
 } from "../../../core/src/index.js";
 import { getDSSInfo } from "../../../core/src/internals.js";
+import { encryptionOf } from "../../../core/src/pdf/encryption-state.js";
 import { loadPdfDocument } from "../../../core/src/pdf/load.js";
 import {
     ENCRYPTED_SAMPLES,
@@ -351,5 +353,34 @@ describe("encrypted PDFs", () => {
         const session = new TimestampSession(encryptedPdf("aes-256"), { password: "user" });
         session.dispose();
         expect(JSON.stringify(Object.values(session))).not.toContain("user");
+    });
+
+    it("reads a stream whose encrypted data ends with a line break", async () => {
+        // The length is in another object, so the parser searches for the end of
+        // the stream and takes the last byte of the data for a line break.
+        const pdf = encryptedPdf("aes-128");
+        const { context } = await loadPdfDocument(pdf, { password: userPasswordOf("aes-128") });
+        const entry = "901 0 ";
+        const packed = PDFRawStream.of(
+            context.obj({ Type: "ObjStm", N: 1, First: entry.length }),
+            new TextEncoder().encode(`${entry}(${"a".repeat(38)})`)
+        );
+        let object = "";
+        // Every try has a new initialization vector.
+        for (let attempt = 0; !object.endsWith("\r\nendstream"); attempt += 1) {
+            expect(attempt).toBeLessThan(10_000);
+            const encrypted = encryptionOf(context)?.encryptObject(PDFRef.of(900), packed);
+            const bytes = new Uint8Array(encrypted?.sizeInBytes() ?? 0);
+            encrypted?.copyBytesInto(bytes, 0);
+            object = latin1(bytes);
+        }
+        const length = /\/Length (\d{1,5})/.exec(object)?.[1] ?? "";
+        const update = `900 0 obj\n${object.replace(/\/Length \d{1,5}/, "/Length 902 0 R")}\nendobj\n`;
+        const end = `902 0 obj\n${length}\nendobj\n`;
+        const file = new Uint8Array(Buffer.concat([pdf, Buffer.from(`${update}${end}`, "latin1")]));
+
+        const loaded = await loadPdfDocument(file, { password: userPasswordOf("aes-128") });
+
+        expect(loaded.context.lookup(PDFRef.of(901))?.toString()).toBe(`(${"a".repeat(38)})`);
     });
 });

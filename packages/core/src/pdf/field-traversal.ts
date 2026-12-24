@@ -8,7 +8,7 @@ import {
     type PDFObject,
     PDFRef,
     PDFString,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 
 export const MAX_FIELD_HIERARCHY_DEPTH = 256;
 export const MAX_FIELD_HIERARCHY_NODES = 10_000;

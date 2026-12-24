@@ -88,8 +88,8 @@ export default defineConfig({
                     if (id.startsWith(libPath)) {
                         return "pdf-rfc3161";
                     }
-                    if (id.includes("pdf-lib-incremental-save")) {
-                        return "pdf-lib-incremental-save";
+                    if (id.includes("@cantoo/pdf-lib")) {
+                        return "pdf-lib";
                     }
                 },
             },

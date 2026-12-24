@@ -7,7 +7,7 @@ import {
     PDFName,
     PDFRef,
     PDFString,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import { archiveTimestamp } from "../../../core/src/pdf/archive.js";
 import { discoverArchiveTimestamps, extractTimestamps } from "../../../core/src/pdf/extract.js";
 import { getDSSInfo } from "../../../core/src/pdf/ltv.js";

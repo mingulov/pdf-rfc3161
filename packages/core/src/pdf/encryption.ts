@@ -17,7 +17,7 @@ import {
     type PDFRef,
     PDFStream,
     PDFString,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import { TimestampError, TimestampErrorCode } from "../types.js";
 import { bytesToHex, toArrayBuffer } from "../utils.js";
 import { subtleCrypto } from "../utils/web-crypto.js";
@@ -317,9 +317,9 @@ class PasswordEncryption implements PdfEncryption {
 
     decryptObject(ref: PDFRef, object: PDFObject): PDFObject {
         if (object instanceof PDFRawStream) {
-            const { contents } = object;
+            // The library may still correct the contents after it has read the whole file.
             lockStream(object, () =>
-                this.cipher(this.methodOfStream(object), ref).decrypt(contents)
+                this.cipher(this.methodOfStream(object), ref).decrypt(object.contents)
             );
         }
         if (this.strings === "none") return object;

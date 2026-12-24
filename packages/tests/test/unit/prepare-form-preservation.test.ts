@@ -8,7 +8,7 @@ import {
     type PDFObject,
     PDFRef,
     PDFString,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import { inspectPdfTimestamps, TimestampErrorCode } from "../../../core/src/index.js";
 import { TimestampSession } from "../../../core/src/session.js";
 import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";
@@ -215,7 +215,7 @@ describe("preparePdfForTimestamp form preservation", () => {
         // Reusing Timestamp would make a PDF with multiple timestamps ambiguous.
         const document = await PDFDocument.create();
         document.addPage([100, 100]);
-        let prepared = await document.save({ useObjectStreams: false });
+        let prepared: Uint8Array = await document.save({ useObjectStreams: false });
 
         for (const expectedName of ["Timestamp", "Timestamp_2", "Timestamp_3"]) {
             prepared = (await preparePdfForTimestamp(prepared)).bytes;

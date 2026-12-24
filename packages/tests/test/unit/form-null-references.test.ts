@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PDFArray } from "pdf-lib-incremental-save";
+import { PDFArray } from "@cantoo/pdf-lib";
 import {
     extractTimestamps,
     inspectPdfTimestamps,

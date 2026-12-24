@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { extractLTVData, addDSS, type LTVData } from "../../../core/src/pdf/ltv.js";
 import { TimestampError } from "../../../core/src/types.js";
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from "pdf-lib-incremental-save";
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from "@cantoo/pdf-lib";
 
 async function readDssBytes(pdfBytes: Uint8Array, key: string): Promise<Uint8Array[]> {
     const pdfDoc = await PDFDocument.load(pdfBytes, { updateMetadata: false });

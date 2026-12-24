@@ -7,7 +7,7 @@ import {
     PDFName,
     PDFNumber,
     PDFString,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import { preparePdfForTimestamp } from "../../../core/src/pdf/prepare.js";
 import { TimestampError, TimestampErrorCode } from "../../../core/src/types.js";
 

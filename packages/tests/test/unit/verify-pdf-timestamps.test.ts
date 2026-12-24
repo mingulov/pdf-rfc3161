@@ -7,7 +7,7 @@ import {
     PDFName,
     PDFRef,
     PDFString,
-} from "pdf-lib-incremental-save";
+} from "@cantoo/pdf-lib";
 import { timestampPdf } from "pdf-rfc3161";
 import {
     extractTimestamps,

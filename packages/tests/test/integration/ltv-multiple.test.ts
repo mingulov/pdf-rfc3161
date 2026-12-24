@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { PDFDocument, PDFName } from "pdf-lib-incremental-save";
+import { PDFDocument, PDFName } from "@cantoo/pdf-lib";
 import {
     timestampPdf,
     timestampPdfMultiple,
