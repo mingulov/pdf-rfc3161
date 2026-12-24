@@ -1,3 +1,4 @@
+import type { Bytes } from "../types.js";
 import { CircuitBreakerMap, CircuitState } from "../utils/circuit-breaker.js";
 import { fetchBytesWithRetry, type RequestLimits } from "../utils/fetch-with-retry.js";
 import { DEFAULT_OCSP_CONFIG } from "../constants.js";
@@ -23,7 +24,7 @@ export async function fetchOCSPResponse(
     url: string,
     request: Uint8Array,
     options?: RequestLimits
-): Promise<Uint8Array> {
+): Promise<Bytes> {
     return fetchBytesWithRetry({
         url,
         method: "POST",

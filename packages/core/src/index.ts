@@ -18,7 +18,6 @@ import {
     verifyPdfTimestamps,
     inspectPdfTimestamps,
     type ExtractedTimestamp,
-    type TimestampStatus,
     type ExtractInputOptions,
 } from "./pdf/extract.js";
 
@@ -27,6 +26,9 @@ import { type CompletedLTVData, type LTVData, type LTVSettings } from "./pdf/ltv
 import { archiveTimestamp, timestampPdfLTA, type ArchiveTimestampOptions } from "./pdf/archive.js";
 
 import { TimestampSession, type TimestampSessionOptions } from "./session.js";
+export type { PrepareOptions } from "./pdf/prepare.js";
+export type { TimestampRequest } from "./tsa/request.js";
+export type { Bytes } from "./types.js";
 
 import {
     type TimestampOptions,
@@ -60,7 +62,8 @@ import { type TrustStore, SimpleTrustStore } from "./pki/trust-store.js";
 
 export { KNOWN_TSA_URLS, type KnownTSAName, type KnownTSAUrl } from "./tsa-urls.js";
 
-// RFC 5544 TimeStampedData support
+// RFC 5544 TimeStampedData support, kept for existing envelopes
+/* eslint-disable @typescript-eslint/no-deprecated */
 export {
     createTimeStampedData,
     addTimestampsToEnvelope,
@@ -71,6 +74,7 @@ export {
     type TimeStampedDataOptions,
     type ParsedTimeStampedData,
 } from "./rfcs/rfc5544.js";
+/* eslint-enable @typescript-eslint/no-deprecated */
 
 // RFC 8933 CMS Algorithm Identifier Protection
 export {
@@ -116,11 +120,15 @@ export {
     verifyPdfTimestamps,
     inspectPdfTimestamps,
     type ExtractedTimestamp,
-    type TimestampStatus,
     type ExtractInputOptions,
 };
 export type { DSSInfo } from "./pdf/dss-info.js";
-export type { PdfTimestampInspection, UnreadableTimestamp } from "./pdf/extract.js";
+export type {
+    PdfTimestampInspection,
+    TimestampStatus,
+    UnreadableTimestamp,
+    VerifiableTimestamp,
+} from "./pdf/extract.js";
 export { getDefaultTrustStore } from "./pki/default-trust-store.js";
 
 export type {

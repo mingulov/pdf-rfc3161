@@ -38,9 +38,10 @@ describe("a PDF with several timestamps", () => {
         for (const { at, until, trusted = true } of stamps) {
             const session = new TimestampSession(pdf, {
                 enableLTV: false,
-                prepareOptions: { signatureSize: 4096 },
+                signatureSize: 4096,
             });
-            const request = await session.createTimestampRequest({ hashAlgorithm: "SHA-256" });
+            const request = (await session.createTimestampRequest({ hashAlgorithm: "SHA-256" }))
+                .request;
             const token = await createRFC3161TokenFixtureFromRequest(request, {
                 form: "raw",
                 issuedByRoot: trusted,

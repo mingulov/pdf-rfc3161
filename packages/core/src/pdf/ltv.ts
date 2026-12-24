@@ -1,8 +1,7 @@
 import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
-import { PDFRef } from "pdf-lib-incremental-save";
 import { type DSSInfo, readDSSInfo } from "./dss-info.js";
-import { TimestampError, TimestampErrorCode, type ExtractOptions } from "../types.js";
+import { type Bytes, TimestampError, TimestampErrorCode, type ExtractOptions } from "../types.js";
 import { toArrayBuffer } from "../utils.js";
 import type { OperationBudgetLimits } from "../utils/operation-budget.js";
 import type { RevocationFetchContext } from "../pki/validation-types.js";
@@ -159,7 +158,7 @@ export async function addDSS(
     pdfBytes: Uint8Array | ArrayBuffer,
     ltvData: LTVData,
     options?: ExtractOptions
-): Promise<Uint8Array> {
+): Promise<Bytes> {
     return updateValidationStore(pdfBytes, { validationData: ltvData }, options);
 }
 
@@ -176,7 +175,7 @@ export async function addVRIForSignature(
     pdfBytes: Uint8Array | ArrayBuffer,
     signature: { fieldName: string },
     options: AddVRIForSignatureOptions
-): Promise<Uint8Array> {
+): Promise<Bytes> {
     return updateValidationStore(
         pdfBytes,
         { vri: { fieldName: signature.fieldName, validationData: options.validationData } },
@@ -187,10 +186,6 @@ export async function addVRIForSignature(
 export interface DeprecatedVRIOptions extends ExtractOptions {
     signatureFieldName?: string;
     hashAlgorithm?: "SHA-1" | "SHA-256";
-    dssCertRefs?: PDFRef[];
-    dssCrlRefs?: PDFRef[];
-    dssOcspRefs?: PDFRef[];
-    timestampRef?: PDFRef;
 }
 
 export interface AddVRIEnhancedOptions extends DeprecatedVRIOptions {
@@ -208,17 +203,6 @@ function validateLegacyVriOptions(options: DeprecatedVRIOptions): string {
         throw new TimestampError(
             TimestampErrorCode.INVALID_ARGUMENT,
             "VRI keys must use SHA-1 over PDF /Contents bytes"
-        );
-    }
-    if (
-        options.dssCertRefs !== undefined ||
-        options.dssCrlRefs !== undefined ||
-        options.dssOcspRefs !== undefined ||
-        options.timestampRef !== undefined
-    ) {
-        throw new TimestampError(
-            TimestampErrorCode.INVALID_ARGUMENT,
-            "VRI reference options cannot be reused across PDF load contexts; supply raw validation data"
         );
     }
     return options.signatureFieldName;
@@ -243,7 +227,7 @@ export async function addVRI(
     signingCert: pkijs.Certificate,
     revocationData: { crls?: Uint8Array[]; ocspResponses?: Uint8Array[] },
     options: DeprecatedVRIOptions = {}
-): Promise<Uint8Array> {
+): Promise<Bytes> {
     const signatureFieldName = validateLegacyVriOptions(options);
     return addVRIForSignature(
         pdfBytes,
@@ -259,7 +243,7 @@ export async function addVRIEnhanced(
     pdfBytes: Uint8Array | ArrayBuffer,
     signingCert: pkijs.Certificate,
     options: AddVRIEnhancedOptions = {}
-): Promise<Uint8Array> {
+): Promise<Bytes> {
     const signatureFieldName = validateLegacyVriOptions(options);
     return addVRIForSignature(
         pdfBytes,

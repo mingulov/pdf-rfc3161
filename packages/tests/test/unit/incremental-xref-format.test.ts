@@ -79,7 +79,7 @@ describe("incremental xref format matches the input PDF", () => {
         // away from format matching unnoticed.
         const input = await makeInput(true);
         const session = new TimestampSession(input, { enableLTV: true });
-        const request = await session.createTimestampRequest();
+        const request = (await session.createTimestampRequest()).request;
         const fixture = await createRFC3161TokenFixtureFromRequest(request, { form: "response" });
         const output = await session.embedTimestampToken(fixture.response);
 
@@ -91,7 +91,7 @@ describe("incremental xref format matches the input PDF", () => {
     it("appends xref streams through the step-by-step TimestampSession (no LTV)", async () => {
         const input = await makeInput(true);
         const session = new TimestampSession(input, { enableLTV: false });
-        const request = await session.createTimestampRequest();
+        const request = (await session.createTimestampRequest()).request;
         const fixture = await createRFC3161TokenFixtureFromRequest(request, { form: "response" });
         const output = await session.embedTimestampToken(fixture.response);
 

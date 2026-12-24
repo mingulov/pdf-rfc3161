@@ -10,7 +10,8 @@ export default defineConfig({
     },
     format: ["esm", "cjs"],
     dts: {
-        compilerOptions: { ignoreDeprecations: "6.0" },
+        // Methods marked @internal are not in the types.
+        compilerOptions: { ignoreDeprecations: "6.0", stripInternal: true },
     },
     clean: true,
     sourcemap: false,

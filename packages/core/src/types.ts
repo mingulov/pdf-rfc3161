@@ -52,6 +52,13 @@ export interface TimestampResponseValidationOptions {
 }
 
 /**
+ * Bytes in an ordinary `ArrayBuffer`, which `Response`, `Blob` and `fetch`
+ * accept without a cast. Spelled like this because TypeScript before 5.7 does
+ * not know `Uint8Array<ArrayBuffer>`.
+ */
+export type Bytes = ReturnType<typeof Uint8Array.of>;
+
+/**
  * Supported hash algorithms for timestamping
  */
 export type HashAlgorithm = "SHA-256" | "SHA-384" | "SHA-512";
@@ -171,7 +178,7 @@ export interface TimestampOptions extends NetworkOptions {
  */
 export interface TimestampResult {
     /** The timestamped PDF bytes */
-    pdf: Uint8Array;
+    pdf: Bytes;
     /** Information about the embedded timestamp */
     timestamp: TimestampInfo;
     /**
@@ -253,8 +260,6 @@ export enum TimestampErrorCode {
     TIMEOUT = "TIMEOUT",
     /** Hash algorithm not supported */
     UNSUPPORTED_ALGORITHM = "UNSUPPORTED_ALGORITHM",
-    /** LTV data extraction or embedding failed */
-    LTV_ERROR = "LTV_ERROR",
     /** Timestamp verification failed */
     VERIFICATION_FAILED = "VERIFICATION_FAILED",
     /** Operation called in an invalid session/object state */
@@ -306,7 +311,7 @@ export interface ParsedTimestampResponse {
     status: TSAStatus.GRANTED | TSAStatus.GRANTED_WITH_MODS;
     /** Optional TSA status text preserved for accepted statuses 0 and 1. */
     statusString?: string;
-    token: Uint8Array;
+    token: Bytes;
     info: TimestampInfo;
     /** Present only for source compatibility; successful statuses have no failure bits. */
     failInfo?: undefined;

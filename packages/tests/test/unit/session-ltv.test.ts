@@ -21,18 +21,21 @@ describe("LTV data in a TimestampSession", () => {
 
     async function openSession(options?: TimestampSessionOptions) {
         const session = new TimestampSession(await makeInput(false), options);
-        return { session, response: await answer(await session.createTimestampRequest()) };
+        return {
+            session,
+            response: await answer((await session.createTimestampRequest()).request),
+        };
     }
 
     it("is written before the final timestamp", async () => {
         const { session } = await openSession();
-        const response = await answer(await session.createTimestampRequest(), {
+        const response = await answer((await session.createTimestampRequest()).request, {
             issuedByRoot: true,
         });
 
         const { data, errors } = await session.addLTVData(response);
         const pdf = await session.embedTimestampToken(
-            await answer(await session.createTimestampRequest())
+            await answer((await session.createTimestampRequest()).request)
         );
 
         expect(await acrobatProblems(pdf)).toEqual([]);
@@ -73,7 +76,7 @@ describe("LTV data in a TimestampSession", () => {
 
         await session.addLTVData(response);
         const pdf = await session.embedTimestampToken(
-            await answer(await session.createTimestampRequest())
+            await answer((await session.createTimestampRequest()).request)
         );
 
         expect(await acrobatProblems(pdf)).toEqual([]);
@@ -100,7 +103,7 @@ describe("LTV data in a TimestampSession", () => {
 
         // The session goes on as if nothing had happened.
         const pdf = await session.embedTimestampToken(
-            await answer(await session.createTimestampRequest())
+            await answer((await session.createTimestampRequest()).request)
         );
         expect(await getDSSInfo(pdf)).toBeNull();
     });
@@ -114,7 +117,8 @@ describe("LTV data in a TimestampSession", () => {
 
     it("contains the certificate of the caller when the response has none", async () => {
         const session = new TimestampSession(await makeInput(false));
-        const request = await session.createTimestampRequest({ requestCertificate: false });
+        const request = (await session.createTimestampRequest({ requestCertificate: false }))
+            .request;
         const { response, signerCertificate } = await createRFC3161TokenFixtureFromRequest(
             request,
             { form: "response", certificates: "none" }
@@ -131,9 +135,9 @@ describe("LTV data in a TimestampSession", () => {
         const input = await makeInput(false);
         const session = new TimestampSession(input, { maxSize: input.length });
 
-        await session.addLTVData(await answer(await session.createTimestampRequest()));
+        await session.addLTVData(await answer((await session.createTimestampRequest()).request));
         const pdf = await session.embedTimestampToken(
-            await answer(await session.createTimestampRequest())
+            await answer((await session.createTimestampRequest()).request)
         );
 
         expect(await acrobatProblems(pdf)).toEqual([]);
@@ -141,7 +145,7 @@ describe("LTV data in a TimestampSession", () => {
 
     it("takes the settings for the downloads", async () => {
         const { session } = await openSession();
-        const response = await answer(await session.createTimestampRequest());
+        const response = await answer((await session.createTimestampRequest()).request);
 
         const { errors } = await session.addLTVData(response, { budget: { maxCertificates: 0 } });
 

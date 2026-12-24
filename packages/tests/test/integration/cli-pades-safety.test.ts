@@ -188,5 +188,18 @@ describe("CLI PAdES safety", { concurrent: false }, () => {
         const withTrust = await runCli(["verify", output, "--trust-store", rootCertificatePath]);
         expect(withTrust).toMatchObject({ code: 0, stderr: "" });
         expect(withTrust.stdout).toContain("trusted under supplied policy");
+
+        const derPath = join(directory, "root.cer");
+        const pem = readFileSync(rootCertificatePath, "utf8");
+        writeFileSync(derPath, Buffer.from(pem.replace(/-----[A-Z ]{1,40}-----/g, ""), "base64"));
+        const withDer = await runCli(["verify", output, "--trust-store", derPath]);
+        expect(withDer).toMatchObject({ code: 0, stderr: "" });
+        expect(withDer.stdout).toContain("trusted under supplied policy");
+
+        // Not a certificate file: the reason and the file are named, and nothing is verified.
+        const withPdf = await runCli(["verify", output, "--trust-store", input]);
+        expect(withPdf.code).toBe(1);
+        expect(withPdf.stderr).toContain(`Cannot use ${input} as trust store`);
+        expect(withPdf.stdout).not.toContain("trusted under supplied policy");
     });
 });

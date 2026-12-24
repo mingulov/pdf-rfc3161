@@ -4,7 +4,7 @@ import * as pkijs from "pkijs";
 import {
     extractTimestamps,
     verifyTimestamp,
-    type ExtractedTimestamp,
+    type VerifiableTimestamp,
 } from "../../../core/src/pdf/extract.js";
 import { TimestampSession } from "../../../core/src/session.js";
 import {
@@ -87,12 +87,12 @@ async function prepareSessionWithToken(
 }> {
     const session = new TimestampSession(minimalPdf(), {
         enableLTV: false,
-        prepareOptions: { signatureSize: 4096 },
+        signatureSize: 4096,
     });
-    const request = await session.createTimestampRequest({
+    const request = (await session.createTimestampRequest({
         hashAlgorithm: "SHA-256",
         requestCertificate: true,
-    });
+    })).request;
     const token = await createRFC3161TokenFixtureFromRequest(request, {
         form: "raw",
         ...options,
@@ -100,7 +100,7 @@ async function prepareSessionWithToken(
     return { session, token };
 }
 
-function makeExtractedTimestamp(token: Uint8Array): ExtractedTimestamp {
+function makeExtractedTimestamp(token: Uint8Array): VerifiableTimestamp {
     return {
         token,
         contentsValueBytes: token.slice(),
@@ -559,12 +559,12 @@ describe("mandatory RFC 3161 token validation", () => {
 
         const session = new TimestampSession(minimalPdf(), {
             enableLTV: false,
-            prepareOptions: { signatureSize: 4096 },
+            signatureSize: 4096,
         });
-        const request = await session.createTimestampRequest({
+        const request = (await session.createTimestampRequest({
             hashAlgorithm: "SHA-256",
             requestCertificate: true,
-        });
+        })).request;
         const token = await createRFC3161TokenFixtureFromRequest(request, {
             form: "raw",
             signerValidityDates: {

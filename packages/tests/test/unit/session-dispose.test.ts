@@ -50,7 +50,7 @@ describe("TimestampSession dispose() semantics", () => {
         const pdf = await PDFDocument.create();
         pdf.addPage([100, 100]);
         const session = new TimestampSession(await pdf.save(), { enableLTV: false });
-        const request = await session.createTimestampRequest();
+        const request = (await session.createTimestampRequest()).request;
         const fixture = await createRFC3161TokenFixtureFromRequest(request);
         session.dispose();
 

@@ -19,9 +19,9 @@ beforeAll(async () => {
     document.addPage();
     const session = new TimestampSession(await document.save({ useObjectStreams: false }), {
         enableLTV: false,
-        prepareOptions: { reason: "Original" },
+        reason: "Original",
     });
-    const request = await session.createTimestampRequest();
+    const request = (await session.createTimestampRequest()).request;
     const { response } = await createRFC3161TokenFixtureFromRequest(request, { form: "response" });
     signed = await session.embedTimestampToken(response);
 

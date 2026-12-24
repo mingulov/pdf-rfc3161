@@ -5,6 +5,7 @@ import {
     sendTimestampRequest,
     timestampPdfMultiple,
     verifyTimestamp,
+    type Bytes,
     type ExtractedTimestamp,
     type TSAConfig,
     type TimestampRequestOptions,
@@ -39,12 +40,12 @@ async function typecheckMigrationExamples(
     const responseBytes = await sendTimestampRequest(request, tsa);
 
     const session = new TimestampSession(pdf, { hashAlgorithm: "SHA-256" });
-    const sessionRequest = await session.createTimestampRequest();
+    const sessionRequest = (await session.createTimestampRequest()).request;
     const sessionResponse = await sendTimestampRequest(sessionRequest, tsa);
     const timestampedPdf = await session.embedTimestampToken(sessionResponse);
-    expectTypeOf(nonce).toEqualTypeOf<Uint8Array>();
-    expectTypeOf(responseBytes).toEqualTypeOf<Uint8Array>();
-    expectTypeOf(timestampedPdf).toEqualTypeOf<Uint8Array>();
+    expectTypeOf(nonce).toEqualTypeOf<Bytes>();
+    expectTypeOf(responseBytes).toEqualTypeOf<Bytes>();
+    expectTypeOf(timestampedPdf).toEqualTypeOf<Bytes>();
 
     const verificationOptions = {
         requireTimestampingEKU: false,

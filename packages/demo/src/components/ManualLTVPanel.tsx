@@ -86,7 +86,7 @@ export function ManualLTVPanel() {
                 hashAlgorithm: "SHA-256",
             });
             sessionRef.current = session;
-            const req = await session.createTimestampRequest();
+            const { request: req } = await session.createTimestampRequest();
             setTsq(req);
             setStep(2);
         } catch (err) {

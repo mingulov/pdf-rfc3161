@@ -218,9 +218,7 @@ export class SimpleTrustStore implements TrustStore {
             return;
         }
         const file =
-            typeof cert === "string"
-                ? new TextEncoder().encode(cert)
-                : toBytes(cert, "cert");
+            typeof cert === "string" ? new TextEncoder().encode(cert) : toBytes(cert, "cert");
         const found = readCertificateFile(file);
         const parsed = found.flatMap(({ bytes }) => parseTrustStoreCertificate(bytes) ?? []);
         const expected = Math.max(1, found.length, countPemCertificates(file));

@@ -31,6 +31,7 @@ import { formatDiagnosticUrl } from "./utils/url.js";
 import { TimestampSession } from "./session.js";
 
 import {
+    type Bytes,
     type TimestampOptions,
     type TimestampResult,
     type TimestampInfo,
@@ -54,7 +55,7 @@ function capError(size: number): PlaceholderTooSmallError {
 type LTVMaterial = NonNullable<TimestampResult["ltvData"]>;
 
 interface SignedRevision {
-    pdf: Uint8Array;
+    pdf: Bytes;
     token: Uint8Array;
     timestamp: TimestampInfo;
     /** Reservation that held the token; 0 is the session default. */
@@ -193,13 +194,14 @@ async function appendTimestamp(options: SigningOptions): Promise<SignedRevision>
     let currentSignatureSize = signatureSize ?? 0; // 0 will use default in Session
     const MAX_RETRIES = 3;
 
-    const startSession = async (): Promise<{ session: TimestampSession; request: Uint8Array }> => {
+    const startSession = async (): Promise<{ session: TimestampSession; request: Bytes }> => {
         const session = new TimestampSession(pdf, {
+            ...options,
+            signatureSize: currentSignatureSize,
             enableLTV: false, // The callers own the DSS and its place in the file
-            prepareOptions: { ...options, signatureSize: currentSignatureSize },
             hashAlgorithm: tsa.hashAlgorithm,
         });
-        const request = await session.createTimestampRequest({
+        const { request } = await session.createTimestampRequest({
             hashAlgorithm: tsa.hashAlgorithm,
             ...(tsa.policy !== undefined && { policy: tsa.policy }),
             requestCertificate: true,
@@ -303,7 +305,7 @@ async function startSigning(options: SigningOptions, measures = false): Promise<
 }
 
 /** Appends the LTV data behind the timestamp, so another timestamp has to follow. */
-async function appendLTVData({ options, signed, ltvData }: OpenSigning): Promise<Uint8Array> {
+async function appendLTVData({ options, signed, ltvData }: OpenSigning): Promise<Bytes> {
     const { ignoreEncryption } = options;
     const pdf = await addDSS(signed.pdf, ltvData, { ignoreEncryption });
     // Both are the start of the new PDF, so the old one can be freed.
@@ -516,7 +518,7 @@ export async function timestampPdfMultiple(
         "pdf" | "tsa" | "fallbackTsas"
     >
 ): Promise<{
-    pdf: Uint8Array;
+    pdf: Bytes;
     timestamps: TimestampInfo[];
     ltvData?: TimestampResult["ltvData"][];
     /** LTV diagnostics of all TSAs in order; absent when there are none. */

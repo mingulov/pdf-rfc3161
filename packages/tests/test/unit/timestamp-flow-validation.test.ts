@@ -43,11 +43,13 @@ describe("TimestampSession pre-embed validation gate", () => {
     it("embeds fully validated one-argument raw and full tokens exactly once and byte-for-byte", async () => {
         for (const form of ["raw", "response"] as const) {
             const session = await createSession();
-            const request = await session.createTimestampRequest({
-                hashAlgorithm: "SHA-384",
-                policy: "1.2.3.4.5",
-                requestCertificate: true,
-            });
+            const request = (
+                await session.createTimestampRequest({
+                    hashAlgorithm: "SHA-384",
+                    policy: "1.2.3.4.5",
+                    requestCertificate: true,
+                })
+            ).request;
             const token = await createRFC3161TokenFixtureFromRequest(request, {
                 form,
                 status: TSAStatus.GRANTED_WITH_MODS,
@@ -291,10 +293,12 @@ describe("TimestampSession pre-embed validation gate", () => {
 
         for (const vector of vectors) {
             const session = await createSession();
-            const request = await session.createTimestampRequest({
-                policy: "1.2.3.4.5",
-                requestCertificate: vector.requestCertificate,
-            });
+            const request = (
+                await session.createTimestampRequest({
+                    policy: "1.2.3.4.5",
+                    requestCertificate: vector.requestCertificate,
+                })
+            ).request;
             const token = await createRFC3161TokenFixtureFromRequest(request, vector.options);
             const input = vector.trailingDer ? new Uint8Array([...token.input, 0]) : token.input;
             const validationOptions =
@@ -314,7 +318,8 @@ describe("TimestampSession pre-embed validation gate", () => {
 
     it("requires an external signer certificate for a certReq=false manual response", async () => {
         const session = await createSession();
-        const request = await session.createTimestampRequest({ requestCertificate: false });
+        const request = (await session.createTimestampRequest({ requestCertificate: false }))
+            .request;
         const token = await createRFC3161TokenFixtureFromRequest(request, {
             form: "response",
             certificates: "none",

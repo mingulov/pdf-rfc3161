@@ -61,7 +61,7 @@ const functions: Record<string, (pdf: Uint8Array | ArrayBuffer) => Promise<unkno
     archiveTimestamp: (pdf) => archiveTimestamp({ pdf, tsa }),
     TimestampSession: async (pdf) => {
         const session = new TimestampSession(pdf);
-        const response = await answer(await session.createTimestampRequest());
+        const response = await answer((await session.createTimestampRequest()).request);
         return session.embedTimestampToken(new Uint8Array(response).buffer);
     },
     extractTimestamps,

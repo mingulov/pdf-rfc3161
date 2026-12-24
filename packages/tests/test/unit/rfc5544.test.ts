@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-deprecated -- old envelopes must stay readable. */
 /**
  * Tests for RFC 5544 TimeStampedData support
  */

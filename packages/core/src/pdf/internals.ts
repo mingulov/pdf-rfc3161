@@ -2,7 +2,7 @@
 // Not part of the public API.
 
 import { PDFArray, PDFDict, PDFRef, PDFStream, type PDFObject } from "pdf-lib-incremental-save";
-import { TimestampError, TimestampErrorCode } from "../types.js";
+import { type Bytes, TimestampError, TimestampErrorCode } from "../types.js";
 
 interface ObjectNumberContext {
     largestObjectNumber: number;
@@ -78,10 +78,7 @@ function readHeaderInteger(bytes: Uint8Array, offset: number): HeaderInteger {
 
     while (isAsciiDigit(bytes[next])) {
         const digit = (bytes[next] ?? 0) - 0x30;
-        if (
-            isSafe &&
-            value > Math.floor((MAX_SUPPORTED_OBJECT_NUMBER - digit) / 10)
-        ) {
+        if (isSafe && value > Math.floor((MAX_SUPPORTED_OBJECT_NUMBER - digit) / 10)) {
             isSafe = false;
         } else if (isSafe) {
             value = value * 10 + digit;
@@ -138,7 +135,9 @@ function scanHeaderSeparators(
 
 function consumeHeaderScanWork(budget: HeaderScanBudget): void {
     if (budget.remaining === 0) {
-        throw objectNumberError("Physical PDF object header compatibility scan work budget exhausted");
+        throw objectNumberError(
+            "Physical PDF object header compatibility scan work budget exhausted"
+        );
     }
     budget.remaining--;
 }
@@ -316,7 +315,7 @@ export function assertIncrementalWriterHeadroom(
  * writer stops right after `%%EOF`; a tool that appends its own update
  * without a line break would then produce `%%EOF900 0 obj`.
  */
-export function concatUpdate(pdfBytes: Uint8Array, update: Uint8Array): Uint8Array {
+export function concatUpdate(pdfBytes: Uint8Array, update: Uint8Array): Bytes {
     const result = new Uint8Array(pdfBytes.length + update.length + 1);
     result.set(pdfBytes, 0);
     result.set(update, pdfBytes.length);
@@ -355,10 +354,7 @@ export function assertPdfNotCutOff(pdfBytes: Uint8Array): void {
     const end = new TextDecoder("latin1").decode(
         pdfBytes.subarray(start, start < 0 ? 0 : start + MAX_STARTXREF_PROBE_BYTES)
     );
-    if (
-        !/^startxref\s{1,20}\d{1,20}\s/.test(end) ||
-        /\d\s{1,20}\d{1,5}\s{1,20}obj/.test(end)
-    ) {
+    if (!/^startxref\s{1,20}\d{1,20}\s/.test(end) || /\d\s{1,20}\d{1,5}\s{1,20}obj/.test(end)) {
         throw new TimestampError(
             TimestampErrorCode.PDF_ERROR,
             "The PDF is cut off or damaged: no cross-reference information follows its last object"

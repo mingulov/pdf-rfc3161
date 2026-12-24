@@ -39,15 +39,14 @@
         "prepack": "pnpm run build"
     },
     "dependencies": {
-        "asn1js": "^4.1.0",
         "commander": "^15.1.0",
-        "pdf-rfc3161": "workspace:*",
-        "pkijs": "^4.0.1"
+        "pdf-rfc3161": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "^26.6.12",
         "@typescript/native": "npm:typescript@7.1.2",
         "eslint": "^10.17.0",
+        "pkijs": "^4.0.1",
         "tsup": "^9.0.0",
         "tsx": "^4.23.16",
         "typescript": "npm:@typescript/typescript6@6.0.2"

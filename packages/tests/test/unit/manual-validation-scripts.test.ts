@@ -77,9 +77,9 @@ async function createScriptFixturePdfs(directory: string): Promise<{
     const session = new library.TimestampSession(unsignedPdf, {
         enableLTV: false,
         hashAlgorithm: "SHA-256",
-        prepareOptions: { signatureSize: 16384 },
+        signatureSize: 16384,
     });
-    const request = await session.createTimestampRequest();
+    const request = (await session.createTimestampRequest()).request;
     const response = await createRFC3161TokenFixtureFromRequest(request);
     const validPdf = await session.embedTimestampToken(response.response);
     const validPath = join(directory, "valid.pdf");

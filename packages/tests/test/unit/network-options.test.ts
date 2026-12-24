@@ -129,7 +129,7 @@ describe("an own fetch", () => {
             fetch,
         });
         const session = new TimestampSession(pdf);
-        const request = await session.createTimestampRequest();
+        const request = (await session.createTimestampRequest()).request;
         await session.addLTVData(await sendTimestampRequest(request, tsa, { fetch }), { fetch });
 
         expect(requests.filter((url) => url === CRL_URL)).toHaveLength(4);
@@ -345,17 +345,20 @@ describe("one of several TSAs fails", () => {
         expect(await getDSSInfo(result.pdf)).toMatchObject({ crls: 1 });
     });
 
-    it.each([true, false])("sends no request twice to a failing TSA (LTV: %s)", async (enableLTV) => {
-        const { fetch, requests } = network({ [thirdTsa.url]: ["http-503"] });
-        const result = await timestampPdfMultiple({ pdf, tsaList, fetch, enableLTV });
+    it.each([true, false])(
+        "sends no request twice to a failing TSA (LTV: %s)",
+        async (enableLTV) => {
+            const { fetch, requests } = network({ [thirdTsa.url]: ["http-503"] });
+            const result = await timestampPdfMultiple({ pdf, tsaList, fetch, enableLTV });
 
-        expect(result.timestamps).toHaveLength(2);
-        expect(requests.filter((url) => url !== CRL_URL)).toEqual([
-            ...hosts,
-            // The last one that worked seals its LTV data.
-            ...(enableLTV ? [secondTsa.url] : []),
-        ]);
-    });
+            expect(result.timestamps).toHaveLength(2);
+            expect(requests.filter((url) => url !== CRL_URL)).toEqual([
+                ...hosts,
+                // The last one that worked seals its LTV data.
+                ...(enableLTV ? [secondTsa.url] : []),
+            ]);
+        }
+    );
 
     it("keeps all timestamps when the last request of all is refused", async () => {
         const { fetch } = network({ [thirdTsa.url]: [{}, refusal] });

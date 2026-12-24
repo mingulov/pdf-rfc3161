@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-deprecated -- the old prepareOptions still work. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PDFDocument } from "pdf-lib-incremental-save";
 import {
@@ -23,7 +24,7 @@ const tsaList = [tsa, { url: "https://second-timestamp.mock.test", retry: 0 }];
 async function signSession(pdf: Uint8Array, options: TimestampSessionOptions): Promise<Uint8Array> {
     const session = new TimestampSession(pdf, options);
     try {
-        const request = await session.createTimestampRequest();
+        const request = (await session.createTimestampRequest()).request;
         const fixture = await createRFC3161TokenFixtureFromRequest(request);
         return await session.embedTimestampToken(fixture.input);
     } finally {

@@ -38,7 +38,7 @@ function timestamp(fieldName: string) {
         token: Uint8Array.of(0x30, 0x00),
         contentsValueBytes: Uint8Array.of(0x30, 0x00),
         coversWholeDocument: true,
-        verified: true,
+        status: "valid" as const, verified: true,
         byteRange: [0, 1, 2, 3] as [number, number, number, number],
     };
 }
@@ -83,7 +83,7 @@ describe("CLI verify batch routing", () => {
     });
 
     it("exits 1 when only some timestamps verify", async () => {
-        inspection([timestamp("First"), { ...timestamp("Second"), verified: false }]);
+        inspection([timestamp("First"), { ...timestamp("Second"), status: "invalid" as const, verified: false }]);
         const { exit, output } = await verify();
         expect(output).toContain("WARN: 1/2 timestamp(s) verified.");
         expect(exit).toEqual([1]);
@@ -118,7 +118,7 @@ describe("CLI verify batch routing", () => {
                     reason: forged,
                     location: forged,
                     contactInfo: forged,
-                    verified: false,
+                    status: "invalid" as const, verified: false,
                     verificationError: forged,
                 },
             ],

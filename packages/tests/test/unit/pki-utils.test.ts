@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { parseTimestampToken } from "../../../core/src/pki/pki-utils.js";
 import { TimestampError, TimestampErrorCode } from "../../../core/src/types.js";
-import { createRFC3161TokenFixture } from "../fixtures/rfc3161-token.js";
 
 describe("PKI Utils", () => {
     describe("parseTimestampToken", () => {

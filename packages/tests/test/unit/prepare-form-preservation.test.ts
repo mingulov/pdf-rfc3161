@@ -328,7 +328,7 @@ describe("preparePdfForTimestamp form preservation", () => {
         const session = new TimestampSession(await oversizedFieldHierarchyPdf(9_999), {
             enableLTV: false,
         });
-        const request = await session.createTimestampRequest();
+        const request = (await session.createTimestampRequest()).request;
         const { response } = await createRFC3161TokenFixtureFromRequest(request, {
             form: "response",
         });

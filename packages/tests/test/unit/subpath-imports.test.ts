@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-deprecated -- deprecated names must keep working. */
 import { describe, it, expect } from "vitest";
 
 // Audit L8: smoke tests that the package's published subpath exports

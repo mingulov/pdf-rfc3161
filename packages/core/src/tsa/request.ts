@@ -2,6 +2,7 @@ import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
 import { HASH_ALGORITHM_TO_OID } from "../constants.js";
 import {
+    type Bytes,
     TimestampError,
     TimestampErrorCode,
     type HashAlgorithm,
@@ -19,9 +20,9 @@ import { assertHashAlgorithm } from "./config.js";
  */
 export interface TimestampRequest {
     /** The DER-encoded TimeStampReq, ready to send to the TSA */
-    request: Uint8Array;
+    request: Bytes;
     /** The 8-byte random nonce embedded in the request */
-    nonce: Uint8Array;
+    nonce: Bytes;
 }
 
 /**

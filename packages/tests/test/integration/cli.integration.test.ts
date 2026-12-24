@@ -589,7 +589,7 @@ describe.concurrent("CLI Integration Tests", () => {
         it("`verify --trust-store /nonexistent.pem` surfaces a file error", async () => {
             const { inputPdf } = createTestFiles();
             // Behavioural smoke: the flag is wired through to
-            // loadTrustStoreFromPem and the failure surfaces (not a silent
+            // loadTrustStore and the failure surfaces (not a silent
             // continue with no trust store).
             const result = await runCli([
                 "verify",
@@ -598,8 +598,7 @@ describe.concurrent("CLI Integration Tests", () => {
                 inputPdf,
             ]);
             expect(result.stderr).not.toContain("Unknown option");
-            // Either the file-read error or the no-cert-found error is acceptable
-            // here -- both prove the flag reached loadTrustStoreFromPem.
+            expect(result.stderr).toContain("Cannot use /nonexistent-trust-store.pem as trust store");
             expect(result.code).toBe(1);
         });
     });

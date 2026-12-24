@@ -121,7 +121,7 @@ describe("memory shared with the caller", () => {
         callerPdf.fill(0);
 
         session.setSignatureSize(12_000);
-        const request = await session.createTimestampRequest();
+        const request = (await session.createTimestampRequest()).request;
         const { response } = await createRFC3161TokenFixtureFromRequest(request, {
             form: "response",
         });

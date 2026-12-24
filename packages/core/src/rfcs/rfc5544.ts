@@ -11,6 +11,7 @@
  * - Legal document timestamping
  */
 
+/* eslint-disable @typescript-eslint/no-deprecated -- the deprecated functions use each other. */
 import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
 import { TimestampError, TimestampErrorCode } from "../types.js";
@@ -77,6 +78,9 @@ export interface ParsedTimeStampedData {
  *     mediaType: "application/pdf",
  * });
  * ```
+ *
+ * @deprecated No other tool reads this encoding of RFC 5544. To keep a timestamp
+ * with its data, store the token next to the file.
  */
 export function createTimeStampedData(
     timestampTokens: Uint8Array | Uint8Array[],
@@ -127,6 +131,9 @@ export function createTimeStampedData(
  * @param envelope - Existing TimeStampedData envelope
  * @param newTokens - Additional timestamp tokens to add
  * @returns Updated TimeStampedData envelope
+ *
+ * @deprecated No other tool reads this encoding of RFC 5544. To keep a timestamp
+ * with its data, store the token next to the file.
  */
 export function addTimestampsToEnvelope(envelope: Uint8Array, newTokens: Uint8Array[]): Uint8Array {
     const parsed = parseTimeStampedData(envelope);
@@ -160,6 +167,9 @@ export function addTimestampsToEnvelope(envelope: Uint8Array, newTokens: Uint8Ar
  * const parsed = parseTimeStampedData(envelopeBytes);
  * console.log(parsed.metaData?.fileName, parsed.timestampTokens.length);
  * ```
+ *
+ * @deprecated No other tool reads this encoding of RFC 5544. To keep a timestamp
+ * with its data, store the token next to the file.
  */
 export function parseTimeStampedData(envelope: Uint8Array): ParsedTimeStampedData {
     try {
@@ -280,6 +290,9 @@ export function parseTimeStampedData(envelope: Uint8Array): ParsedTimeStampedDat
  *
  * @param envelope - TimeStampedData envelope
  * @returns Original data if embedded, null otherwise
+ *
+ * @deprecated No other tool reads this encoding of RFC 5544. To keep a timestamp
+ * with its data, store the token next to the file.
  */
 export function extractDataFromEnvelope(envelope: Uint8Array): Uint8Array | null {
     const parsed = parseTimeStampedData(envelope);
@@ -291,6 +304,9 @@ export function extractDataFromEnvelope(envelope: Uint8Array): Uint8Array | null
  *
  * @param envelope - TimeStampedData envelope
  * @returns Array of DER-encoded timestamp tokens
+ *
+ * @deprecated No other tool reads this encoding of RFC 5544. To keep a timestamp
+ * with its data, store the token next to the file.
  */
 export function extractTimestampsFromEnvelope(envelope: Uint8Array): Uint8Array[] {
     const parsed = parseTimeStampedData(envelope);
@@ -305,6 +321,9 @@ export function extractTimestampsFromEnvelope(envelope: Uint8Array): Uint8Array[
  *
  * @param envelope - TimeStampedData envelope to verify
  * @returns True if the envelope can be parsed and contains a token
+ *
+ * @deprecated It checks only that the envelope can be read. It also returns true
+ * when the data was changed after the timestamp.
  */
 export function verifyTimeStampedDataEnvelope(envelope: Uint8Array): boolean {
     try {

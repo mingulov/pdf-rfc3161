@@ -16,11 +16,13 @@ import { formPdf as pdf, TEXT_FIELD as FIELD, type FormPdfOptions } from "../uti
 const FORM = "/AcroForm << /Fields [4 0 R] >>";
 
 async function stamp(input: Uint8Array): Promise<Uint8Array> {
-    const session = new TimestampSession(input, { prepareOptions: { signatureSize: 8192 } });
-    const request = await session.createTimestampRequest({
-        hashAlgorithm: "SHA-256",
-        requestCertificate: true,
-    });
+    const session = new TimestampSession(input, { signatureSize: 8192 });
+    const request = (
+        await session.createTimestampRequest({
+            hashAlgorithm: "SHA-256",
+            requestCertificate: true,
+        })
+    ).request;
     const fixture = await createRFC3161TokenFixtureFromRequest(request, { form: "response" });
     return session.embedTimestampToken(fixture.response);
 }

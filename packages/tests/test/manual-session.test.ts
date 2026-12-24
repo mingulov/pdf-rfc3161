@@ -21,13 +21,11 @@ describe("TimestampSession Regression Tests", () => {
 
         const session = new TimestampSession(pdfBytes, {
             enableLTV: false,
-            prepareOptions: {
-                signatureSize: 0, // Default
-            },
+            signatureSize: 0, // Default,
             hashAlgorithm: "SHA-256",
         });
 
-        const tsq = await session.createTimestampRequest();
+        const tsq = (await session.createTimestampRequest()).request;
         expect(tsq).toBeDefined();
 
         const response = await createRFC3161TokenFixtureFromRequest(tsq);
@@ -40,11 +38,11 @@ describe("TimestampSession Regression Tests", () => {
     it("appends DSS data on request once a valid response passes the mandatory gate", async () => {
         const session = new TimestampSession(pdfBytes, {
             enableLTV: true,
-            prepareOptions: { signatureSize: 0 },
+            signatureSize: 0,
             hashAlgorithm: "SHA-256",
         });
 
-        const request = await session.createTimestampRequest();
+        const request = (await session.createTimestampRequest()).request;
         const response = await createRFC3161TokenFixtureFromRequest(request);
         const pdf = await session.embedTimestampToken(response.response);
 

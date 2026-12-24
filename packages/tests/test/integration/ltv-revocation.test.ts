@@ -64,7 +64,7 @@ describe("LTV revocation logic with a live TSA", () => {
         async () => {
             const ocsp = createOcspResponseCandidate("good");
             vi.mocked(ocspUtils.getOCSPURI).mockReturnValue("http://ocsp.example.com");
-            vi.mocked(ocspClient.fetchOCSPResponse).mockResolvedValue(ocsp);
+            vi.mocked(ocspClient.fetchOCSPResponse).mockResolvedValue(new Uint8Array(ocsp));
             vi.mocked(crlClient.fetchCRL).mockResolvedValue(new Uint8Array([]));
 
             const result = await timestampPdf({
@@ -88,7 +88,7 @@ describe("LTV revocation logic with a live TSA", () => {
                 "http://crl.example.com",
             ]);
             vi.mocked(ocspClient.fetchOCSPResponse).mockRejectedValue(new Error("Network Error"));
-            vi.mocked(crlClient.fetchCRL).mockResolvedValue(crl);
+            vi.mocked(crlClient.fetchCRL).mockResolvedValue(new Uint8Array(crl));
 
             const result = await timestampPdf({
                 pdf: pdfBytes,
@@ -110,7 +110,7 @@ describe("LTV revocation logic with a live TSA", () => {
             vi.mocked(crlUtils.getCRLDistributionPoints).mockReturnValue([
                 "http://crl.example.com",
             ]);
-            vi.mocked(crlClient.fetchCRL).mockResolvedValue(crl);
+            vi.mocked(crlClient.fetchCRL).mockResolvedValue(new Uint8Array(crl));
 
             const result = await timestampPdf({
                 pdf: pdfBytes,

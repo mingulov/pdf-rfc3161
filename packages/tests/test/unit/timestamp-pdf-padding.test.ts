@@ -52,12 +52,14 @@ describe("PDF /Contents timestamp padding", () => {
     it("embeds and extracts a canonical primitive token through the Session gate", async () => {
         const session = new TimestampSession(minimalPdf(), {
             enableLTV: false,
-            prepareOptions: { signatureSize: 4096 },
+            signatureSize: 4096,
         });
-        const request = await session.createTimestampRequest({
-            hashAlgorithm: "SHA-256",
-            requestCertificate: true,
-        });
+        const request = (
+            await session.createTimestampRequest({
+                hashAlgorithm: "SHA-256",
+                requestCertificate: true,
+            })
+        ).request;
         const fixture = await createRFC3161TokenFixtureFromRequest(request, {
             form: "raw",
             eContentEncoding: "primitive",
