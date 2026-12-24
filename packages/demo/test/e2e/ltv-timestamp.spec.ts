@@ -16,29 +16,22 @@ async function fetchTsr(tsaUrl: string, tsqPath: string): Promise<Buffer> {
     return await response.body();
 }
 
-// Helper to fetch OCSP
-async function fetchOcsp(url: string, reqPath: string): Promise<Buffer> {
-    const reqData = fs.readFileSync(reqPath);
+/** Performs the "curl" action of one row: an OCSP request, or a plain download. */
+async function fetchNeededFile(url: string, requestPath?: string): Promise<Buffer> {
     const context = await request.newContext();
-    const response = await context.post(url, {
-        headers: { 'Content-Type': 'application/ocsp-request' },
-        data: reqData
-    });
-    // OCSP might fail or return success. If fail, we still return buffer?
-    // Usually status 200.
-    return await response.body();
-
-}
-
-// Helper to fetch CRL/Cert
-async function fetchUrl(url: string): Promise<Buffer> {
-    const context = await request.newContext();
-    const response = await context.get(url);
-    return await response.body();
+    const response =
+        requestPath === undefined
+            ? await context.get(url)
+            : await context.post(url, {
+                  headers: { 'Content-Type': 'application/ocsp-request' },
+                  data: fs.readFileSync(requestPath),
+              });
+    expect(response.status()).toBe(200);
+    return response.body();
 }
 
 test.describe('Add Timestamp with LTV - Manual Flow', () => {
-    test('should perform full manual LTV workflow with AI Moda', async ({ page }) => {
+    test('should perform full manual LTV workflow with DigiCert', async ({ page }, testInfo) => {
         // Increase timeout for this long test
         test.setTimeout(60000);
 
@@ -55,94 +48,54 @@ test.describe('Add Timestamp with LTV - Manual Flow', () => {
         await page.locator('select').selectOption(digicertUrl);
         await page.getByTestId('btn-generate-tsq').click();
 
-        // Step 2: Download TSQ
-        const downloadPromise = page.waitForEvent('download');
-        await page.getByTestId('btn-download-tsq').click();
-        const download = await downloadPromise;
-        const tsqPath = path.resolve('test-results', 'ltv-manual.tsq');
-        await download.saveAs(tsqPath);
+        /** Downloads a request, sends it to the TSA and uploads the response. */
+        const answerRequest = async (step: string) => {
+            const panel = page.getByTestId(step);
+            await expect(panel).toBeVisible({ timeout: 15000 });
+            const downloadPromise = page.waitForEvent('download');
+            await panel.getByTestId('btn-download-tsq').click();
+            const tsqPath = testInfo.outputPath(`${step}.tsq`);
+            await (await downloadPromise).saveAs(tsqPath);
+            const tsrPath = testInfo.outputPath(`${step}.tsr`);
+            fs.writeFileSync(tsrPath, await fetchTsr(digicertUrl, tsqPath));
+            await panel.locator('input[type="file"]').setInputFiles(tsrPath);
+        };
+        await answerRequest('ltv-step-2');
 
-        // Simulate Fetch TSR
-        const tsrBuffer = await fetchTsr(digicertUrl, tsqPath);
-        const tsrPath = path.resolve('test-results', 'ltv-manual.tsr');
-        fs.writeFileSync(tsrPath, tsrBuffer);
-
-        // Click "Analyze" (Step 3) - Wait, in manual flow we upload TSR first.
-        // "Step 2: Get Timestamp Response" -> "C. Upload Response (.tsr)"
-        // There is a FileDrop in section C.
-        // It's inside data-testid="upload-response-section"
-        const dropZone = page.getByTestId('upload-response-section');
-        await dropZone.locator('input[type="file"]').setInputFiles(tsrPath);
-
-        // Step 3&4 should appear: "Fetch & Upload Validation Data"
-        await expect(page.getByTestId('ltv-step-4')).toBeVisible({ timeout: 15000 });
-
-        // Iterate over commands to fetch validation data
-        // We look for .cmd-item
-        const commandItems = page.locator('.cmd-item');
-        const count = await commandItems.count();
-        const fetchedFiles: string[] = [];
-
-        for (let i = 0; i < count; ++i) {
-            const item = commandItems.nth(i);
-            const typeText = await item.locator('.badge').innerText();
-            const url = await item.locator('.text-xs.gray').innerText();
-
-            if (typeText === 'OCSP') {
-                // Download request if button exists
-                const btn = item.getByRole('button', { name: /Download/ });
-                if (await btn.count() > 0) {
-                    const dlPromise = page.waitForEvent('download');
-                    await btn.click();
-                    const dl = await dlPromise;
-                    const reqPath = path.resolve('test-results', `ocsp_req_${i}.der`);
-                    await dl.saveAs(reqPath);
-
-                    // Fetch OCSP
-                    try {
-                        const ocspResp = await fetchOcsp(url, reqPath);
-                        const respPath = path.resolve('test-results', `ocsp_resp_${i}.der`);
-                        fs.writeFileSync(respPath, ocspResp);
-                        fetchedFiles.push(respPath);
-                    } catch (e) {
-                        console.warn(`Failed to fetch OCSP from ${url}`, e);
-                    }
-                }
-            } else if (typeText === 'CRL' || typeText === 'CERT') {
-                try {
-                    const data = await fetchUrl(url);
-                    const fname = typeText === 'CRL' ? `crl_${i}.crl` : `cert_${i}.cer`;
-                    const fpath = path.resolve('test-results', fname);
-                    fs.writeFileSync(fpath, data);
-                    fetchedFiles.push(fpath);
-                } catch (e) {
-                    console.warn(`Failed to fetch ${typeText} from ${url}`, e);
-                }
+        // Upload files until none is missing. An OCSP response makes the CRL of the
+        // same certificate needless, and an issuer can need files of its own.
+        await expect(page.getByTestId('ltv-step-3')).toBeVisible({ timeout: 15000 });
+        const missing = page.getByTestId('needed-file').filter({ hasNotText: 'Uploaded' });
+        for (let count = 0; (await missing.count()) > 0; count += 1) {
+            expect(count).toBeLessThan(10);
+            const row = missing.first();
+            const url = await row.locator('.gray').innerText();
+            const button = row.getByRole('button', { name: /Download/ });
+            let requestPath: string | undefined;
+            if ((await button.count()) > 0) {
+                const downloadPromise = page.waitForEvent('download');
+                await button.click();
+                requestPath = testInfo.outputPath(`request-${count}.der`);
+                await (await downloadPromise).saveAs(requestPath);
             }
+            const filePath = testInfo.outputPath(`file-${count}.der`);
+            fs.writeFileSync(filePath, await fetchNeededFile(url, requestPath));
+            await row.locator('input[type="file"]').setInputFiles(filePath);
+            await expect(page.getByTestId('btn-add-ltv')).toBeVisible();
         }
-
-        // Upload fetched files
-        if (fetchedFiles.length > 0) {
-            // "Upload Fetched Files" section
-            // input[type="file"] multiple inside .upload-section
-            const uploadInput = page.locator('.upload-section input[type="file"]');
-            await uploadInput.setInputFiles(fetchedFiles);
-
-            // Allow some time for processing
-            await page.waitForTimeout(1000);
-        }
-
-        // Finalize
-        await page.getByTestId('btn-finalize-ltv').click();
+        await page.getByTestId('btn-add-ltv').click();
+        await answerRequest('ltv-step-4');
 
         // Verify success
         await expect(page.getByTestId('ltv-success-message')).toBeVisible({ timeout: 30000 });
+
+        await expect(page.getByTestId('ltv-gaps')).toHaveCount(0);
 
         // Download result
         const finalDlPromise = page.waitForEvent('download');
         await page.getByTestId('btn-download-final-ltv').click();
         const finalDl = await finalDlPromise;
-        const finalPath = path.resolve('test-results', 'timestamped-ltv-manual.pdf');
+        const finalPath = testInfo.outputPath('timestamped-ltv-manual.pdf');
         await finalDl.saveAs(finalPath);
         expect(fs.existsSync(finalPath)).toBeTruthy();
     });

@@ -1,520 +1,405 @@
-import { useState, useRef } from "react";
+import { useState } from "react";
 import {
-    TimestampSession,
     KNOWN_TSA_URLS,
     parseTimestampResponse,
+    sendTimestampRequest,
+    TimestampSession,
+    type LTVSettings,
 } from "pdf-rfc3161";
-import {
-    getOCSPURI,
-    createOCSPRequest,
-    getCRLDistributionPoints,
-    getCaIssuers,
-    addDSS,
-} from "pdf-rfc3161/internals";
+import { completeLTVData, extractLTVData } from "pdf-rfc3161/internals";
 import * as pkijs from "pkijs";
-import * as asn1js from "asn1js";
 import FileDrop from "./FileDrop";
-import {
-    Download,
-    AlertCircle,
-    CheckCircle,
-    Loader2,
-    ArrowRight,
-    Upload,
-    PenTool,
-} from "lucide-react";
-import { downloadBlob, generateCurlCommand } from "../utils";
+import PasswordPrompt from "./PasswordPrompt";
+import TsaSelect from "./TsaSelect";
+import { Download, AlertCircle, CheckCircle, Loader2, ArrowRight, PenTool } from "lucide-react";
+import { downloadBlob, generateCurlCommand, messageOf, needsPassword } from "../utils";
 
-interface ValidationCommand {
-    type: "OCSP" | "CRL" | "CERT";
+/** A file that belongs into the LTV data, and where a server has it. */
+interface NeededFile {
+    /** Stays the same when the data is looked through again. */
+    key: string;
+    kind: "Issuer certificate" | "OCSP response" | "CRL";
     url: string;
-    command: string;
-    filename: string;
-    requestFilename?: string;
-    requestBytes?: Uint8Array;
+    /** For OCSP only. */
+    request?: Uint8Array;
 }
 
+type Files = ReadonlyMap<string, Uint8Array>;
+
+/**
+ * Stands in for the downloads of the library: it takes the uploaded files, and
+ * notes every file that the library asks for.
+ */
+function uploadedFiles(files: Files, needed: NeededFile[] = []): LTVSettings {
+    const take = async (file: NeededFile): Promise<Uint8Array> => {
+        needed.push(file);
+        const bytes = files.get(file.key);
+        if (bytes === undefined) throw new Error("not uploaded");
+        return bytes;
+    };
+    return {
+        fetchers: {
+            certFetcher: (url) => take({ key: `certificate ${url}`, kind: "Issuer certificate", url }),
+            crlFetcher: (url) => take({ key: `crl ${url}`, kind: "CRL", url }),
+            ocspFetcher: (url, request) => {
+                // One server answers for many certificates, and each request has a new nonce.
+                const [asked] = pkijs.OCSPRequest.fromBER(request.slice()).tbsRequest.requestList;
+                const serial = asked.reqCert.serialNumber.valueBlock.toString();
+                return take({ key: `ocsp ${url} ${serial}`, kind: "OCSP response", url, request });
+            },
+        },
+    };
+}
+
+/** What the certificates in a response need. An uploaded issuer can add more. */
+async function findNeededFiles(response: Uint8Array, files: Files): Promise<NeededFile[]> {
+    const { token } = parseTimestampResponse(response);
+    if (!token) throw new Error("The TSA did not send a timestamp");
+    const needed: NeededFile[] = [];
+    await completeLTVData(extractLTVData(token), uploadedFiles(files, needed));
+    return needed;
+}
+
+const STEPS = ["Request", "Certificates", "LTV Data", "Timestamp"];
+
+/**
+ * A timestamp with LTV data without any request from the browser. The data has
+ * to be in the PDF before the timestamp: Adobe Acrobat shows a timestamp as
+ * invalid if anything follows it. Only a response tells the certificates, so this
+ * takes two requests to the TSA.
+ */
 export function ManualLTVPanel() {
-    // Workflow State
     const [step, setStep] = useState(1);
     const [loading, setLoading] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const [error, setError] = useState<unknown>(null);
 
-    // Data State
     const [file, setFile] = useState<File | null>(null);
     const [tsaUrl, setTsaUrl] = useState<string>(KNOWN_TSA_URLS.AIMODA);
-    const [tsq, setTsq] = useState<Uint8Array | null>(null);
-    const sessionRef = useRef<TimestampSession | null>(null);
-    const [tsr, setTsr] = useState<Uint8Array | null>(null);
-    const [uploadedValidationData, setUploadedValidationData] = useState<{
-        crls: Uint8Array[];
-        ocspResponses: Uint8Array[];
-        certificates: Uint8Array[];
-    }>({ crls: [], ocspResponses: [], certificates: [] });
-    const [validationCommands, setValidationCommands] = useState<ValidationCommand[]>([]);
-
-    // Result State
+    const [session, setSession] = useState<TimestampSession | null>(null);
+    const [request, setRequest] = useState<Uint8Array>(new Uint8Array());
+    const [firstResponse, setFirstResponse] = useState<Uint8Array>(new Uint8Array());
+    const [files, setFiles] = useState<Files>(new Map());
+    const [neededFiles, setNeededFiles] = useState<NeededFile[]>([]);
+    const [gaps, setGaps] = useState<readonly string[]>([]);
     const [resultPdf, setResultPdf] = useState<{ blob: Blob; name: string } | null>(null);
 
     const reset = () => {
         setStep(1);
         setFile(null);
         setError(null);
-        setTsq(null);
-        setTsr(null);
-        setUploadedValidationData({ crls: [], ocspResponses: [], certificates: [] });
-        setValidationCommands([]);
+        setFiles(new Map());
+        setNeededFiles([]);
+        setGaps([]);
         setResultPdf(null);
-        sessionRef.current = null;
+        setSession(null);
     };
 
-    const handleFileSelect = (f: File) => {
-        setFile(f);
-        setStep(1);
-    };
-
-    // STEP 1: Generate TSQ
-    const handleGenerateTsq = async () => {
-        if (!file) return;
+    const run = async (work: () => Promise<void>) => {
         setLoading(true);
         setError(null);
         try {
-            const buffer = await file.arrayBuffer();
-            const pdfBytes = new Uint8Array(buffer);
-            const session = new TimestampSession(pdfBytes, {
-                enableLTV: false, // We will add DSS manually in the final step
-                hashAlgorithm: "SHA-256",
-            });
-            sessionRef.current = session;
-            const { request: req } = await session.createTimestampRequest();
-            setTsq(req);
+            await work();
+        } catch (caught) {
+            setError(caught);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const start = (password?: string) =>
+        run(async () => {
+            if (!file) return;
+            const newSession = new TimestampSession(await file.arrayBuffer(), { password });
+            const { request: first } = await newSession.createTimestampRequest();
+            setSession(newSession);
+            setRequest(first);
             setStep(2);
-        } catch (err) {
-            setError("Failed to generate TSQ: " + err);
-        } finally {
-            setLoading(false);
-        }
+        });
+
+    const readCertificates = async (response: Uint8Array) => {
+        setNeededFiles(await findNeededFiles(response, files));
+        setFirstResponse(response);
+        setStep(3);
     };
 
-    // STEP 2: Handle TSR Upload
-    const handleTsrUpload = async (tsrBytes: Uint8Array) => {
-        setLoading(true);
-        setError(null);
-        try {
-            const parsed = parseTimestampResponse(tsrBytes);
-            if (!parsed.token) throw new Error("Invalid TSR: no token found");
-            setTsr(tsrBytes);
+    const upload = (key: string, selected: File) =>
+        run(async () => {
+            const bytes = new Uint8Array(await selected.arrayBuffer());
+            const uploaded = new Map(files).set(key, bytes);
+            setFiles(uploaded);
+            setNeededFiles(await findNeededFiles(firstResponse, uploaded));
+        });
 
-            // Extract certificates to determine validation sources
-            const asn1 = asn1js.fromBER(parsed.token.slice().buffer);
-            const contentInfo = new pkijs.ContentInfo({ schema: asn1.result });
-            const signedData = new pkijs.SignedData({ schema: contentInfo.content });
-
-            const commands: ValidationCommand[] = [];
-
-            if (signedData.certificates && signedData.certificates.length > 0) {
-                // Focus on the first cert (signer) for simplicity in demo
-                const cert = signedData.certificates[0];
-                if (cert instanceof pkijs.Certificate) {
-                    // 1. OCSP
-                    const ocspUrl = getOCSPURI(cert);
-                    const issuer =
-                        signedData.certificates.length > 1 ? signedData.certificates[1] : null;
-                    if (ocspUrl && issuer instanceof pkijs.Certificate) {
-                        const ocspReq = await createOCSPRequest(cert, issuer);
-                        commands.push({
-                            type: "OCSP",
-                            url: ocspUrl,
-                            command: generateCurlCommand(
-                                ocspUrl, "ocsp_resp.der", "ocsp_req.der",
-                                "application/ocsp-request"
-                            ),
-                            filename: "ocsp_resp.der",
-                            requestFilename: "ocsp_req.der",
-                            requestBytes: new Uint8Array(ocspReq),
-                        });
-                    }
-
-                    // 2. CRL
-                    const crlUrls = getCRLDistributionPoints(cert);
-                    for (const url of crlUrls) {
-                        commands.push({
-                            type: "CRL",
-                            url: url,
-                            command: generateCurlCommand(url, "crl.der"),
-                            filename: "crl.der",
-                        });
-                    }
-
-                    // 3. AIA (Certs)
-                    const aiaUrls = getCaIssuers(cert);
-                    for (const url of aiaUrls) {
-                        commands.push({
-                            type: "CERT",
-                            url: url,
-                            command: generateCurlCommand(url, "extra_cert.der"),
-                            filename: "extra_cert.der",
-                        });
-                    }
-                }
-            }
-
-            setValidationCommands(commands);
+    const addLtvData = () =>
+        run(async () => {
+            if (!session) return;
+            await session.addLTVData(firstResponse, uploadedFiles(files));
+            // The PDF has changed, so it needs a new request.
+            const { request: second } = await session.createTimestampRequest();
+            setRequest(second);
             setStep(4);
-        } catch (err) {
-            setError("Failed to process TSR: " + err);
-        } finally {
-            setLoading(false);
-        }
-    };
+        });
 
-    // STEP 5: Finalize
-    const handleFinalize = async () => {
-        if (!sessionRef.current || !tsr) return;
-        setLoading(true);
-        setError(null);
-        try {
-            // First embed the timestamp token
-            const pdfWithTimestamp = await sessionRef.current.embedTimestampToken(tsr);
-
-            // Then manually add DSS with all gathered data
-            const finalPdf = await addDSS(pdfWithTimestamp, {
-                certificates: uploadedValidationData.certificates,
-                crls: uploadedValidationData.crls,
-                ocspResponses: uploadedValidationData.ocspResponses,
-            });
-
-            const blob = new Blob([finalPdf.buffer as ArrayBuffer], { type: "application/pdf" });
-            setResultPdf({ blob, name: (file?.name || "signed.pdf").replace(".pdf", "_ltv.pdf") });
-        } catch (err) {
-            setError("Finalization failed: " + err);
-        } finally {
-            setLoading(false);
-        }
+    const embed = async (response: Uint8Array) => {
+        if (!session || !file) return;
+        const pdf = await session.embedTimestampToken(response);
+        setGaps(session.getLTVErrors());
+        setResultPdf({
+            blob: new Blob([pdf], { type: "application/pdf" }),
+            name: file.name.replace(/(\.pdf)?$/i, "_ltv.pdf"),
+        });
     };
 
     if (!file) {
         return (
             <div className="manual-ltv-panel hcenter vcenter py20">
-                <FileDrop onFileSelect={handleFileSelect} data-testid="ltv-pdf-drop" />
+                <FileDrop onFileSelect={setFile} data-testid="ltv-pdf-drop" />
             </div>
         );
     }
 
+    if (resultPdf) {
+        return (
+            <div className="done" data-testid="ltv-success-message">
+                <CheckCircle size={48} className="text-green-600 mb-4" />
+                <h3>{gaps.length > 0 ? "Timestamp Added" : "LTV Timestamp Added Successfully!"}</h3>
+                {gaps.length > 0 && (
+                    <div className="card alt mt4 text-sm text-left" data-testid="ltv-gaps">
+                        <strong className="bold">Missing LTV data:</strong>
+                        <ul>
+                            {gaps.map((gap) => (
+                                <li key={gap}>{gap}</li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+                <div className="mt4 flex gap2 vcenter hcenter">
+                    <button
+                        className="btn"
+                        data-testid="btn-download-final-ltv"
+                        onClick={() => downloadBlob(resultPdf.blob, resultPdf.name)}
+                    >
+                        <Download size={20} /> Download Signed PDF
+                    </button>
+                    <button className="btn sec" onClick={reset}>
+                        Sign Another
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    const send = (then: (response: Uint8Array) => Promise<void>) => () =>
+        run(async () => then(await sendTimestampRequest(request, { url: tsaUrl, retry: 0 })));
+
     return (
         <div className="manual-ltv-panel">
-            {resultPdf && (
-                <div className="done" data-testid="ltv-success-message">
-                    <CheckCircle size={48} className="text-green-600 mb-4" />
-                    <h3>LTV Timestamp Added Successfully!</h3>
-                    <div className="mt4 flex gap2 vcenter hcenter">
-                        <button
-                            className="btn"
-                            data-testid="btn-download-final-ltv"
-                            onClick={() => downloadBlob(resultPdf.blob, resultPdf.name)}
-                        >
-                            <Download size={20} /> Download Signed PDF
-                        </button>
-                        <button className="btn sec" onClick={reset}>
-                            Sign Another
-                        </button>
-                    </div>
+            <h2 className="text-xl font-bold mb4 flex gap2 vcenter">
+                <PenTool className="text-blue-600" /> Manual LTV Timestamping
+            </h2>
+            <div className="subhead mb4">
+                <div className="flex vcenter between w-full">
+                    <span>
+                        <strong className="bold">File:</strong> {file.name}
+                    </span>
+                    <button onClick={reset} className="link">
+                        Change File
+                    </button>
+                </div>
+                <div className="steps-indicator flex gap2 mt2 text-sm gray hcenter">
+                    {STEPS.map((name, index) => (
+                        <span key={name} className={step > index ? "bold blue" : ""}>
+                            {index > 0 && <ArrowRight size={14} />} {index + 1}. {name}
+                        </span>
+                    ))}
+                </div>
+            </div>
+
+            {loading && (
+                <div className="loading" role="status">
+                    <Loader2 className="spin" /> <span>Processing...</span>
                 </div>
             )}
 
-            {!resultPdf && (
-                <>
-                    <h2 className="text-xl font-bold mb4 flex gap2 vcenter">
-                        <PenTool className="text-blue-600" /> Manual LTV Timestamping
-                    </h2>
-                    <div className="subhead mb4">
-                        <div className="flex vcenter between w-full">
-                            <span>
-                                <strong className="bold">File:</strong> {file.name}
-                            </span>
-                            <button onClick={reset} className="link">
-                                Change File
-                            </button>
-                        </div>
-                        <div className="steps-indicator flex gap2 mt2 text-sm gray hcenter">
-                            <span className={step >= 1 ? "bold blue" : ""}>1. Request</span>
-                            <ArrowRight size={14} />
-                            <span className={step >= 2 ? "bold blue" : ""}>2. Fetch</span>
-                            <ArrowRight size={14} />
-                            <span className={step >= 3 ? "bold blue" : ""}>3. Analyze</span>
-                            <ArrowRight size={14} />
-                            <span className={step >= 4 ? "bold blue" : ""}>4. Validation</span>
-                            <ArrowRight size={14} />
-                            <span className={step >= 5 ? "bold blue" : ""}>5. Embed</span>
-                        </div>
-                    </div>
-
-                    {loading && (
-                        <div className="loading" role="status">
-                            <Loader2 className="spin" /> <span>Processing...</span>
-                        </div>
-                    )}
-
-                    {error && (
-                        <div className="error mb4" role="alert">
-                            <AlertCircle size={20} /> <span>{error}</span>
-                        </div>
-                    )}
-
-                    {!loading && step === 1 && (
-                        <div data-testid="ltv-step-1">
-                            <h3>Step 1: Generate Request</h3>
-                            <p className="mb2">Select the TSA URL you will use:</p>
-                            <div className="flex flex-col gap2 mb4">
-                                <select
-                                    className="input"
-                                    value={tsaUrl}
-                                    onChange={(e) => setTsaUrl(e.target.value)}
-                                >
-                                    <option value={KNOWN_TSA_URLS.AIMODA}>
-                                        AI Moda (Supports CORS/Automatic)
-                                    </option>
-                                    <option value={KNOWN_TSA_URLS.FREETSA}>
-                                        FreeTSA.org (No CORS/Manual)
-                                    </option>
-                                    <option value={KNOWN_TSA_URLS.DIGICERT}>
-                                        DigiCert (HTTP Only)
-                                    </option>
-                                    <option value="custom">-- Custom URL --</option>
-                                </select>
-                            </div>
-                            <button
-                                onClick={handleGenerateTsq}
-                                className="btn wide"
-                                data-testid="btn-generate-tsq"
-                            >
-                                Generate .tsq File
-                            </button>
-                        </div>
-                    )}
-
-                    {!loading && step === 2 && tsq && (
-                        <div data-testid="ltv-step-2">
-                            <h3>Step 2: Get Timestamp Response</h3>
-
-                            <div className="section mb4">
-                                <div className="bold mb1">A. Download Request File:</div>
-                                <button
-                                    onClick={() =>
-                                        downloadBlob(
-                                            new Blob([tsq as unknown as BlobPart]),
-                                            "request.tsq"
-                                        )
-                                    }
-                                    className="sec swide"
-                                    data-testid="btn-download-tsq"
-                                >
-                                    <Download size={16} /> Download request.tsq
-                                </button>
-                            </div>
-
-                            <div className="section mb4">
-                                <div className="bold mb1">B. Run Curl Command (sh/bash/zsh):</div>
-                                <div className="code mb2" role="presentation">
-                                    {generateCurlCommand(tsaUrl, "response.tsr", "request.tsq")}
-                                </div>
-                                {(tsaUrl.includes("ai.moda") || tsaUrl.includes("localhost")) && (
-                                    <div className="mt2">
-                                        <button
-                                            className="btn wide"
-                                            data-testid="btn-automatic-fetch"
-                                            onClick={async () => {
-                                                setLoading(true);
-                                                setError(null);
-                                                try {
-                                                    const resp = await fetch(tsaUrl, {
-                                                        method: "POST",
-                                                        headers: {
-                                                            "Content-Type":
-                                                                "application/timestamp-query",
-                                                        },
-                                                        body: tsq! as unknown as BodyInit,
-                                                    });
-                                                    if (!resp.ok)
-                                                        throw new Error(
-                                                            `TSA server returned ${resp.status}`
-                                                        );
-                                                    const bytes = new Uint8Array(
-                                                        await resp.arrayBuffer()
-                                                    );
-                                                    await handleTsrUpload(bytes);
-                                                } catch (err) {
-                                                    setError(
-                                                        "Automatic fetch failed (CORS?): " + err
-                                                    );
-                                                } finally {
-                                                    setLoading(false);
-                                                }
-                                            }}
-                                        >
-                                            Fetch Response Automatically (CORS)
-                                        </button>
-                                    </div>
-                                )}
-                            </div>
-
-                            <div className="section" data-testid="upload-response-section">
-                                <div className="bold mb1">C. Upload Response (.tsr):</div>
-                                <FileDrop
-                                    onFileSelect={async (f) => {
-                                        const buf = await f.arrayBuffer();
-                                        handleTsrUpload(new Uint8Array(buf));
-                                    }}
-                                    accept=".tsr,.der,.bin"
-                                    label="Drop response.tsr here"
-                                />
-                            </div>
-                        </div>
-                    )}
-
-                    {!loading && step === 4 && (
-                        <div data-testid="ltv-step-4">
-                            <h3>Step 3 & 4: Fetch & Upload Validation Data</h3>
-                            <p className="mb4 text-sm">
-                                We analyzed the timestamp. Fetch revocation data if needed.
-                                Commands below are for a POSIX shell (sh/bash/zsh), not PowerShell.
-                            </p>
-
-                            {validationCommands.length === 0 ? (
-                                <div className="info mb4">
-                                    No external validation sources (OCSP/CRL/AIA) found. You can
-                                    proceed to finalize.
-                                </div>
-                            ) : (
-                                <div className="commands-list mb4">
-                                    {validationCommands.map((cmd, idx) => (
-                                        <div
-                                            key={idx}
-                                            className="cmd-item mb3 p2 border rounded bg-slate-50"
-                                        >
-                                            <div className="flex between mb1">
-                                                <strong className="badge">{cmd.type}</strong>
-                                                <span className="text-xs gray">{cmd.url}</span>
-                                            </div>
-                                            <div className="code text-xs break-all mb2">
-                                                {cmd.command}
-                                            </div>
-                                            {cmd.requestBytes && (
-                                                <button
-                                                    onClick={() =>
-                                                        downloadBlob(
-                                                            new Blob([
-                                                                cmd.requestBytes as unknown as BlobPart,
-                                                            ]),
-                                                            cmd.requestFilename!
-                                                        )
-                                                    }
-                                                    className="text-xs link blue"
-                                                >
-                                                    Download {cmd.requestFilename}
-                                                </button>
-                                            )}
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-
-                            <div className="upload-section card alt">
-                                <h4>Upload Fetched Files</h4>
-                                <div className="flex gap2 wrap mb2">
-                                    <label className="btn sec">
-                                        <Upload size={16} /> Select Files
-                                        <input
-                                            type="file"
-                                            multiple
-                                            className="hidden"
-                                            onChange={async (e) => {
-                                                if (e.target.files) {
-                                                    const newCrls: Uint8Array[] = [
-                                                        ...uploadedValidationData.crls,
-                                                    ];
-                                                    const newOcsps: Uint8Array[] = [
-                                                        ...uploadedValidationData.ocspResponses,
-                                                    ];
-                                                    const newCerts: Uint8Array[] = [
-                                                        ...uploadedValidationData.certificates,
-                                                    ];
-
-                                                    for (
-                                                        let i = 0;
-                                                        i < e.target.files.length;
-                                                        i++
-                                                    ) {
-                                                        const f = e.target.files[i];
-                                                        const buf = new Uint8Array(
-                                                            await f.arrayBuffer()
-                                                        );
-                                                        try {
-                                                            const asn1 = asn1js.fromBER(
-                                                                buf.slice().buffer
-                                                            );
-                                                            try {
-                                                                const crl =
-                                                                    new pkijs.CertificateRevocationList(
-                                                                        { schema: asn1.result }
-                                                                    );
-                                                                if (crl.signature) {
-                                                                    newCrls.push(buf);
-                                                                    continue;
-                                                                }
-                                                            } catch {
-                                                                /* ignore */
-                                                            }
-                                                            try {
-                                                                const cert = new pkijs.Certificate({
-                                                                    schema: asn1.result,
-                                                                });
-                                                                if (cert.serialNumber) {
-                                                                    newCerts.push(buf);
-                                                                    continue;
-                                                                }
-                                                            } catch {
-                                                                /* ignore */
-                                                            }
-                                                            newOcsps.push(buf);
-                                                        } catch {
-                                                            /* ignore */
-                                                        }
-                                                    }
-                                                    setUploadedValidationData({
-                                                        crls: newCrls,
-                                                        ocspResponses: newOcsps,
-                                                        certificates: newCerts,
-                                                    });
-                                                }
-                                            }}
-                                        />
-                                    </label>
-                                    <div className="status-counts flex vcenter gap2">
-                                        <span className="badge">
-                                            {uploadedValidationData.crls.length} CRLs
-                                        </span>
-                                        <span className="badge">
-                                            {uploadedValidationData.ocspResponses.length} OCSPs
-                                        </span>
-                                        <span className="badge">
-                                            {uploadedValidationData.certificates.length} Certs
-                                        </span>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <button
-                                onClick={handleFinalize}
-                                className="btn wide mt4"
-                                data-testid="btn-finalize-ltv"
-                            >
-                                Finalize & Sign PDF
-                            </button>
-                        </div>
-                    )}
-                </>
+            {error !== null && (
+                <div className="error mb4" role="alert">
+                    <AlertCircle size={20} /> <span>{messageOf(error)}</span>
+                </div>
             )}
+
+            {!loading && step === 1 && (
+                <div data-testid="ltv-step-1">
+                    <h3>Step 1: Generate Request</h3>
+                    {needsPassword(error) && (
+                        <PasswordPrompt onSubmit={(password) => void start(password)} />
+                    )}
+                    <TsaSelect url={tsaUrl} onChange={setTsaUrl} />
+                    <button
+                        onClick={() => void start()}
+                        className="btn wide"
+                        data-testid="btn-generate-tsq"
+                    >
+                        Generate .tsq File
+                    </button>
+                </div>
+            )}
+
+            {!loading && step === 2 && (
+                <div data-testid="ltv-step-2">
+                    <h3>Step 2: Get the Certificates of the TSA</h3>
+                    <p className="mb4 text-sm">
+                        This first response only tells which certificates the TSA uses.
+                    </p>
+                    <TsaExchange
+                        url={tsaUrl}
+                        request={request}
+                        onSend={send(readCertificates)}
+                        onResponse={(bytes) => void run(() => readCertificates(bytes))}
+                    />
+                </div>
+            )}
+
+            {!loading && step === 3 && (
+                <div data-testid="ltv-step-3">
+                    <h3>Step 3: Add LTV Data</h3>
+                    <p className="mb4 text-sm">
+                        {neededFiles.length === 0
+                            ? "The certificates name no files to download. You can go on."
+                            : "Download these files and upload them here. You can go on without them. " +
+                              "The commands are for a POSIX shell (sh/bash/zsh), not PowerShell."}
+                    </p>
+                    {neededFiles.map((needed, index) => (
+                        <NeededFileRow
+                            key={needed.key}
+                            needed={needed}
+                            number={index + 1}
+                            isUploaded={files.has(needed.key)}
+                            onUpload={(selected) => void upload(needed.key, selected)}
+                        />
+                    ))}
+                    <button
+                        onClick={() => void addLtvData()}
+                        className="btn wide mt4"
+                        data-testid="btn-add-ltv"
+                    >
+                        Add LTV Data to the PDF
+                    </button>
+                </div>
+            )}
+
+            {!loading && step === 4 && (
+                <div data-testid="ltv-step-4">
+                    <h3>Step 4: Get the Timestamp</h3>
+                    <p className="mb4 text-sm">
+                        This second request is for the PDF with the LTV data. Its response is the
+                        timestamp.
+                    </p>
+                    <TsaExchange
+                        url={tsaUrl}
+                        request={request}
+                        onSend={send(embed)}
+                        onResponse={(bytes) => void run(() => embed(bytes))}
+                    />
+                </div>
+            )}
+        </div>
+    );
+}
+
+interface TsaExchangeProps {
+    url: string;
+    request: Uint8Array;
+    onSend: () => Promise<void>;
+    onResponse: (response: Uint8Array) => void;
+}
+
+/** Ways to get a request to the TSA and its response back. */
+function TsaExchange({ url, request, onSend, onResponse }: TsaExchangeProps) {
+    return (
+        <>
+            <div className="section mb4">
+                <div className="bold mb1">A. Download Request File:</div>
+                <button
+                    onClick={() => downloadBlob(new Blob([request.slice()]), "request.tsq")}
+                    className="sec swide"
+                    data-testid="btn-download-tsq"
+                >
+                    <Download size={16} /> Download request.tsq
+                </button>
+            </div>
+
+            <div className="section mb4">
+                <div className="bold mb1">B. Run Curl Command (sh/bash/zsh):</div>
+                <div className="code mb2" role="presentation">
+                    {generateCurlCommand(url, "response.tsr", "request.tsq")}
+                </div>
+                <button
+                    className="btn wide mt2"
+                    data-testid="btn-automatic-fetch"
+                    onClick={() => void onSend()}
+                >
+                    Or Send It From Here (if the TSA allows CORS)
+                </button>
+            </div>
+
+            <div className="section">
+                <div className="bold mb1">C. Upload Response (.tsr):</div>
+                <FileDrop
+                    onFileSelect={async (selected) =>
+                        onResponse(new Uint8Array(await selected.arrayBuffer()))
+                    }
+                    accept=".tsr,.der,.bin"
+                    label="Drop response.tsr here"
+                />
+            </div>
+        </>
+    );
+}
+
+interface NeededFileRowProps {
+    needed: NeededFile;
+    number: number;
+    isUploaded: boolean;
+    onUpload: (file: File) => void;
+}
+
+function NeededFileRow({ needed, number, isUploaded, onUpload }: NeededFileRowProps) {
+    const { kind, url, request } = needed;
+    const requestName = `request-${number}.der`;
+    return (
+        <div className="cmd-item mb3 p2 border rounded bg-slate-50" data-testid="needed-file">
+            <div className="flex between mb1">
+                <strong className="badge">{kind}</strong>
+                <span className="text-xs gray">{url}</span>
+            </div>
+            <div className="code text-xs break-all mb2">
+                {request === undefined
+                    ? generateCurlCommand(url, `file-${number}.der`)
+                    : generateCurlCommand(
+                          url,
+                          `file-${number}.der`,
+                          requestName,
+                          "application/ocsp-request"
+                      )}
+            </div>
+            {request && (
+                <button
+                    onClick={() => downloadBlob(new Blob([request.slice()]), requestName)}
+                    className="text-xs link blue"
+                >
+                    Download {requestName}
+                </button>
+            )}
+            <label className="text-xs">
+                {isUploaded ? "Uploaded. Replace: " : `Upload file-${number}.der: `}
+                <input
+                    type="file"
+                    onChange={(event) => {
+                        const selected = event.target.files?.[0];
+                        if (selected) onUpload(selected);
+                    }}
+                />
+            </label>
         </div>
     );
 }

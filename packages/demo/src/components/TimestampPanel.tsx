@@ -7,8 +7,18 @@ import {
     type ExtractedTimestamp,
 } from "pdf-rfc3161";
 import FileDrop from "./FileDrop";
+import PasswordPrompt from "./PasswordPrompt";
+import TsaSelect from "./TsaSelect";
 import { Download, AlertCircle, Check, Loader2, FileCheck, Code, Copy } from "lucide-react";
-import { describeTimestampError, downloadBlob, base64ToUint8Array, generateCurlCommand, generateFetchConsoleScript, generateFetchConsoleScriptOneLiner } from "../utils";
+import {
+    describeTimestampError,
+    downloadBlob,
+    base64ToUint8Array,
+    generateCurlCommand,
+    generateFetchConsoleScript,
+    generateFetchConsoleScriptOneLiner,
+    needsPassword,
+} from "../utils";
 
 export default function TimestampPanel() {
     const [file, setFile] = useState<File | null>(null);
@@ -19,8 +29,10 @@ export default function TimestampPanel() {
 
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [asksPassword, setAsksPassword] = useState(false);
+    const passwordRef = useRef<string | undefined>(undefined);
 
-    // Manual state - Now cleaner with TimestampSession!
+    // Manual state
     const sessionRef = useRef<TimestampSession | null>(null);
     const [tsq, setTsq] = useState<Uint8Array | null>(null);
     const [step, setStep] = useState(1); // 1: Generate TSQ, 2: Upload TSR
@@ -28,24 +40,31 @@ export default function TimestampPanel() {
     // Result state
     const [resultPdf, setResultPdf] = useState<{ blob: Blob; name: string } | null>(null);
     const [resultTimestamps, setResultTimestamps] = useState<ExtractedTimestamp[]>([]);
+    const [ltvErrors, setLtvErrors] = useState<string[]>([]);
 
     const reset = () => {
         setFile(null);
         setError(null);
         setResultPdf(null);
         setResultTimestamps([]);
+        setLtvErrors([]);
         setTsq(null);
         setStep(1);
         setLoading(false);
-        setStep(1);
-        setLoading(false);
+        setAsksPassword(false);
+        passwordRef.current = undefined;
         sessionRef.current = null;
+    };
+
+    const fail = (caught: unknown) => {
+        setError(describeTimestampError(caught));
+        setAsksPassword(needsPassword(caught));
     };
 
     const handleSuccess = async (pdfBytes: Uint8Array, filename: string) => {
         try {
             const blob = new Blob([pdfBytes as unknown as BlobPart], { type: "application/pdf" });
-            const timestamps = await extractTimestamps(pdfBytes);
+            const timestamps = await extractTimestamps(pdfBytes, { password: passwordRef.current });
             setResultPdf({ blob, name: filename });
             setResultTimestamps(timestamps);
         } catch (e) {
@@ -59,18 +78,15 @@ export default function TimestampPanel() {
         setLoading(true);
         setError(null);
         try {
-            const buffer = await file.arrayBuffer();
-            const pdfBytes = new Uint8Array(buffer);
-
             const result = await timestampPdf({
-                pdf: pdfBytes,
+                pdf: await file.arrayBuffer(),
                 tsa: { url: tsaUrl },
+                password: passwordRef.current,
             });
-
+            setLtvErrors(result.ltvErrors ?? []);
             await handleSuccess(result.pdf, `timestamped-${file.name}`);
-
         } catch (err) {
-            setError(describeTimestampError(err));
+            fail(err);
         } finally {
             setLoading(false);
         }
@@ -82,25 +98,16 @@ export default function TimestampPanel() {
         setLoading(true);
         setError(null);
         try {
-            const buffer = await file.arrayBuffer();
-            const pdfBytes = new Uint8Array(buffer);
-
-            // Helper class simplifies the workflow!
-            // New: Pass configuration to the constructor
-            const session = new TimestampSession(pdfBytes, {
-                enableLTV: false, // Explicitly disable LTV to avoid CORS/Fetch for revocation data
-                signatureSize: 0, // 0 = Auto/Default (16KB for LTV)
-                hashAlgorithm: "SHA-256",
+            // The session contacts nobody: the user carries the request to the TSA.
+            const session = new TimestampSession(await file.arrayBuffer(), {
+                password: passwordRef.current,
             });
+            const { request } = await session.createTimestampRequest();
             sessionRef.current = session;
-
-            // New: createTimestampRequest takes fewer args now
-            const { request: req } = await session.createTimestampRequest();
-
-            setTsq(req);
+            setTsq(request);
             setStep(2);
         } catch (err) {
-            setError(String(err));
+            fail(err);
         } finally {
             setLoading(false);
         }
@@ -111,11 +118,10 @@ export default function TimestampPanel() {
         setLoading(true);
         setError(null);
         try {
-            // Session handles embedding AND LTV (addDSS) automatically
             const finalPdf = await sessionRef.current.embedTimestampToken(tsrBytes);
             await handleSuccess(finalPdf, `timestamped-${file.name}`);
         } catch (err) {
-            setError(String(err));
+            fail(err);
         } finally {
             setLoading(false);
         }
@@ -165,6 +171,19 @@ export default function TimestampPanel() {
                         )}
                     </div>
                 </div>
+
+                {ltvErrors.length > 0 && (
+                    <div className="card alt mt4 text-sm text-left" data-testid="ltv-gaps">
+                        <strong className="bold">
+                            Missing LTV data (servers often refuse requests from browsers):
+                        </strong>
+                        <ul>
+                            {ltvErrors.map((message) => (
+                                <li key={message}>{message}</li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
 
                 <div className="flex gap2 hcenter mt4">
                     <button
@@ -249,6 +268,16 @@ export default function TimestampPanel() {
                 </div>
             )}
 
+            {!loading && asksPassword && (
+                <PasswordPrompt
+                    onSubmit={(password) => {
+                        passwordRef.current = password;
+                        setAsksPassword(false);
+                        void (mode === "direct" ? handleDirectTimestamp() : generateTsq());
+                    }}
+                />
+            )}
+
             {!loading && mode === "direct" && (
                 <div>
                     <p className="text-sm gray mb4">
@@ -257,31 +286,7 @@ export default function TimestampPanel() {
                             Note: This often fails due to CORS on public TSAs.
                         </strong>
                     </p>
-                    <div className="flex flex-col gap2 mb4">
-                        <label htmlFor="tsa-url" className="text-sm bold">
-                            TSA Server:
-                        </label>
-                        <select
-                            className="input"
-                            value={tsaUrl}
-                            onChange={(e) => setTsaUrl(e.target.value)}
-                        >
-                            <option value={KNOWN_TSA_URLS.AIMODA}>AI Moda (Supports CORS/Automatic)</option>
-                            <option value={KNOWN_TSA_URLS.FREETSA}>FreeTSA.org (No CORS/Manual)</option>
-                            <option value={KNOWN_TSA_URLS.DIGICERT}>DigiCert (HTTP Only)</option>
-                            <option value="custom">-- Custom URL --</option>
-                        </select>
-                        {(tsaUrl !== KNOWN_TSA_URLS.AIMODA && tsaUrl !== KNOWN_TSA_URLS.FREETSA && tsaUrl !== KNOWN_TSA_URLS.DIGICERT) && (
-                            <input
-                                id="tsa-url-custom"
-                                type="text"
-                                value={tsaUrl === "custom" ? "" : tsaUrl}
-                                onChange={(e) => setTsaUrl(e.target.value)}
-                                className="input mt2"
-                                placeholder="https://your-tsa-server.com/tsr"
-                            />
-                        )}
-                    </div>
+                    <TsaSelect url={tsaUrl} onChange={setTsaUrl} />
                     <button onClick={handleDirectTimestamp} className="btn wide" data-testid="btn-direct-sign">
                         Sign PDF
                     </button>
