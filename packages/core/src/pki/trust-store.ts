@@ -125,11 +125,75 @@ function prepareCertificate(cert: pkijs.Certificate): PreparedCertificate {
     return {
         cert,
         der: new Uint8Array(cert.toSchema().toBER(false)),
-        tbs:
-            cert.tbsView.length > 0
-                ? cert.tbsView
-                : new Uint8Array(cert.encodeTBS().toBER()),
+        tbs: cert.tbsView.length > 0 ? cert.tbsView : new Uint8Array(cert.encodeTBS().toBER()),
     };
+}
+
+/** Longest certificate path that is tried, target and anchor included. */
+const MAX_PATH_LENGTH = 10;
+
+/** Most possible issuers checked in one path search; they come from an untrusted token. */
+const MAX_ISSUANCE_CHECKS = 200;
+
+/** True for two certificates with the same name and key, such as a root and its cross-signed copy. */
+function isSameAuthority(left: pkijs.Certificate, right: pkijs.Certificate): boolean {
+    if (!left.subject.isEqual(right.subject)) return false;
+    const [leftKey, rightKey] = [left, right].map(
+        (cert) => new Uint8Array(cert.subjectPublicKeyInfo.toSchema().toBER(false))
+    );
+    return leftKey !== undefined && rightKey !== undefined && bytesEqual(leftKey, rightKey);
+}
+
+/**
+ * Yields the paths from the target to an anchor, shortest first. No path
+ * contains the same authority twice, so the search always ends.
+ *
+ * pkijs has its own search, but it never ends when two certificates sign each
+ * other, and it gives up as soon as one branch has no issuer, for example at a
+ * cross-signed copy of the pinned root.
+ */
+async function* findPathsToAnchor(
+    target: pkijs.Certificate,
+    candidates: pkijs.Certificate[],
+    anchors: pkijs.Certificate[]
+): AsyncGenerator<pkijs.Certificate[]> {
+    const issuers = [...anchors, ...candidates];
+    const paths = [[target]];
+    let checks = 0;
+    for (const path of paths) {
+        const last = path[path.length - 1];
+        if (last === undefined || path.length >= MAX_PATH_LENGTH) continue;
+        for (const [index, issuer] of issuers.entries()) {
+            if (!last.issuer.isEqual(issuer.subject)) continue;
+            checks += 1;
+            if (checks > MAX_ISSUANCE_CHECKS) return;
+            if (path.some((used) => isSameAuthority(used, issuer))) continue;
+            if (!(await last.verify(issuer).catch(() => false))) continue;
+            if (index < anchors.length) yield [...path, issuer];
+            else paths.push([...path, issuer]);
+        }
+    }
+}
+
+/**
+ * Validates one path (dates, CA flags, name constraints, policies) with pkijs.
+ * The path starts with the target and ends with the anchor.
+ */
+async function isValidPath(path: pkijs.Certificate[], checkMs: number): Promise<boolean> {
+    const engine = new pkijs.CertificateChainValidationEngine({
+        trustedCerts: path.slice(-1),
+        // pkijs starts from the last certificate.
+        certs: path.slice(0, -1).reverse(),
+        crls: [], // CRLs not supported in simple verify yet
+        checkDate: new Date(checkMs),
+        // Only the next certificate counts as issuer, so pkijs cannot leave the path.
+        findIssuer: async (cert, self, crypto) => {
+            const next = path[path.indexOf(cert) + 1];
+            const found = await self.defaultFindIssuer(cert, self, crypto);
+            return found.filter((issuer) => issuer === next);
+        },
+    });
+    return (await engine.verify()).result;
 }
 
 /**
@@ -158,13 +222,12 @@ export class SimpleTrustStore implements TrustStore {
     }
 
     /**
-     * Verifies that `chain[0]` chains back to a trusted root using pkijs.
+     * Verifies that `chain[0]` chains back to a trusted root.
      *
-     * The pkijs path engine selects its own leaf (the last local
-     * certificate), so the adapter reorders and deduplicates the engine
-     * input internally without changing the public caller order, then
-     * checks that the returned path begins with the intended target.
-     * Verdict time is captured once per call; the engine takes one more discarded reading.
+     * Tries the paths to the pinned certificates one after another, shortest
+     * first, and lets pkijs validate each of them. The search is limited, so
+     * certificates that sign each other cannot keep it running. The time of
+     * the verdict is captured once per call.
      */
     async verifyChain(chain: (Uint8Array | pkijs.Certificate)[]): Promise<boolean> {
         return this.verifyChainAtTime(chain, new Date());
@@ -211,8 +274,7 @@ export class SimpleTrustStore implements TrustStore {
         // occurrence: chain[0] is the verified target and must survive.
         const uniqueChain = preparedChain.filter(
             (candidate, index) =>
-                preparedChain.findIndex((other) => bytesEqual(candidate.der, other.der)) ===
-                index
+                preparedChain.findIndex((other) => bytesEqual(candidate.der, other.der)) === index
         );
         const target = uniqueChain[0];
         if (target === undefined) return false;
@@ -225,51 +287,25 @@ export class SimpleTrustStore implements TrustStore {
             .slice(1)
             .filter((candidate) => !bytesEqual(candidate.tbs, target.tbs));
 
-        // Place the target last: pkijs builds its path from the last local
-        // certificate, while every other entry stays an untrusted candidate.
-        // A self-signed target that is itself a pinned anchor needs no
-        // intermediates; narrowing the engine to the matching anchor keeps
-        // pkijs from leafing on an unrelated candidate or a different
-        // anchor. Any other pinned target keeps its issuer anchors so an
-        // explicitly trusted intermediate still chains to its root.
-        const matchingAnchors = preparedAnchors.filter((anchor) =>
-            bytesEqual(anchor.der, target.der)
-        );
-        const selfSigned = target.cert.subject.isEqual(target.cert.issuer);
-        let engineCerts: pkijs.Certificate[];
-        let engineAnchors: pkijs.Certificate[];
-        if (matchingAnchors.length > 0 && selfSigned) {
-            engineCerts = [target.cert];
-            engineAnchors = matchingAnchors.map((anchor) => anchor.cert);
-        } else {
-            engineCerts = [...candidates.map((candidate) => candidate.cert), target.cert];
-            engineAnchors =
-                matchingAnchors.length > 0
-                    ? preparedAnchors
-                          .filter((anchor) => !bytesEqual(anchor.tbs, target.tbs))
-                          .map((anchor) => anchor.cert)
-                    : preparedAnchors.map((anchor) => anchor.cert);
-            if (engineAnchors.length === 0) return false;
+        // A self-signed target that is itself a pinned anchor needs no issuer.
+        // Any other pinned target still has to chain to another anchor.
+        const pinned = preparedAnchors.find((anchor) => bytesEqual(anchor.der, target.der));
+        if (pinned !== undefined && target.cert.subject.isEqual(target.cert.issuer)) {
+            return isValidPath([target.cert, pinned.cert], checkMs);
         }
 
-        // Use pkijs CertificateChainValidationEngine
-        const chainEngine = new pkijs.CertificateChainValidationEngine({
-            trustedCerts: engineAnchors,
-            certs: engineCerts,
-            crls: [], // CRLs not supported in simple verify yet
-            checkDate: new Date(checkMs),
-        });
-
-        // Verify the chain
-        const result = await chainEngine.verify();
-        if (!result.result) return false;
-
-        // Bind the verdict to the intended target: the returned path must
-        // begin with chain[0]. Without this check an unrelated trusted
-        // intermediate from the bag could verify in the signer's place.
-        const leaf = result.certificatePath?.[0];
-        if (leaf === undefined) return false;
-        const leafDer = new Uint8Array(leaf.toSchema().toBER(false));
-        return bytesEqual(leafDer, target.der);
+        // Every path starts with the target, so an unrelated trusted
+        // certificate from the token cannot verify in the signer's place.
+        const paths = findPathsToAnchor(
+            target.cert,
+            candidates.map((candidate) => candidate.cert),
+            preparedAnchors
+                .filter((anchor) => !bytesEqual(anchor.tbs, target.tbs))
+                .map((anchor) => anchor.cert)
+        );
+        for await (const path of paths) {
+            if (await isValidPath(path, checkMs)) return true;
+        }
+        return false;
     }
 }
