@@ -133,9 +133,9 @@ export function batchVerificationByteLimit(pdfLength: number): number {
 export const DEFAULT_SIGNATURE_SIZE = 8192;
 
 /**
- * Default reserved size for LTV (Long-Term Validation) signatures.
- * LTV requires significantly more space to embed certificate chains and revocation data (DSS).
- * We allocate double the default size to be safe.
+ * Default reserved size in a `TimestampSession`, except with `enableLTV: false`.
+ * It has room for tokens that contain a whole certificate chain. The LTV data
+ * itself is not in this space.
  */
 export const LTV_SIGNATURE_SIZE = DEFAULT_SIGNATURE_SIZE * 2;
 
