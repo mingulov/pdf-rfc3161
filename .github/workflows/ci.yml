@@ -261,6 +261,8 @@ jobs:
         run: pnpm build
 
       - name: Install Playwright browsers (chromium, firefox, webkit)
+        # Usually a minute. A stuck download once held the job for 20 minutes.
+        timeout-minutes: 10
         # One install covers both the signing gate and demo E2E: both
         # packages resolve the same Playwright and share the browser cache.
         run: pnpm --filter pdf-rfc3161-tests exec playwright install --with-deps chromium firefox webkit
