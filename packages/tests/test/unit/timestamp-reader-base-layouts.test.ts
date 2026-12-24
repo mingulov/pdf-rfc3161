@@ -26,6 +26,8 @@ function classicPdf(objects: string[]): string {
     return `${pdf}xref\n0 ${size}\n${entries}trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${pdf.length.toString()}\n%%EOF\n`;
 }
 
+const latin1Text = (bytes: Uint8Array): string => new TextDecoder("latin1").decode(bytes);
+
 /** Last stream data byte touches `endstream`, and /Length is indirect. */
 function gluedEndstreamPdf(payload = CONTENT): Uint8Array {
     return latin1(
@@ -180,6 +182,32 @@ describe("reading timestamps back from unusual but usable base PDFs", () => {
         expect(verified.map((timestamp) => timestamp.verified)).toEqual([true, true]);
     });
 
+    // The reader cannot follow the revisions of these files. It does not have to:
+    // the newest timestamp covers every byte of the file.
+    const embedded = classicPdf([
+        CATALOG,
+        "2 0 obj\n<< /Length 1 >>\nstream\nx\nendstream\nendobj\n",
+    ]);
+    it.each([
+        ["a line break before the header", `\n${classicPdf([CATALOG, PAGES, PAGE])}`],
+        ["text before the header", `Content-Type: x\n\n${classicPdf([CATALOG, PAGES, PAGE])}`],
+        [
+            "a second header line without a percent sign",
+            classicPdf([`\xe2\xe3\xcf\xd3\n${CATALOG}`, PAGES, PAGE]),
+        ],
+        ["an uncompressed attached PDF", latin1Text(gluedEndstreamPdf(`${embedded}\n`))],
+    ])("finds the newest timestamp on a base with %s", async (_: string, base: string) => {
+        const signed = await stamp(latin1(base), false);
+        const [timestamp, ...others] = await verifyPdfTimestamps(signed);
+        expect(others).toEqual([]);
+        expect(timestamp).toMatchObject({ verified: true, coversWholeDocument: true });
+
+        const changed = signed.slice();
+        changed.set([0x20], base.indexOf("MediaBox"));
+        const [broken] = await verifyPdfTimestamps(changed);
+        expect(broken?.verified ?? false).toBe(false);
+    });
+
     it.each([
         ["an object after the early xref", { afterEarlyXref: "9 0 obj\n1\nendobj\n" }],
         ["an object after the main xref", { afterMainXref: "9 0 obj\n1\nendobj\n" }],
@@ -217,7 +245,9 @@ describe("reading timestamps back from unusual but usable base PDFs", () => {
             return new PdfSignatureOccurrenceIndex(latin1(base + update), []);
         };
         const total = (first: string): number =>
-            base.length + `${first}xref\n900 1\n${"0".repeat(10)} 00000 n \ntrailer\n<< /Size 901 /Root 1 0 R /Prev ${table.toString()} >>\nstartxref\n${(base.length + first.length).toString()}\n%%EOF`.length;
+            base.length +
+            `${first}xref\n900 1\n${"0".repeat(10)} 00000 n \ntrailer\n<< /Size 901 /Root 1 0 R /Prev ${table.toString()} >>\nstartxref\n${(base.length + first.length).toString()}\n%%EOF`
+                .length;
 
         expect(append(object).isRevisionBoundary(base.length, total(object))).toBe(true);
         // Only the object header may touch %%EOF; other text still breaks the chain.
