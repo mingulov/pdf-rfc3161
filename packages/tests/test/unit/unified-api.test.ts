@@ -22,6 +22,15 @@ const state = vi.hoisted(() => ({
     })),
 }));
 
+// These results are not real PDFs, so nothing can be read back from them.
+vi.mock(
+    "../../../core/src/pdf/extract.js",
+    async (importOriginal: <T = unknown>() => Promise<T>) => ({
+        ...(await importOriginal<typeof import("../../../core/src/pdf/extract.js")>()),
+        assertTimestampReadable: () => Promise.resolve(),
+    })
+);
+
 vi.mock("../../../core/src/session.js", () => {
     class FakeSession {
         async createTimestampRequest(options: unknown): Promise<Uint8Array> {

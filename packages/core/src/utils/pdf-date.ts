@@ -1,38 +1,22 @@
 /**
- * Parses a PDF date string (RFC 3833/ISO 32000-1 7.9.4) into a JS `Date`.
+ * Parses a PDF date string (ISO 32000-1, 7.9.4) into a JS `Date`.
  *
- * Accepts the encoded form `D:YYYYMMDDHHmmSSOHH'mm'` (with or without the `D:`
- * prefix, and surrounding parentheses are stripped by callers before invoking
- * this). Returns `undefined` if the string cannot be parsed.
+ * The form is `D:YYYYMMDDHHmmSSOHH'mm'`. Everything after the year is optional,
+ * and many tools leave out the apostrophes. A date without a time zone counts
+ * as UTC. Returns `undefined` for anything else.
  */
 export function parsePdfDate(raw: string): Date | undefined {
-    const mStr = raw.replace(/^\(/, "").replace(/\)$/, "").replace("D:", "");
-    try {
-        const year = parseInt(mStr.substring(0, 4));
-        const month = parseInt(mStr.substring(4, 6)) - 1;
-        const day = parseInt(mStr.substring(6, 8));
-        const hour = parseInt(mStr.substring(8, 10));
-        const min = parseInt(mStr.substring(10, 12));
-        const sec = parseInt(mStr.substring(12, 14));
+    const text = raw.replace(/^\(/, "").replace(/\)$/, "").replace(/^D:/, "");
+    const [, digits, rest] = /^(\d{4,14})(.{0,7})$/.exec(text) ?? [];
+    if (digits === undefined || rest === undefined || digits.length % 2 === 1) return undefined;
+    const zone = rest.replace(/[':]/g, "");
+    if (!/^(?:|Z|Z00|Z0000|[+-]\d{2}|[+-]\d{4})$/.test(zone)) return undefined;
 
-        let iso = `${String(year)}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}T${String(hour).padStart(2, "0")}:${String(min).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
-
-        if (mStr.length > 14) {
-            const rest = mStr.substring(14);
-            if (rest === "Z") {
-                iso += "Z";
-            } else {
-                // `+HH'mm'` -> `+HH:mm`
-                const cleanOffset = rest.replace(/^([+-]\d{2})'(\d{2})'$/, "$1:$2");
-                iso += cleanOffset;
-            }
-        } else {
-            iso += "Z"; // Assume UTC if missing
-        }
-
-        const m = new Date(iso);
-        return isNaN(m.getTime()) ? undefined : m;
-    } catch {
-        return undefined;
-    }
+    const full = digits + "00000101000000".slice(digits.length);
+    const at = (start: number): string => full.slice(start, start + 2);
+    const date = new Date(
+        `${full.slice(0, 4)}-${at(4)}-${at(6)}T${at(8)}:${at(10)}:${at(12)}` +
+            (/^[+-]/.test(zone) ? `${zone.slice(0, 3)}:${zone.slice(3).padEnd(2, "0")}` : "Z")
+    );
+    return Number.isNaN(date.getTime()) ? undefined : date;
 }

@@ -13,13 +13,14 @@ import {
     MAX_SIGNATURE_SIZE,
     assertPdfWithinSize,
     assertValidSignatureSize,
-    markGrownPdf,
+    markOwnCall,
     pdfSizeCeiling,
 } from "./constants.js";
 import { PlaceholderTooSmallError } from "./pdf/embed.js";
 
 import { sendTimestampRequest, parseTimestampResponse } from "./tsa/index.js";
 
+import { assertTimestampReadable } from "./pdf/extract.js";
 import { extractLTVData, completeLTVData, addDSS } from "./pdf/ltv.js";
 import { bytesToHex } from "./utils.js";
 
@@ -98,7 +99,7 @@ function captureOptions(options: TimestampOptions): TimestampOptions {
     }
     assertValidSignatureSize(signatureSize);
     // The LTV data and the timestamp may exceed the caller's limit.
-    return markGrownPdf({
+    return markOwnCall({
         ...options,
         maxSize: undefined,
         pdf: new Uint8Array(pdf),
@@ -237,9 +238,10 @@ async function collectLTVData(
  *   ran and reported errors; never signing-fatal).
  *
  * @throws {TimestampError} with `code`:
- *   - `PDF_ERROR` if the input PDF can't be parsed or exceeds `maxSize`,
- *     or the token never fits the reservation cap
- *     (`PlaceholderTooSmallError`).
+ *   - `PDF_ERROR` if the input PDF can't be parsed, is cut off or exceeds
+ *     `maxSize`, if the token never fits the reservation cap
+ *     (`PlaceholderTooSmallError`), or if the finished timestamp cannot be
+ *     read back.
  *   - `INVALID_ARGUMENT` if `requestCertificate` is false (use
  *     `TimestampSession` for that shape), or a `maxSize`,
  *     `signatureSize`, `retry`, `retryDelay`, or `timeout` option is
@@ -285,11 +287,18 @@ async function collectLTVData(
  */
 export async function timestampPdf(options: TimestampOptions): Promise<TimestampResult> {
     const captured = captureOptions(options);
+    const { signed, ...ltv } = await signCaptured(captured);
+    await assertTimestampReadable(signed.pdf, signed.token, captured.ignoreEncryption);
+    return { pdf: signed.pdf, timestamp: signed.timestamp, ...ltv };
+}
+
+async function signCaptured(
+    captured: TimestampOptions
+): Promise<{ signed: SignedRevision } & Pick<TimestampResult, "ltvData" | "ltvErrors">> {
     const { enableLTV = true, revocationData, ignoreEncryption } = captured;
 
     if (!enableLTV) {
-        const signed = await appendTimestamp(captured);
-        return { pdf: signed.pdf, timestamp: signed.timestamp };
+        return { signed: await appendTimestamp(captured) };
     }
 
     if (revocationData) {
@@ -302,8 +311,7 @@ export async function timestampPdf(options: TimestampOptions): Promise<Timestamp
                 : await addDSS(captured.pdf, ltvData, { ignoreEncryption }),
         });
         return {
-            pdf: sealed.pdf,
-            timestamp: sealed.timestamp,
+            signed: sealed,
             ...(isEmpty
                 ? { ltvErrors: ["LTV data was not embedded: revocationData is empty"] }
                 : { ltvData }),
@@ -330,7 +338,7 @@ export async function timestampPdf(options: TimestampOptions): Promise<Timestamp
         if (!isOutage(error)) throw error;
         // The first timestamp is complete and validated; only LTV data is lost.
         errors.push(`LTV data was not embedded: ${error.message}`);
-        return { pdf: first.pdf, timestamp: first.timestamp, ltvErrors: errors };
+        return { signed: first, ltvErrors: errors };
     }
 
     const embedded = new Set(ltvData.certificates.map(bytesToHex));
@@ -340,8 +348,7 @@ export async function timestampPdf(options: TimestampOptions): Promise<Timestamp
         );
     }
     return {
-        pdf: final.pdf,
-        timestamp: final.timestamp,
+        signed: final,
         ltvData,
         ...(errors.length > 0 && { ltvErrors: errors }),
     };
@@ -378,7 +385,7 @@ export async function timestampPdfMultiple(
     const { pdf, tsaList: callerTsaList, revocationData, ...otherOptions } = options;
     // Copied for the whole run, like captureOptions does for one timestamp.
     const tsaList = callerTsaList.map(copyTsa);
-    const rest = markGrownPdf({
+    const rest = markOwnCall({
         ...otherOptions,
         maxSize: undefined,
         ...(otherOptions.enableLTV !== false &&

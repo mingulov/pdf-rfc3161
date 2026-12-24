@@ -4,6 +4,15 @@ This document covers breaking changes between major releases of `pdf-rfc3161`.
 
 ## 0.4.4 -> 0.5.0
 
+Signing:
+
+- A PDF whose end is missing now fails with `PDF_ERROR`, in every function that signs or adds LTV
+  data. The PDF must name its cross-reference section (`startxref` and a number) after its last
+  object. A wrong number, a missing `%%EOF` or text after the end are still accepted. Repair such a
+  file first, for example with `qpdf damaged.pdf repaired.pdf`, and check that nothing is missing.
+- Signing parses the finished PDF once more. This is hardly noticeable, except for PDFs with
+  hundreds of thousands of objects.
+
 Reading timestamps:
 
 - A timestamp followed by something that is not a regular PDF update used to be unreadable. It is

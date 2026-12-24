@@ -54,7 +54,7 @@ async function createObjectHeaderSpoofPdf(
 function appendPhysicalObjectStream(input: Uint8Array, header: string): Uint8Array {
     const contents = "5 0 <<>>";
     const object = new TextEncoder().encode(
-        `\n${header}\n<< /Type /ObjStm /N 1 /First 4 /Length ${contents.length.toString()} >>\nstream\n${contents}\nendstream\nendobj\n`
+        `\n${header}\n<< /Type /ObjStm /N 1 /First 4 /Length ${contents.length.toString()} >>\nstream\n${contents}\nendstream\nendobj\nstartxref\n0\n%%EOF\n`
     );
     const result = new Uint8Array(input.length + object.length);
     result.set(input, 0);
@@ -64,7 +64,7 @@ function appendPhysicalObjectStream(input: Uint8Array, header: string): Uint8Arr
 
 function appendPhysicalXrefStream(input: Uint8Array, header: string): Uint8Array {
     const object = new TextEncoder().encode(
-        `\n${header}\n<< /Type /XRef /Size 0 /W [0 0 0] /Root 1 0 R /Length 0 >>\nstream\n\nendstream\nendobj\n`
+        `\n${header}\n<< /Type /XRef /Size 0 /W [0 0 0] /Root 1 0 R /Length 0 >>\nstream\n\nendstream\nendobj\nstartxref\n0\n%%EOF\n`
     );
     const result = new Uint8Array(input.length + object.length);
     result.set(input, 0);

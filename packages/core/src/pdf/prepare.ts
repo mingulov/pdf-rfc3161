@@ -26,6 +26,7 @@ import { loadPdfDocument } from "./load.js";
 import {
     applyLastRevisionXrefFormat,
     assertIncrementalWriterHeadroom,
+    assertPdfNotCutOff,
     checkedRegister,
     concatUpdate,
     restoreLargestObjectNumber,
@@ -467,6 +468,8 @@ export async function preparePdfForTimestamp(
 
     // Create placeholder content
     const placeholderHex = "0".repeat(placeholderHexLength);
+
+    assertPdfNotCutOff(pdfBytes);
 
     // Load the PDF document. The official dependency can throw its own parser
     // errors, but callers of this API receive TimestampError failure codes.

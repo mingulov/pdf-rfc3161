@@ -16,10 +16,19 @@ For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
   earlier `%%EOF`. A timestamp with stray bytes after it is now verified, with
   `coversWholeDocument: false`; it used to be unreadable. See MIGRATION.md.
 
+- A cut-off PDF is refused with `PDF_ERROR` before anything is sent to the TSA. It
+  was signed as if it were complete, often without its last pages.
+- The signed PDF is read back before it is returned. If its new timestamp cannot
+  be found, signing fails instead of reporting success.
+
 ### Fixed
 
 - Older timestamps are found whatever the structure of the original PDF is. 0.4.4
   could find only the newest one, for example in PDFs with text before the header.
+- `archiveTimestamp` copies its input at the start. A buffer that the caller
+  changed during the call could damage the older timestamps in the result.
+- The date `m` of a timestamp is read in all forms that the PDF standard allows,
+  for example without seconds or with a time zone like `+02` or `+02'00`.
 - The CLI did nothing, without a message, when the environment contained
   `CLI_TEST_MODE=true`.
 

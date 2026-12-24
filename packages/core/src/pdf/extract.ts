@@ -398,14 +398,17 @@ function parseTimestampSignatureValue(
         byteRangeSecondStart.asNumber(),
         byteRangeSecondLength.asNumber(),
     ] as ByteRange;
-    assertTimestampByteRange(pdfBytes, values, contentsBytes);
     // The gap must be the /Contents of this very dictionary. An update could
     // otherwise replace the dictionary by a copy and show another reason or
-    // location next to a valid timestamp.
+    // location next to a valid timestamp. This comes first, because it also
+    // keeps many dictionaries from having one long gap scanned for each of them.
     const [gapStart, gapEnd] = hexStringSpan(contents) ?? [];
     if (gapStart !== values[1] || gapEnd !== values[2]) {
-        throw new Error("RFC 3161 document timestamp dictionary was replaced after signing");
+        throw new Error(
+            "RFC 3161 document timestamp /ByteRange must leave out its own /Contents and nothing else"
+        );
     }
+    assertTimestampByteRange(pdfBytes, values, contentsBytes);
 
     return {
         kind: "timestamp",
@@ -557,6 +560,34 @@ export async function discoverArchiveTimestamps(
     options?: ExtractInputOptions
 ): Promise<ArchiveTimestampDiscovery> {
     return discoverTimestamps(pdfBytes, options, true);
+}
+
+/**
+ * Makes sure that a file is never returned as signed when the timestamp just
+ * added to it cannot be found again.
+ *
+ * @internal
+ */
+export async function assertTimestampReadable(
+    pdfBytes: Uint8Array,
+    token: Uint8Array,
+    ignoreEncryption: boolean | undefined
+): Promise<void> {
+    const { timestamps, unreadable } = await discoverTimestamps(
+        pdfBytes,
+        { ignoreEncryption },
+        true
+    );
+    const isNewOne = (timestamp: ExtractedTimestamp): boolean =>
+        timestamp.token.length === token.length &&
+        timestamp.token.every((byte, index) => byte === token[index]);
+    if (timestamps.some(isNewOne)) return;
+    throw new TimestampError(
+        TimestampErrorCode.PDF_ERROR,
+        `The new timestamp cannot be read back from the signed PDF: ${
+            unreadable.at(-1)?.reason ?? "its field was not found"
+        }`
+    );
 }
 
 async function discoverTimestamps(

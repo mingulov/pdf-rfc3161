@@ -15,6 +15,7 @@ import type { LTVData } from "./ltv.js";
 import {
     applyLastRevisionXrefFormat,
     assertIncrementalWriterHeadroom,
+    assertPdfNotCutOff,
     checkedRegister,
     concatUpdate,
     restoreLargestObjectNumber,
@@ -604,6 +605,7 @@ export async function updateValidationStore(
     options?: ExtractOptions
 ): Promise<Uint8Array> {
     try {
+        assertPdfNotCutOff(pdfBytes);
         const pdfDoc = await loadPdfDocument(pdfBytes, {
             ignoreEncryption: options?.ignoreEncryption ?? false,
         });

@@ -71,12 +71,12 @@ describe("dependency parser work budget", () => {
     });
 
     it("protects timestamp preparation", async () => {
-        const session = new TimestampSession(malformed(`x${"0".repeat(SIZE)}`));
+        const session = new TimestampSession(malformed(`x${"0".repeat(SIZE)}\nstartxref\n0`));
         await expect(session.createTimestampRequest()).rejects.toMatchObject(BUDGET_ERROR);
     });
 
     it("protects DSS updates", async () => {
-        const pdf = malformed(`x${"0".repeat(SIZE)}`);
+        const pdf = malformed(`x${"0".repeat(SIZE)}\nstartxref\n0`);
         await expect(updateValidationStore(pdf, {})).rejects.toMatchObject(BUDGET_ERROR);
     });
 

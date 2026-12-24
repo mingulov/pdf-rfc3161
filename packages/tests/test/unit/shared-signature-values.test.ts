@@ -229,12 +229,25 @@ describe("signature values in fields", () => {
                 unreadable: [
                     {
                         fieldName: "Second",
-                        reason: "RFC 3161 document timestamp dictionary was replaced after signing",
+                        reason: expect.stringContaining("its own /Contents") as string,
                     },
                 ],
             });
         }
     );
+
+    it("does not scan a gap that belongs to another signature value", async () => {
+        // Thousands of small values could otherwise make the reader scan one
+        // long gap again and again.
+        const pdf = await directSignatureDictionaryPdf(true, true);
+        const scan = vi.spyOn(signedRevision, "assertTimestampByteRange");
+        try {
+            await expect(extractTimestamps(pdf)).resolves.toHaveLength(1);
+            expect(scan).toHaveBeenCalledTimes(1);
+        } finally {
+            scan.mockRestore();
+        }
+    });
 
     it("keeps a direct SubFilter-only legacy signature value publicly extractable", async () => {
         const timestamps = await extractTimestamps(await directSignatureDictionaryPdf(false));

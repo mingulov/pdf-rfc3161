@@ -324,6 +324,48 @@ export function concatUpdate(pdfBytes: Uint8Array, update: Uint8Array): Uint8Arr
     return result;
 }
 
+/** Last position of an ASCII `keyword` at or after `from`, or -1. */
+function lastKeywordIndex(bytes: Uint8Array, keyword: string, from = 0): number {
+    const codes = Array.from(keyword, (character) => character.charCodeAt(0));
+    const first = codes[0] ?? 0;
+    let index = bytes.length - codes.length;
+    while (index >= from) {
+        index = bytes.lastIndexOf(first, index);
+        if (index < from) return -1;
+        if (codes.every((code, offset) => bytes[index + offset] === code)) return index;
+        index -= 1;
+    }
+    return -1;
+}
+
+/** Bytes after `startxref` in which an unfinished update has to begin. */
+const MAX_STARTXREF_PROBE_BYTES = 1024;
+
+/**
+ * Refuses a PDF whose end is missing. The parser repairs such a file as well as
+ * it can, so it would be signed as if it were complete. A complete one names
+ * its cross-reference section after its last object, and starts no other object
+ * after that. Wrong offsets and text after the end are not a sign of a cut.
+ */
+export function assertPdfNotCutOff(pdfBytes: Uint8Array): void {
+    const lastObject = lastKeywordIndex(pdfBytes, "endobj");
+    // Not a PDF at all: the parser has the better message.
+    if (lastObject < 0) return;
+    const start = lastKeywordIndex(pdfBytes, "startxref", lastObject);
+    const end = new TextDecoder("latin1").decode(
+        pdfBytes.subarray(start, start < 0 ? 0 : start + MAX_STARTXREF_PROBE_BYTES)
+    );
+    if (
+        !/^startxref\s{1,20}\d{1,20}\s/.test(end) ||
+        /\d\s{1,20}\d{1,5}\s{1,20}obj/.test(end)
+    ) {
+        throw new TimestampError(
+            TimestampErrorCode.PDF_ERROR,
+            "The PDF is cut off or damaged: no cross-reference information follows its last object"
+        );
+    }
+}
+
 /**
  * Bytes of the file tail scanned for the terminal `startxref`. A conforming
  * trailer keeps it within the last few dozen bytes; 2 KiB absorbs generous
