@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import {
     timestampPdf,
     archiveTimestamp,
+    inspectPdfTimestamps,
     validateTimestampTokenRFC8933Compliance,
     KNOWN_TSA_URLS,
     TimestampError,
@@ -14,7 +15,7 @@ import {
     type TrustStore,
     setLogger,
 } from "pdf-rfc3161";
-import { formatDiagnosticUrl, inspectPdfTimestamps } from "pdf-rfc3161/internals";
+import { formatDiagnosticUrl } from "pdf-rfc3161/internals";
 import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
 
@@ -411,7 +412,7 @@ program
                 // One pass finds and verifies all timestamps and counts the LTV data.
                 const {
                     timestamps,
-                    unreadableFieldNames,
+                    unreadable,
                     dss: dssInfo,
                 } = await inspectPdfTimestamps(pdfData, {
                     trustStore,
@@ -429,15 +430,17 @@ program
                     console.log();
                 }
 
-                if (unreadableFieldNames.length > 0) {
-                    const names = unreadableFieldNames.map((name) => `'${visible(name)}'`).join(", ");
+                if (unreadable.length > 0) {
+                    const names = unreadable
+                        .map(({ fieldName, reason }) => visible(`'${fieldName}' (${reason})`))
+                        .join(", ");
                     console.log(
-                        `WARN: ${unreadableFieldNames.length.toString()} timestamp(s) could not be read: ${names}`
+                        `WARN: ${unreadable.length.toString()} timestamp(s) could not be read: ${names}`
                     );
                 }
 
                 if (timestamps.length === 0) {
-                    if (unreadableFieldNames.length === 0) {
+                    if (unreadable.length === 0) {
                         console.log("No RFC 3161 timestamps found in this PDF.");
                     }
                     process.exit(1);
@@ -543,7 +546,7 @@ program
                 const verifiedCount = timestamps.filter(
                     (ts: { verified: boolean }) => ts.verified
                 ).length;
-                const total = timestamps.length + unreadableFieldNames.length;
+                const total = timestamps.length + unreadable.length;
                 if (verifiedCount === total) {
                     if (trustStore) {
                         console.log(

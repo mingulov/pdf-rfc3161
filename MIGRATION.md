@@ -17,7 +17,7 @@ Check scripts that call the CLI. `pdf-rfc3161 verify` now fails in cases that us
 In the library:
 
 - `extractTimestamps` and `verifyPdfTimestamps` still return only timestamps that can be read.
-  `inspectPdfTimestamps` from `pdf-rfc3161/internals` also names the others.
+  The new `inspectPdfTimestamps` also names the others and says why they cannot be read.
 - Signed files now end with a line break after `%%EOF`.
 - `maxSize` limits only the PDF that you pass in, not the larger result. Without `maxSize`,
   verification accepts files up to 314 MiB, so every file that can be signed can be verified.

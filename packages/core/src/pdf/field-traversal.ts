@@ -32,13 +32,13 @@ export interface FieldTraversalOptions {
     /** Continue with independent field-tree branches after a malformed node. */
     continueOnError?: boolean;
     /**
-     * Receives the best available name for a skipped field branch. With
-     * `limitExceeded` the branch may be valid, but this library did not read it.
+     * Receives the best available name for a skipped field branch. A
+     * {@link FieldLimitError} means that the branch may be valid but was not read.
      */
-    onMalformedField?: (fieldName: string | undefined, limitExceeded: boolean) => void;
+    onMalformedField?: (fieldName: string | undefined, error: unknown) => void;
 }
 
-class FieldLimitError extends Error {}
+export class FieldLimitError extends Error {}
 
 interface ResolvedPdfValue<T extends PDFObject> {
     value: T;
@@ -266,7 +266,7 @@ export function collectAcroFormFields(
             }
         } catch (error) {
             if (!options.continueOnError) throw error;
-            options.onMalformedField?.(fieldName, error instanceof FieldLimitError);
+            options.onMalformedField?.(fieldName, error);
         } finally {
             if (identity !== undefined) ancestors.delete(identity);
         }

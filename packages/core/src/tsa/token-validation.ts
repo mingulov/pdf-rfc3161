@@ -195,7 +195,41 @@ function contentInfoFromSchema(schema: asn1js.BaseBlock): pkijs.ContentInfo {
     }
 }
 
-function responseStatusValue(schema: asn1js.BaseBlock): { status: number; statusString?: string } {
+/** PKIFailureInfo bits that RFC 3161, section 2.4.2, defines for a TSA. */
+const FAILURE_NAMES: Readonly<Record<number, string>> = {
+    0: "badAlg",
+    2: "badRequest",
+    5: "badDataFormat",
+    14: "timeNotAvailable",
+    15: "unacceptedPolicy",
+    16: "unacceptedExtension",
+    17: "addInfoNotAvailable",
+    25: "systemFailure",
+};
+const MAX_STATUS_TEXT_LENGTH = 500;
+
+/** Why the TSA refused, for an error message. The TSA controls the text. */
+function refusalReason(statusString: string | undefined, failInfo: Uint8Array): string {
+    let text = (statusString ?? "").slice(0, MAX_STATUS_TEXT_LENGTH + 1);
+    if (text.length > MAX_STATUS_TEXT_LENGTH) {
+        text = `${text.slice(0, MAX_STATUS_TEXT_LENGTH)}...`;
+    }
+    text = text.replace(/\p{Cc}/gu, " ").trim();
+    const failures: string[] = [];
+    // Real values have at most 27 bits.
+    for (let bit = 0; bit < Math.min(failInfo.length, 4) * 8; bit += 1) {
+        if (((failInfo[bit >> 3] ?? 0) & (0x80 >> (bit & 7))) !== 0) {
+            failures.push(FAILURE_NAMES[bit] ?? `failure bit ${bit.toString()}`);
+        }
+    }
+    return (text && `: ${text}`) + (failures.length > 0 ? ` (${failures.join(", ")})` : "");
+}
+
+function responseStatusValue(schema: asn1js.BaseBlock): {
+    status: number;
+    statusString?: string;
+    failInfo: Uint8Array;
+} {
     const children = sequenceChildren(schema, "TimeStampResp status must be a SEQUENCE");
     if (children.length < 1 || children.length > 3) {
         throw malformedResponse("TimeStampResp status has an invalid number of fields");
@@ -239,6 +273,10 @@ function responseStatusValue(schema: asn1js.BaseBlock): { status: number; status
     return {
         status: status.valueBlock.valueDec,
         ...(statusString !== undefined && { statusString }),
+        failInfo:
+            failInfo instanceof asn1js.BitString
+                ? failInfo.valueBlock.valueHexView
+                : new Uint8Array(),
     };
 }
 
@@ -282,7 +320,8 @@ function classifyToken(bytes: Uint8Array): {
             status === 2
                 ? "TSA rejected request"
                 : `TSA returned non-granted status ${status.toString()}`;
-        throw timestampError(TimestampErrorCode.TSA_ERROR, message);
+        const reason = refusalReason(responseStatus.statusString, responseStatus.failInfo);
+        throw timestampError(TimestampErrorCode.TSA_ERROR, message + reason);
     }
 
     const tokenSchema = children[1];

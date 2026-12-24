@@ -41,7 +41,11 @@ import {
     validateTimestampESS,
     verifyTimestampCmsSignature,
 } from "../tsa/token-validation.js";
-import { collectAcroFormFields, type ResolvedAcroFormField } from "./field-traversal.js";
+import {
+    collectAcroFormFields,
+    FieldLimitError,
+    type ResolvedAcroFormField,
+} from "./field-traversal.js";
 import {
     PdfSignatureOccurrenceIndex,
     type PdfContentsBinding,
@@ -132,11 +136,21 @@ export interface ExtractInputOptions extends ExtractOptions {
 }
 
 /** @internal Detailed timestamp discovery used by archive renewal only. */
+/** An RFC 3161 timestamp that could not be read. */
+export interface UnreadableTimestamp {
+    /**
+     * Name of its signature field, or of the place where a form exceeds the
+     * supported number or depth of fields: a timestamp may follow there.
+     */
+    fieldName: string;
+    /** For people; the wording may change. It can quote the PDF. */
+    reason: string;
+}
+
 export interface ArchiveTimestampDiscovery {
     timestamps: ExtractedTimestamp[];
     malformedFieldNames: string[];
-    /** Fields that hold, or in a form that is too large may hold, an unread timestamp. */
-    unreadableFieldNames: string[];
+    unreadable: UnreadableTimestamp[];
     dss: DSSInfo | null;
     /** @internal Shared bounded scanner retained for archive verification. */
     occurrenceIndex?: PdfSignatureOccurrenceIndex;
@@ -263,7 +277,7 @@ function collectTimestampFieldDescriptors(
     pdfDoc: PDFDocument,
     fields: readonly ResolvedAcroFormField[],
     archiveDetailed: boolean,
-    recordUnreadableTimestamp: (fieldName: string) => void
+    recordUnreadableTimestamp: (fieldName: string, reason: unknown) => void
 ): TimestampFieldDescriptor[] {
     const descriptors: TimestampFieldDescriptor[] = [];
 
@@ -292,7 +306,7 @@ function collectTimestampFieldDescriptors(
             const inheritedValue = fieldEntry.inheritedValue("V");
             if (inheritedValue === undefined) {
                 if (fieldMarksRfc3161 || fieldMarksDocumentTimestamp) {
-                    recordUnreadableTimestamp(fieldName);
+                    recordUnreadableTimestamp(fieldName, "The field has no signature value");
                 }
                 continue;
             }
@@ -307,7 +321,7 @@ function collectTimestampFieldDescriptors(
                     : sigValueRef;
             if (!(sigValue instanceof PDFDict) || sigValueRef === undefined) {
                 if (fieldMarksRfc3161 || fieldMarksDocumentTimestamp) {
-                    recordUnreadableTimestamp(fieldName);
+                    recordUnreadableTimestamp(fieldName, "The signature value is not a dictionary");
                 }
                 continue;
             }
@@ -318,7 +332,7 @@ function collectTimestampFieldDescriptors(
             const valueMarksRfc3161 = isRfc3161SubFilter(sigValue.get(PDFName.of("SubFilter")));
             const valueMarksDocumentTimestamp = isDocumentTimestampType(sigValue.get(PDFName.of("Type")));
             if (archiveDetailed && valueMarksRfc3161 !== valueMarksDocumentTimestamp) {
-                recordUnreadableTimestamp(fieldName);
+                recordUnreadableTimestamp(fieldName, "Only one of /Type and /SubFilter is right");
                 continue;
             }
             if (!valueMarksRfc3161) continue;
@@ -635,26 +649,33 @@ async function discoverTimestamps(
 
     const timestamps: ExtractedTimestamp[] = [];
     const malformedFieldNames: string[] = [];
-    const unreadableFieldNames: string[] = [];
+    const unreadable: UnreadableTimestamp[] = [];
     const dss = readDSSInfo(pdfDoc);
     const recordMalformed = (name: string, message: string): void => {
         if (malformedFieldNames.includes(name)) return;
         malformedFieldNames.push(name);
         if (!archiveDetailed) getLogger().warn(message);
     };
-    const recordMalformedField = (fieldName: string | undefined, limitExceeded = false): void => {
+    const recordUnreadable = (fieldName: string, reason: unknown): void => {
+        if (unreadable.some((entry) => entry.fieldName === fieldName)) return;
+        unreadable.push({
+            fieldName,
+            reason: reason instanceof Error ? reason.message : String(reason),
+        });
+    };
+    const recordMalformedField = (fieldName: string | undefined, error?: unknown): void => {
         const name = fieldName ?? "<AcroForm>";
-        if (!limitExceeded) {
+        if (!(error instanceof FieldLimitError)) {
             recordMalformed(name, `Skipping malformed form field '${name}'.`);
             return;
         }
         // A timestamp may be among the fields that were not read.
         recordMalformed(name, `The form is too large; fields in '${name}' were not read.`);
-        if (!unreadableFieldNames.includes(name)) unreadableFieldNames.push(name);
+        recordUnreadable(name, error);
     };
-    const recordUnreadableTimestamp = (name: string): void => {
+    const recordUnreadableTimestamp = (name: string, reason: unknown): void => {
         recordMalformed(name, `Skipping malformed RFC 3161 document timestamp '${name}'.`);
-        if (!unreadableFieldNames.includes(name)) unreadableFieldNames.push(name);
+        recordUnreadable(name, reason);
     };
 
     let fields: ReturnType<typeof collectAcroFormFields>;
@@ -671,7 +692,7 @@ async function discoverTimestamps(
         // needs an auditable rejection target even when no field name can be
         // resolved safely.
         recordMalformedField(undefined);
-        return { timestamps, malformedFieldNames, unreadableFieldNames, dss };
+        return { timestamps, malformedFieldNames, unreadable, dss };
     }
 
     // First classify actual RFC 3161 candidates. Do not construct a physical
@@ -684,7 +705,7 @@ async function discoverTimestamps(
         recordUnreadableTimestamp
     );
     if (descriptors.length === 0) {
-        return { timestamps, malformedFieldNames, unreadableFieldNames, dss };
+        return { timestamps, malformedFieldNames, unreadable, dss };
     }
 
     // Build one physical lexical index for only selected RFC 3161 /V owners.
@@ -712,11 +733,11 @@ async function discoverTimestamps(
     let occurrenceIndex: PdfSignatureOccurrenceIndex;
     try {
         occurrenceIndex = new PdfSignatureOccurrenceIndex(pdfBytes, wantedContentsOwners);
-    } catch {
+    } catch (error) {
         // Archive renewal reports the whole form, as for a broken field tree.
         if (archiveDetailed) recordMalformedField(undefined);
-        else for (const { fieldName } of descriptors) recordUnreadableTimestamp(fieldName);
-        return { timestamps, malformedFieldNames, unreadableFieldNames, dss };
+        else for (const { fieldName } of descriptors) recordUnreadableTimestamp(fieldName, error);
+        return { timestamps, malformedFieldNames, unreadable, dss };
     }
 
     const signatureValueCache = new Map<string, CachedTimestampSignatureValue>();
@@ -800,13 +821,13 @@ async function discoverTimestamps(
                     ? {}
                     : { m: new Date(parsedValue.metadata.m.getTime()) }),
             });
-        } catch {
-            recordUnreadableTimestamp(descriptor.fieldName);
+        } catch (error) {
+            recordUnreadableTimestamp(descriptor.fieldName, error);
             continue;
         }
     }
 
-    return { timestamps, malformedFieldNames, unreadableFieldNames, dss, occurrenceIndex };
+    return { timestamps, malformedFieldNames, unreadable, dss, occurrenceIndex };
 }
 
 function freshVerdict(timestamp: ExtractedTimestamp): ExtractedTimestamp {
@@ -1251,12 +1272,8 @@ export async function verifyPdfTimestamps(
 export interface PdfTimestampInspection {
     /** The same verified results as `verifyPdfTimestamps`. */
     timestamps: ExtractedTimestamp[];
-    /**
-     * Names of fields with an RFC 3161 timestamp that could not be read. Also
-     * names the place where a form exceeds the supported number or depth of
-     * fields, because a timestamp may follow there.
-     */
-    unreadableFieldNames: string[];
+    /** Timestamps that `timestamps` lacks because they could not be read. */
+    unreadable: UnreadableTimestamp[];
     /** Number of LTV entries, or null without a Document Security Store. */
     dss: DSSInfo | null;
 }
@@ -1265,6 +1282,13 @@ export interface PdfTimestampInspection {
  * Like `verifyPdfTimestamps`, but also reports what that list cannot show:
  * timestamps that could not be read, and the size of the LTV data. The PDF is
  * parsed once for all of it.
+ *
+ * @example
+ * ```typescript
+ * const { timestamps, unreadable } = await inspectPdfTimestamps(pdf, { trustStore });
+ * const valid =
+ *     timestamps.length > 0 && unreadable.length === 0 && timestamps.every((t) => t.verified);
+ * ```
  */
 export async function inspectPdfTimestamps(
     pdfBytes: Uint8Array,
@@ -1276,7 +1300,7 @@ export async function inspectPdfTimestamps(
     const discovery = await discoverTimestamps(pdfBytes, options, false);
     return {
         timestamps: await verifyDiscovered(pdfBytes, discovery, frozen),
-        unreadableFieldNames: discovery.unreadableFieldNames,
+        unreadable: discovery.unreadable,
         dss: discovery.dss,
     };
 }

@@ -16,6 +16,7 @@ import {
     extractTimestamps,
     verifyTimestamp,
     verifyPdfTimestamps,
+    inspectPdfTimestamps,
     type ExtractedTimestamp,
     type ExtractInputOptions,
 } from "./pdf/extract.js";
@@ -108,9 +109,12 @@ export {
     extractTimestamps,
     verifyTimestamp,
     verifyPdfTimestamps,
+    inspectPdfTimestamps,
     type ExtractedTimestamp,
     type ExtractInputOptions,
 };
+export type { DSSInfo } from "./pdf/dss-info.js";
+export type { PdfTimestampInspection, UnreadableTimestamp } from "./pdf/extract.js";
 export { getDefaultTrustStore } from "./pki/default-trust-store.js";
 
 export type { LTVData, ArchiveTimestampOptions, TrustStore, LTVSettings, ExtractOptions };
