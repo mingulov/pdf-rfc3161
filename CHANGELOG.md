@@ -49,11 +49,20 @@ For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
 
 - **Breaking:** `ignoreEncryption` no longer has an effect when signing, where it damaged
   encrypted files. A PDF that opens without a password is now signed.
+- **Breaking:** the CLI replaces an existing output file only if it is an earlier result for the
+  same PDF, or with `--force`. It checks the output, the size of the input and swapped arguments
+  before the first request.
+- The CLI writes the log of `--verbose` to standard error. `archive` no longer says "renewed" if
+  there was no valid earlier timestamp.
 
 ### Added
 
 - Encrypted PDFs can be signed, renewed and verified with the new option `password`. The
   result stays encrypted. RC4 and AES are supported, up to PDF 2.0.
+- CLI: `--json`, `--require-ltv`, `--policy`, `--tsa-headers`, `--password`, names like `FREETSA`
+  instead of an address, and `verify --validation-time`. `archive` takes the metadata options of
+  `timestamp`, and `--trust-store`.
+- `archiveTimestamp` returns `renewedTimestamps`, the number of valid earlier timestamps.
 - `TimestampSession.addLTVData` writes the LTV data before the timestamp.
 - `fallbackTsas`: other TSAs to try when the first one fails.
 - `signal` cancels a call, `totalTimeout` limits its whole duration, and `fetch` replaces

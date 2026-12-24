@@ -51,6 +51,15 @@ Encrypted PDFs:
 - `ignoreEncryption: true` no longer has an effect when signing. It used to add plain texts to an
   encrypted file, which damaged it. `extractTimestamps` and `verifyPdfTimestamps` still accept it.
 
+Command line:
+
+- An existing output file is replaced only if it is an earlier result for the same PDF. For any
+  other file, add `--force`. `timestamp URL *.pdf` with two matching files used to replace the
+  second one.
+- `timestamp --ignore-encryption` has no effect. Use `--password env:NAME` or `--password file:PATH`.
+- The log of `--verbose` goes to standard error, as warnings already did.
+- `archive` no longer says "renewed" if the PDF had no valid earlier timestamp.
+
 Reading timestamps:
 
 - A timestamp followed by something that is not a regular PDF update used to be unreadable. It is
@@ -80,6 +89,8 @@ Errors:
   `INVALID_ARGUMENT` instead of `NETWORK_ERROR`. Put credentials into `tsa.headers`.
 - Without `crypto.subtle`, as in browsers on pages without HTTPS, every function fails with
   `STATE_ERROR`. Verification used to report `verified: false` for good documents.
+- An object identifier in `policy` and the names and values in `tsa.headers` are checked before the
+  first request. Wrong ones used to end in retries, or in a request without the policy.
 - `SimpleTrustStore.addCertificate` throws `INVALID_ARGUMENT` for a file that it cannot read; it
   was `INVALID_RESPONSE`.
 

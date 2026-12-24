@@ -338,9 +338,14 @@ describe("offline PAdES validation-tool policy", () => {
             "utf8"
         );
         expect(cliPadesTest).not.toContain("local-tsa-fixture");
-        expect(cliPadesTest).toContain("createRFC3161TokenFixtureFromRequest");
-        expect(cliPadesTest).toContain('OPENSSL: "/nonexistent/pdf-rfc3161-openssl"');
-        expect(cliPadesTest).toContain("PATH: dirname(process.execPath)");
+        expect(cliPadesTest).toContain('from "../utils/cli-process.js"');
+        const cliProcess = readFileSync(
+            resolve(REPOSITORY_ROOT, "packages/tests/test/utils/cli-process.ts"),
+            "utf8"
+        );
+        expect(cliProcess).toContain("createRFC3161TokenFixtureFromRequest");
+        expect(cliProcess).toContain('OPENSSL: "/nonexistent/pdf-rfc3161-openssl"');
+        expect(cliProcess).toContain("PATH: dirname(process.execPath)");
 
         const limitations = readFileSync(
             resolve(REPOSITORY_ROOT, "docs/pdf-lib-incremental-save-limitations.md"),

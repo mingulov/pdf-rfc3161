@@ -1,93 +1,90 @@
-import { Command, InvalidArgumentError, Option } from "commander";
-import { realpathSync, statSync } from "node:fs";
+import { Command, Option } from "commander";
 import { readFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
 import {
     timestampPdf,
     archiveTimestamp,
     inspectPdfTimestamps,
-    validateTimestampTokenRFC8933Compliance,
     KNOWN_TSA_URLS,
     TimestampError,
     TimestampErrorCode,
     SimpleTrustStore,
-    type HashAlgorithm,
-    type TrustStore,
     setLogger,
+    type HashAlgorithm,
+    type TimestampOptions,
+    type TimestampResult,
+    type TrustStore,
+    type VerificationOptions,
 } from "pdf-rfc3161";
 import { formatDiagnosticUrl } from "pdf-rfc3161/internals";
-import type * as pkijs from "pkijs";
+import {
+    policy,
+    readHeaders,
+    readPassword,
+    tsaAddress,
+    usageError,
+    validationTime,
+    wholeNumber,
+} from "./arguments.js";
+import { assertInputSize, assertUsableOutput, generateOutputFilename } from "./files.js";
+import {
+    describeInspection,
+    describeResult,
+    EXIT_CODES,
+    printInspection,
+    printJson,
+    verdictOf,
+    visible,
+} from "./report.js";
 import { writeOutput } from "./write-output.js";
 
-// VERSION is injected by tsup at build time (via define: { VERSION: ... })
-// For dev/tsx execution, we handle it via globalThis check.
+/** The options of every command. */
+interface CommonOptions {
+    verbose: boolean;
+    json: boolean;
+    password?: string;
+}
 
-interface CliOptions {
+/** The options of the commands that write a PDF. */
+interface SigningOptions extends CommonOptions {
     output?: string;
     algorithm: HashAlgorithm;
-    ltv: boolean;
     reason?: string;
     location?: string;
     contactInfo?: string;
     name: string;
+    policy?: string;
+    tsaHeaders?: string;
     timeout: number;
     retry: number;
-    verbose: boolean;
-    optimize: boolean;
-    omitM: boolean;
     allowPrivateUrls: boolean;
+    requireLtv: boolean;
+    force: boolean;
 }
 
 const program = new Command();
 
-/** parseInt() would read "10abc" as 10. */
-function wholeNumber(minimum: number): (value: string) => number {
-    return (value) => {
-        if (!/^\d{1,9}$/.test(value) || Number(value) < minimum) {
-            throw new InvalidArgumentError(
-                `It must be a whole number of at least ${minimum.toString()}.`
-            );
-        }
-        return Number(value);
-    };
-}
-
 /** The library takes a plain Uint8Array; Buffer methods behave differently. */
-function withoutCopy({ buffer, byteOffset, length }: Buffer<ArrayBuffer>): Uint8Array {
+async function readPdf(path: string): Promise<Uint8Array> {
+    const { buffer, byteOffset, length } = await readFile(path);
     return new Uint8Array(buffer, byteOffset, length);
-}
-
-/**
- * Shows control and text-direction characters as escapes. Text from a PDF, a
- * certificate or a server could otherwise change the terminal or add a line
- * that looks like a verdict.
- */
-function visible(text: unknown): string {
-    return String(text).replace(
-        /[\p{Cc}\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu,
-        (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`
-    );
 }
 
 /** Sends the library's log to stderr; debug and info only with --verbose. */
 function useCliLogger(verbose: boolean): void {
-    const format = (message: string, args: unknown[]): string =>
-        [message, ...args.map((arg) => (arg instanceof Error ? arg.message : arg))]
-            .map(visible)
-            .join(" ");
+    const print =
+        (level: string) =>
+        (message: string, ...args: unknown[]): void => {
+            const texts = args.map((arg) => (arg instanceof Error ? arg.message : arg));
+            const line = [message, ...texts].map(visible).join(" ");
+            if (level === "WARN") console.warn(`[${level}] ${line}`);
+            else console.error(`[${level}] ${line}`);
+        };
+    const ignore = (): void => undefined;
     setLogger({
-        debug: (message, ...args) => {
-            if (verbose) console.debug(`[DEBUG] ${format(message, args)}`);
-        },
-        info: (message, ...args) => {
-            if (verbose) console.info(`[INFO] ${format(message, args)}`);
-        },
-        warn: (message, ...args) => {
-            console.warn(`[WARN] ${format(message, args)}`);
-        },
-        error: (message, ...args) => {
-            console.error(`[ERROR] ${format(message, args)}`);
-        },
+        debug: verbose ? print("DEBUG") : ignore,
+        info: verbose ? print("INFO") : ignore,
+        warn: print("WARN"),
+        error: print("ERROR"),
     });
 }
 
@@ -110,18 +107,177 @@ program
     .description("CLI tool for adding RFC 3161 timestamps to PDFs")
     .version(cliVersion);
 
-program
-    .command("timestamp")
-    .description("Add an RFC 3161 timestamp to a PDF document")
-    .argument("<tsa_url>", "TSA server URL (e.g., https://freetsa.org/tsr)")
-    .argument("<file>", "Input PDF file")
-    .argument("[bucket_output]", "Output file path (optional)")
-    .addOption(new Option("-o, --output <file>", "Output file (legacy option)").hideHelp())
-    .addOption(
-        new Option("-a, --algorithm <alg>", "Hash algorithm")
-            .choices(["SHA-256", "SHA-384", "SHA-512"])
-            .default("SHA-256")
-    )
+const PASSWORD_HELP =
+    "User or owner password of an encrypted PDF: env:NAME (a variable) or file:PATH";
+
+/** A command that asks a TSA and writes a PDF, with the options that all of them have. */
+function signingCommand(name: string, description: string, fieldName: string): Command {
+    return program
+        .command(name)
+        .description(description)
+        .argument(
+            "<tsa>",
+            "Address of the TSA (https://...), or a name like FREETSA (see pdf-rfc3161 --help)"
+        )
+        .argument("<file>", "Input PDF file")
+        .argument("[output]", "Output file (default: <file>-timestamped.pdf)")
+        .addOption(new Option("-o, --output <file>", "Output file (legacy option)").hideHelp())
+        .addOption(
+            new Option("-a, --algorithm <alg>", "Hash algorithm")
+                .choices(["SHA-256", "SHA-384", "SHA-512"])
+                .default("SHA-256")
+        )
+        .option("--policy <oid>", "Ask the TSA for this policy", policy)
+        .option(
+            "--tsa-headers <source>",
+            'HTTP headers for the TSA, such as credentials: env:NAME or file:PATH, with lines like "Name: value"'
+        )
+        .option("--password <source>", PASSWORD_HELP)
+        .option("--reason <text>", "Reason for the timestamp")
+        .option("--location <text>", "Location where the timestamp occurs")
+        .option("--contact-info <text>", "Contact info for the signer")
+        .option("--name <text>", "Name of the signature field", fieldName)
+        .option(
+            "--require-ltv",
+            "Fail and write nothing if any LTV data is missing, or a certificate is revoked",
+            false
+        )
+        .option(
+            "-f, --force",
+            "Replace an output file that is not an earlier result for the same PDF",
+            false
+        )
+        .option("--timeout <ms>", "Request timeout in milliseconds", wholeNumber(1), 30000)
+        .option("--retry <n>", "Number of retry attempts", wholeNumber(0), 3)
+        .option(
+            "--allow-private-urls",
+            "Allow loopback/private TSA URLs (on-premise TSAs; off by default)",
+            false
+        )
+        .option("--json", "Print the result as JSON", false)
+        .option("-v, --verbose", "Verbose output", false);
+}
+
+/** Prints a line for people, so it prints nothing with --json. */
+type Print = (line?: string) => void;
+
+interface SigningSteps<Result> {
+    /** Prints what is special about this command, with --verbose. */
+    announce: (print: Print) => void;
+    sign: (options: TimestampOptions) => Promise<Result>;
+    /** The first line about the result. */
+    summary: (result: Result) => string;
+    warnings: (result: Result) => string[];
+    /** What this command adds to the JSON. */
+    describe?: (result: Result) => object;
+}
+
+/** Everything that `timestamp` and `archive` have in common. */
+async function signFile<Result extends TimestampResult>(
+    [tsa, inputFile, output]: [string, string, string | undefined],
+    options: SigningOptions,
+    steps: SigningSteps<Result>
+): Promise<void> {
+    useCliLogger(options.verbose);
+    const print: Print = options.json
+        ? () => undefined
+        : (line = "") => {
+              console.log(line);
+          };
+    try {
+        const url = tsaAddress(tsa, inputFile);
+        const outputFile = output ?? options.output ?? generateOutputFilename(inputFile);
+        assertInputSize(inputFile);
+        assertUsableOutput(inputFile, outputFile, options.force);
+        const password = readPassword(options.password);
+        const headers = readHeaders(options.tsaHeaders);
+
+        if (options.verbose) {
+            print(`Input:     ${inputFile}`);
+            print(`Output:    ${outputFile}`);
+            print(`TSA:       ${formatDiagnosticUrl(url)}`);
+            print(`Algorithm: ${options.algorithm}`);
+            if (options.reason) print(`Reason:    ${options.reason}`);
+            if (options.location) print(`Location:  ${options.location}`);
+            if (options.contactInfo) print(`Contact:   ${options.contactInfo}`);
+            steps.announce(print);
+            print();
+        }
+
+        const pdf = await readPdf(inputFile);
+        if (options.verbose) {
+            print(`Read ${String(pdf.length)} bytes from ${inputFile}`);
+            print("Requesting timestamp from TSA...");
+        }
+
+        const result = await steps.sign({
+            pdf,
+            tsa: {
+                url,
+                hashAlgorithm: options.algorithm,
+                timeout: options.timeout,
+                retry: options.retry,
+                allowPrivateUrls: options.allowPrivateUrls,
+                ...(options.policy !== undefined && { policy: options.policy }),
+                ...(headers !== undefined && { headers }),
+            },
+            password,
+            reason: options.reason,
+            location: options.location,
+            contactInfo: options.contactInfo,
+            signatureFieldName: options.name,
+        });
+        if (options.requireLtv && result.ltvErrors !== undefined) {
+            throw new IncompleteLtvError(result.ltvErrors);
+        }
+
+        // Checked again just before writing, because the requests take their time.
+        assertUsableOutput(inputFile, outputFile, options.force);
+        await writeOutput(outputFile, result.pdf);
+
+        if (options.json) {
+            printJson({ ...describeResult(outputFile, result), ...steps.describe?.(result) });
+            return;
+        }
+        for (const warning of steps.warnings(result)) console.warn(`WARNING: ${visible(warning)}`);
+        print(steps.summary(result));
+        printResult(outputFile, pdf.length, result, options.verbose);
+    } catch (error: unknown) {
+        handleError(error, options.verbose, options.json);
+    }
+}
+
+function printResult(
+    outputFile: string,
+    inputSize: number,
+    { pdf, timestamp, ltvData }: TimestampResult,
+    verbose: boolean
+): void {
+    console.log(`  Output:      ${outputFile}`);
+    console.log(`  Time:        ${timestamp.genTime.toISOString()}`);
+    console.log(`  Policy:      ${timestamp.policy}`);
+
+    if (verbose) {
+        console.log(`  Serial:      ${timestamp.serialNumber}`);
+        console.log(`  Algorithm:   ${timestamp.hashAlgorithm}`);
+        console.log(`  Digest:      ${timestamp.messageDigest.slice(0, 32)}...`);
+        console.log(`  Certificate: ${timestamp.hasCertificate ? "included" : "not included"}`);
+        console.log(`  Input size:  ${inputSize.toLocaleString()} bytes`);
+        console.log(`  Output size: ${pdf.length.toLocaleString()} bytes`);
+        const delta = pdf.length - inputSize;
+        const deltaPercent = ((delta / inputSize) * 100).toFixed(1);
+        console.log(`  Size delta:  +${delta.toLocaleString()} bytes (+${deltaPercent}%)`);
+    }
+
+    if (ltvData) {
+        const { certificates, crls, ocspResponses } = ltvData;
+        console.log(
+            `  LTV Data:    ${String(certificates.length)} Certs, ${String(crls.length)} CRLs, ${String(ocspResponses.length)} OCSPs embedded`
+        );
+    }
+}
+
+signingCommand("timestamp", "Add an RFC 3161 timestamp to a PDF document", "Timestamp")
     // Library defaults enableLTV to true since 0.2.0. Use commander's --no-
     // syntax so the destructured `options.ltv` field defaults to true and
     // --no-ltv flips it to false. Passing the field verbatim keeps the CLI
@@ -130,150 +286,57 @@ program
         "--no-ltv",
         "Disable automatic DSS candidate material collection. LTV is on by default since 0.2.0 -- pass --no-ltv to opt out for a basic signature."
     )
-    .option("--reason <text>", "Reason for the timestamp")
-    .option("--location <text>", "Location where the timestamp occurs")
-    .option("--contact-info <text>", "Contact info for the signer")
-    .option("--name <text>", "Name of the signature field", "Timestamp")
-    .option("--timeout <ms>", "Request timeout in milliseconds", wholeNumber(1), 30000)
-    .option("--retry <n>", "Number of retry attempts", wholeNumber(0), 3)
-    .option(
-        "--allow-private-urls",
-        "Allow loopback/private TSA URLs (on-premise TSAs; off by default)",
-        false
-    )
-    .option("-v, --verbose", "Verbose output", false)
     .option("--optimize", "Optimize signature size (2-pass)", false)
     .option("--omit-m", "Compatibility syntax: /M is already omitted by default", false)
-    // Retained so existing scripts continue to parse the flag. The core gate
+    // Retained so existing scripts continue to parse these flags. The core gate
     // always rejects TSA statuses 4 and 5 before embedding.
     .option(
         "--reject-on-revocation-warning",
         "Deprecated no-op: TSA statuses 4/5 are always fatal",
         false
     )
-    .option("--ignore-encryption", "Process encrypted PDFs (off by default)", false)
+    .option("--ignore-encryption", "Deprecated no-op: use --password", false)
     .action(
         async (
-            tsaUrl: string,
-            inputFile: string,
-            bucketOutput: string | undefined,
-            options: CliOptions & { ignoreEncryption: boolean }
+            tsa: string,
+            file: string,
+            output: string | undefined,
+            options: SigningOptions & { ltv: boolean; optimize: boolean; omitM: boolean }
         ) => {
-            useCliLogger(options.verbose);
-            try {
-                // Handle output file logic: explicit argument > -o flag > auto-generated
-                const outputFile =
-                    bucketOutput ?? options.output ?? generateOutputFilename(inputFile);
-                assertOutputNotInput(inputFile, outputFile);
-
-                if (options.verbose) {
-                    console.log(`Input:     ${inputFile}`);
-                    console.log(`Output:    ${outputFile}`);
-                    console.log(`TSA:       ${formatDiagnosticUrl(tsaUrl)}`);
-                    console.log(`Algorithm: ${options.algorithm}`);
-                    console.log(`LTV:       ${options.ltv ? "enabled" : "disabled"}`);
-                    if (options.reason) console.log(`Reason:    ${options.reason}`);
-                    if (options.location) console.log(`Location:  ${options.location}`);
-                    if (options.contactInfo) console.log(`Contact:   ${options.contactInfo}`);
-                    console.log();
-                }
-
-                // Read input PDF
-                const pdfBytes = await readFile(inputFile);
-                const pdfData = withoutCopy(pdfBytes);
-
-                if (options.verbose) {
-                    console.log(`Read ${String(pdfBytes.length)} bytes from ${inputFile}`);
-                    console.log("Requesting timestamp from TSA...");
-                }
-
-                // Timestamp the PDF
-                const timestampOptions = {
-                    pdf: pdfData,
-                    tsa: {
-                        url: tsaUrl,
-                        hashAlgorithm: options.algorithm,
-                        timeout: options.timeout,
-                        retry: options.retry,
-                        allowPrivateUrls: options.allowPrivateUrls,
-                    },
-                    reason: options.reason,
-                    location: options.location,
-                    contactInfo: options.contactInfo,
-                    signatureFieldName: options.name,
-                    optimizePlaceholder: options.optimize,
-                    // The core preserves a caller's explicit legacy
-                    // `omitModificationTime: false`, but the CLI has no
-                    // documented emit-/M mode. Leave the property absent by
-                    // default; the RFC 3161 token carries the signed genTime.
-                    ...(options.omitM ? { omitModificationTime: true } : {}),
-                    enableLTV: options.ltv,
-                    // --reject-on-revocation-warning remains parser-compatible only.
-                    // Every non-granted TSA status is fatal in the core validator.
-                    ignoreEncryption: options.ignoreEncryption,
-                };
-
-                const result = await timestampPdf(timestampOptions);
-
-                // Re-verify just before writing: the TSA round-trip above
-                // leaves a long check-to-write window otherwise.
-                assertOutputNotInput(inputFile, outputFile);
-
-                // Write output
-                await writeOutput(outputFile, result.pdf);
-
-                console.log(`SUCCESS: Timestamp added successfully!`);
-                console.log(`  Output:      ${outputFile}`);
-                console.log(`  Time:        ${result.timestamp.genTime.toISOString()}`);
-                console.log(`  Policy:      ${result.timestamp.policy}`);
-
-                if (options.verbose) {
-                    console.log(`  Serial:      ${result.timestamp.serialNumber}`);
-                    console.log(`  Algorithm:   ${result.timestamp.hashAlgorithm}`);
-                    console.log(`  Digest:      ${result.timestamp.messageDigest.slice(0, 32)}...`);
-                    console.log(
-                        `  Certificate: ${
-                            result.timestamp.hasCertificate ? "included" : "not included"
-                        }`
-                    );
-                    console.log(`  Input size:  ${pdfBytes.length.toLocaleString()} bytes`);
-                    console.log(`  Output size: ${result.pdf.length.toLocaleString()} bytes`);
-                    const delta = result.pdf.length - pdfBytes.length;
-                    const deltaPercent = ((delta / pdfBytes.length) * 100).toFixed(1);
-                    console.log(
-                        `  Size delta:  +${delta.toLocaleString()} bytes (+${deltaPercent}%)`
-                    );
-                }
-
-                if (result.ltvData) {
-                    const certCount = result.ltvData.certificates.length;
-                    const crlCount = result.ltvData.crls.length;
-                    const ocspCount = result.ltvData.ocspResponses.length;
-                    console.log(
-                        `  LTV Data:    ${String(certCount)} Certs, ${String(crlCount)} CRLs, ${String(ocspCount)} OCSPs embedded`
-                    );
-                }
-                for (const message of result.ltvErrors ?? []) {
-                    console.warn(`WARNING: ${visible(message)}`);
-                }
-            } catch (error: unknown) {
-                handleError(error, options.verbose);
-            }
+            await signFile([tsa, file, output], options, {
+                announce: (print) => {
+                    print(`LTV:       ${options.ltv ? "enabled" : "disabled"}`);
+                },
+                sign: (common) => {
+                    if (options.requireLtv && !options.ltv) {
+                        throw usageError("--require-ltv cannot be used together with --no-ltv");
+                    }
+                    return timestampPdf({
+                        ...common,
+                        optimizePlaceholder: options.optimize,
+                        // The core preserves a caller's explicit legacy
+                        // `omitModificationTime: false`, but the CLI has no
+                        // documented emit-/M mode. Leave the property absent by
+                        // default; the RFC 3161 token carries the signed genTime.
+                        ...(options.omitM ? { omitModificationTime: true } : {}),
+                        enableLTV: options.ltv,
+                    });
+                },
+                summary: () => "SUCCESS: Timestamp added successfully!",
+                warnings: ({ ltvErrors = [] }) => ltvErrors,
+            });
         }
     );
 
-program
-    .command("archive")
-    .description("RFC 3161 document-timestamp renewal with global DSS candidate material")
-    .argument("<tsa_url>", "TSA server URL (e.g., https://freetsa.org/tsr)")
-    .argument("<file>", "Input PDF file")
-    .argument("[bucket_output]", "Output file path (optional)")
-    .addOption(new Option("-o, --output <file>", "Output file").hideHelp())
-    .addOption(
-        new Option("-a, --algorithm <alg>", "Hash algorithm")
-            .choices(["SHA-256", "SHA-384", "SHA-512"])
-            .default("SHA-256")
-    )
+const NOTHING_RENEWED =
+    "The PDF had no valid earlier timestamp, so there was nothing to renew. " +
+    "The new timestamp has no LTV data; the command `timestamp` adds it.";
+
+signingCommand(
+    "archive",
+    "RFC 3161 document-timestamp renewal with global DSS candidate material",
+    "ArchiveTimestamp"
+)
     // Commander's --no-* syntax stores the negated flag under the un-negated
     // name (`update`), defaulting to true. The previous code read
     // `cmdOptions.noUpdate` which is always undefined, so the flag was a
@@ -282,87 +345,75 @@ program
         "--no-update",
         "Skip embedded OCSP/CRL candidates from verified document timestamps (their certificates remain; fresh candidates may still be fetched)"
     )
-    .option("--name <text>", "Name of the signature field", "ArchiveTimestamp")
-    .option("--timeout <ms>", "Request timeout in milliseconds", wholeNumber(1), 30000)
-    .option("--retry <n>", "Number of retry attempts", wholeNumber(0), 3)
     .option(
-        "--allow-private-urls",
-        "Allow loopback/private TSA URLs (on-premise TSAs; off by default)",
-        false
+        "--trust-store <path>",
+        "Renew only if every earlier timestamp is valid and trusted by these certificates (PEM, DER or PKCS #7)"
     )
-    .option("-v, --verbose", "Verbose output", false)
     .action(
         async (
-            tsaUrl: string,
-            inputFile: string,
-            bucketOutput: string | undefined,
-            cmdOptions: CliOptions & { update: boolean }
+            tsa: string,
+            file: string,
+            output: string | undefined,
+            options: SigningOptions & { update: boolean; trustStore?: string }
         ) => {
-            useCliLogger(cmdOptions.verbose);
-            try {
-                const outputFile =
-                    bucketOutput ?? cmdOptions.output ?? generateOutputFilename(inputFile);
-                assertOutputNotInput(inputFile, outputFile);
-
-                if (cmdOptions.verbose) {
-                    console.log(`RFC 3161 document-timestamp renewal`);
-                    console.log(`Input:     ${inputFile}`);
-                    console.log(`Output:    ${outputFile}`);
-                    console.log(`TSA:       ${formatDiagnosticUrl(tsaUrl)}`);
-                    console.log(
-                        `Update:    ${cmdOptions.update ? "Collect candidate revocation material" : "Skip embedded OCSP/CRL candidates; timestamp certificates remain and fresh candidates may still be fetched"}`
+            await signFile([tsa, file, output], options, {
+                announce: (print) => {
+                    print(`RFC 3161 document-timestamp renewal`);
+                    print(
+                        `Update:    ${options.update ? "Collect candidate revocation material" : "Skip embedded OCSP/CRL candidates; timestamp certificates remain and fresh candidates may still be fetched"}`
                     );
-                    console.log();
-                }
-
-                const pdfBytes = await readFile(inputFile);
-                const pdfData = withoutCopy(pdfBytes);
-
-                if (cmdOptions.verbose) {
-                    console.log("Processing document...");
-                }
-
-                const result = await archiveTimestamp({
-                    pdf: pdfData,
-                    tsa: {
-                        url: tsaUrl,
-                        hashAlgorithm: cmdOptions.algorithm,
-                        timeout: cmdOptions.timeout,
-                        retry: cmdOptions.retry,
-                        allowPrivateUrls: cmdOptions.allowPrivateUrls,
-                    },
-                    signatureFieldName: cmdOptions.name,
-                    includeExistingRevocationData: cmdOptions.update,
-                });
-
-                // Re-verify just before writing: the archive round-trip above
-                // leaves a long check-to-write window otherwise.
-                assertOutputNotInput(inputFile, outputFile);
-
-                await writeOutput(outputFile, result.pdf);
-
-                console.log(`SUCCESS: RFC 3161 document timestamp renewed!`);
-                console.log(`  Output:      ${outputFile}`);
-                console.log(`  Time:        ${result.timestamp.genTime.toISOString()}`);
-
-                if (result.ltvData) {
-                    const certCount = result.ltvData.certificates.length;
-                    const crlCount = result.ltvData.crls.length;
-                    const ocspCount = result.ltvData.ocspResponses.length;
-                    console.log(
-                        `  LTV Data:    ${String(certCount)} Certs, ${String(crlCount)} CRLs, ${String(ocspCount)} OCSPs embedded`
-                    );
-                }
-            } catch (err: unknown) {
-                handleError(err, cmdOptions.verbose);
-            }
+                },
+                sign: async (common) => {
+                    const trustStore = await loadTrustStore(options.trustStore);
+                    const result = await archiveTimestamp({
+                        ...common,
+                        includeExistingRevocationData: options.update,
+                        ...(trustStore && {
+                            strictExistingVerification: true,
+                            existingTimestampVerifyOptions: { trustStore },
+                        }),
+                    });
+                    if (options.requireLtv && result.renewedTimestamps === 0) {
+                        throw new IncompleteLtvError([NOTHING_RENEWED]);
+                    }
+                    return result;
+                },
+                summary: ({ renewedTimestamps }) =>
+                    renewedTimestamps === 0
+                        ? "SUCCESS: Timestamp added."
+                        : `SUCCESS: RFC 3161 document timestamp renewed! Earlier timestamps: ${String(renewedTimestamps)}`,
+                // The library's log already names the gaps in the LTV data.
+                warnings: ({ renewedTimestamps }) =>
+                    renewedTimestamps === 0 ? [NOTHING_RENEWED] : [],
+                describe: ({ renewedTimestamps }) => ({ renewedTimestamps }),
+            });
         }
     );
+
+interface VerifyOptions extends CommonOptions {
+    rfc8933: boolean;
+    requireEku: boolean;
+    requireValidity: boolean;
+    strictEss: boolean;
+    trustStore?: string;
+    validationTime?: VerificationOptions["chainValidationTime"];
+    ignoreEncryption: boolean;
+}
 
 program
     .command("verify")
     .description("Verify RFC 3161 timestamps in a PDF document")
     .argument("<file>", "PDF file to verify")
+    .option("--trust-store <path>", "File with the trusted certificates (PEM, DER or PKCS #7)")
+    .option(
+        "--validation-time <time>",
+        'When the certificates must have been valid: "genTime" (when each timestamp was made), ' +
+            '"current", or a time like 2027-01-31. Without it, the newest timestamp is checked now, ' +
+            "and every older one at the time of the next newer valid one.",
+        validationTime
+    )
+    .option("--password <source>", PASSWORD_HELP)
+    .option("--json", "Print the result as JSON", false)
     .option("-v, --verbose", "Show detailed timestamp information", false)
     .option("--rfc8933", "Validate RFC 8933 CMS Algorithm Identifier Protection compliance", false)
     // The library defaults `requireTimestampingEKU` and
@@ -382,213 +433,64 @@ program
     // Keep this flag as a positive opt-in so the CLI matches the library
     // default. Audit F6 reverted the earlier over-correction to --no-strict-ess.
     .option("--strict-ess", "Enforce strict PAdES ESS-cert-id matching (off by default)", false)
-    .option("--trust-store <path>", "File with the trusted certificates (PEM, DER or PKCS #7)")
-    .option("--ignore-encryption", "Process encrypted PDFs (off by default)", false)
-    .action(
-        async (
-            inputFile: string,
-            options: Pick<CliOptions, "verbose"> & {
-                rfc8933: boolean;
-                requireEku: boolean;
-                requireValidity: boolean;
-                strictEss: boolean;
-                trustStore?: string;
-                ignoreEncryption: boolean;
+    .option(
+        "--ignore-encryption",
+        "Read an encrypted PDF without its password; its texts stay unreadable",
+        false
+    )
+    .action(async (inputFile: string, options: VerifyOptions) => {
+        useCliLogger(options.verbose);
+        try {
+            if (options.validationTime !== undefined && options.trustStore === undefined) {
+                throw usageError("--validation-time needs --trust-store");
             }
-        ) => {
-            useCliLogger(options.verbose);
-            try {
-                if (options.verbose) {
-                    console.log(`Verifying: ${inputFile}\n`);
-                }
+            const verbose = options.verbose && !options.json;
+            if (verbose) console.log(`Verifying: ${inputFile}\n`);
 
-                let trustStore: TrustStore | undefined;
-                if (options.trustStore) {
-                    trustStore = await loadTrustStore(options.trustStore);
-                    if (options.verbose) {
-                        console.log(`Trust store loaded from ${options.trustStore}`);
-                    }
-                }
+            const trustStore = await loadTrustStore(options.trustStore);
+            if (verbose && trustStore) {
+                console.log(`Trust store loaded from ${String(options.trustStore)}`);
+            }
 
-                // Read input PDF
-                const pdfBytes = await readFile(inputFile);
-                const pdfData = withoutCopy(pdfBytes);
+            // One pass finds and verifies all timestamps and counts the LTV data.
+            const inspection = await inspectPdfTimestamps(await readPdf(inputFile), {
+                trustStore,
+                requireTimestampingEKU: options.requireEku,
+                requireCertValidAtGenTime: options.requireValidity,
+                strictESSValidation: options.strictEss,
+                password: readPassword(options.password),
+                ignoreEncryption: options.ignoreEncryption,
+                chainValidationTime: options.validationTime,
+            });
 
-                // One pass finds and verifies all timestamps and counts the LTV data.
-                const {
-                    timestamps,
-                    unreadable,
-                    dss: dssInfo,
-                } = await inspectPdfTimestamps(pdfData, {
-                    trustStore,
-                    requireTimestampingEKU: options.requireEku,
-                    requireCertValidAtGenTime: options.requireValidity,
-                    strictESSValidation: options.strictEss,
-                    ignoreEncryption: options.ignoreEncryption,
+            if (options.json) {
+                printJson(describeInspection(inputFile, inspection, options.rfc8933));
+            } else {
+                printInspection(inspection, {
+                    verbose: options.verbose,
+                    rfc8933: options.rfc8933,
+                    hasValidationTime: options.validationTime !== undefined,
                 });
-
-                if (dssInfo && (dssInfo.certs > 0 || dssInfo.crls > 0 || dssInfo.ocsps > 0)) {
-                    console.log(`Document Security Store (LTV):`);
-                    console.log(`  Certificates:   ${String(dssInfo.certs)}`);
-                    console.log(`  CRLs:           ${String(dssInfo.crls)}`);
-                    console.log(`  OCSP Responses: ${String(dssInfo.ocsps)}`);
-                    console.log();
-                }
-
-                if (unreadable.length > 0) {
-                    const names = unreadable
-                        .map(({ fieldName, reason }) => visible(`'${fieldName}' (${reason})`))
-                        .join(", ");
-                    console.log(
-                        `WARN: ${unreadable.length.toString()} timestamp(s) could not be read: ${names}`
-                    );
-                }
-
-                if (timestamps.length === 0) {
-                    if (unreadable.length === 0) {
-                        console.log("No RFC 3161 timestamps found in this PDF.");
-                    }
-                    process.exit(1);
-                }
-
-                console.log(`Found ${timestamps.length.toString()} timestamp(s):\n`);
-
-                for (let i = 0; i < timestamps.length; i++) {
-                    const verified = timestamps[i];
-                    if (!verified) continue;
-                    const ts = verified;
-
-                    console.log(`Timestamp ${(i + 1).toString()}:`);
-                    console.log(`  Field:         ${visible(ts.fieldName)}`);
-                    console.log(`  Time:          ${ts.info.genTime.toISOString()}`);
-                    console.log(`  Policy:        ${ts.info.policy}`);
-
-                    if (ts.reason) console.log(`  Reason:        ${visible(ts.reason)}`);
-                    if (ts.location) console.log(`  Location:      ${visible(ts.location)}`);
-                    if (ts.contactInfo) console.log(`  Contact:       ${visible(ts.contactInfo)}`);
-                    if (ts.m) console.log(`  Signed At:     ${ts.m.toISOString()}`);
-
-                    if (verified.verified) {
-                        if (trustStore) {
-                            console.log(
-                                "  Status:        [OK] Cryptographically consistent and trusted under supplied policy"
-                            );
-                        } else {
-                            console.log(
-                                "  Status:        [OK] Cryptographically consistent; TSA trust NOT EVALUATED (no --trust-store supplied)"
-                            );
-                        }
-                    } else {
-                        console.log(`  Status:        [FAIL] Verification failed`);
-                        if (verified.verificationError !== undefined) {
-                            console.log(`  Error:         ${visible(verified.verificationError)}`);
-                        }
-                    }
-
-                    // Do not infer a TSA name from certificate order: the
-                    // selected signer is determined by the CMS SID.
-                    if (verified.certificates && verified.certificates.length > 0) {
-                        const count = verified.certificates.length;
-                        console.log(`  Certificates:  ${String(count)} embedded`);
-
-                        if (options.verbose) {
-                            console.log(`  Chain:         ${String(count)} certificates`);
-                            verified.certificates.forEach(
-                                (cert: pkijs.Certificate, idx: number) => {
-                                    const subject = getCommonName(cert.subject);
-                                    const issuer = getCommonName(cert.issuer);
-                                    const serial = cert.serialNumber.valueBlock.toString();
-                                    console.log(`    [${String(idx)}] Subject: ${visible(subject)}`);
-                                    console.log(`        Issuer:  ${visible(issuer)}`);
-                                    console.log(`        Serial:  ${serial}`);
-                                }
-                            );
-                        }
-                    }
-
-                    // RFC 8933 compliance validation
-                    if (options.rfc8933 && verified.verified) {
-                        const rfc8933Result = validateTimestampTokenRFC8933Compliance(ts.token);
-                        if (rfc8933Result.compliant) {
-                            console.log(`  RFC 8933:      [OK] Compliant`);
-                        } else {
-                            console.log(
-                                `  RFC 8933:      [WARN] ${visible(rfc8933Result.issues.join(", "))}`
-                            );
-                        }
-
-                        if (options.verbose) {
-                            console.log(
-                                `  Digest consistency: ${rfc8933Result.digestAlgorithmConsistency ? "OK" : "FAIL"}`
-                            );
-                            console.log(
-                                `  Algorithm protection: ${rfc8933Result.hasAlgorithmProtection ? "present" : "missing"}`
-                            );
-                        }
-                    }
-
-                    if (options.verbose) {
-                        console.log(`  Serial:        ${ts.info.serialNumber}`);
-                        console.log(`  Algorithm:     ${ts.info.hashAlgorithm}`);
-                        console.log(`  Digest:        ${ts.info.messageDigest.slice(0, 32)}...`);
-                        console.log(
-                            `  Certificate:   ${ts.info.hasCertificate ? "included" : "not included"}`
-                        );
-                        console.log(`  Covers whole:  ${ts.coversWholeDocument ? "yes" : "no"}`);
-                    }
-
-                    console.log();
-                }
-
-                if (!timestamps.some((ts) => ts.coversWholeDocument)) {
-                    console.log(
-                        "WARN: This PDF was extended after its newest timestamp, which does not cover that part. " +
-                            "It can be LTV data, which versions before 0.4.3 added there, or a change to the document."
-                    );
-                }
-
-                // Summary
-                const verifiedCount = timestamps.filter(
-                    (ts: { verified: boolean }) => ts.verified
-                ).length;
-                const total = timestamps.length + unreadable.length;
-                if (verifiedCount === total) {
-                    if (trustStore) {
-                        console.log(
-                            `SUCCESS: All ${String(timestamps.length)} timestamp(s) are cryptographically consistent and trusted under supplied policy.`
-                        );
-                    } else {
-                        console.log(
-                            `SUCCESS: All ${String(timestamps.length)} timestamp(s) are cryptographically consistent; TSA trust was NOT EVALUATED (no --trust-store supplied).`
-                        );
-                        // Exit 2 (not 0): automation must not mistake
-                        // untrusted-but-consistent output for trusted output.
-                        process.exit(2);
-                    }
-                } else {
-                    console.log(
-                        `WARN: ${String(verifiedCount)}/${String(total)} timestamp(s) verified.`
-                    );
-                    process.exit(1);
-                }
-            } catch (err) {
-                handleError(err, options.verbose);
             }
+            process.exitCode = EXIT_CODES[verdictOf(inspection)];
+        } catch (error) {
+            handleError(error, options.verbose, options.json);
         }
-    );
+    });
 
 // Add examples section to help text
 program.addHelpText(
     "after",
     `
-KNOWN TSA SERVERS:
+KNOWN TSA SERVERS (the name can be used instead of the address):
     ${Object.entries(KNOWN_TSA_URLS)
         .map(([name, url]) => `${name.padEnd(12)} ${url}`)
         .join("\n    ")}
 `
 );
 
-async function loadTrustStore(path: string): Promise<TrustStore> {
+async function loadTrustStore(path: string | undefined): Promise<TrustStore | undefined> {
+    if (path === undefined) return undefined;
     const store = new SimpleTrustStore();
     try {
         store.addCertificate(await readFile(path));
@@ -599,94 +501,31 @@ async function loadTrustStore(path: string): Promise<TrustStore> {
     return store;
 }
 
-function handleError(err: unknown, verbose: boolean): void {
-    if (err instanceof TimestampError) {
-        console.error(`Error [${err.code.toString()}]: ${visible(err.message)}`);
-        if (verbose && "cause" in err && err.cause instanceof Error) {
-            console.error("Cause:", visible(err.cause.message));
+class IncompleteLtvError extends Error {
+    readonly code = "LTV_INCOMPLETE";
+
+    constructor(problems: string[]) {
+        super(`No file was written, because the LTV data is not complete: ${problems.join("; ")}`);
+    }
+}
+
+function handleError(error: unknown, verbose: boolean, json = false): void {
+    const message = error instanceof Error ? error.message : "An unknown error occurred";
+    const code = (error as { code?: unknown } | undefined)?.code;
+    if (json) printJson({ error: { code: code ?? null, message } });
+
+    if (error instanceof TimestampError) {
+        console.error(`Error [${error.code}]: ${visible(message)}`);
+        if (error.code === TimestampErrorCode.PASSWORD_ERROR) {
+            console.error("Give it with --password env:NAME or --password file:PATH.");
         }
-    } else if (err instanceof Error) {
-        console.error(`Error: ${visible(err.message)}`);
+        if (verbose && error.cause instanceof Error) {
+            console.error("Cause:", visible(error.cause.message));
+        }
     } else {
-        console.error("An unknown error occurred");
+        console.error(error instanceof Error ? `Error: ${visible(message)}` : message);
     }
     process.exit(1);
-}
-
-/**
- * Resolve a path for same-file comparison: canonicalize through the
- * filesystem when the path exists (follows symlinks, normalizes case on
- * macOS/Windows tmpdirs), otherwise fall back to absolute resolution so a
- * not-yet-created output still compares correctly against the input.
- */
-function resolveSameFileCandidate(candidate: string): string {
-    try {
-        return realpathSync(candidate);
-    } catch {
-        return resolve(candidate);
-    }
-}
-
-/**
- * Filesystem identity of an existing path. statSync follows symlinks, so
- * this catches same-path, symlink, hardlink, and case-variant aliases of
- * one file. Returns null when the path cannot be stated (missing file).
- */
-function fileIdentity(candidate: string): string | null {
-    try {
-        const stats = statSync(candidate);
-        return `${stats.dev.toString()}:${stats.ino.toString()}`;
-    } catch {
-        return null;
-    }
-}
-
-/**
- * Refuse to write the output over the input file. Called before any read
- * or network attempt so a same-path invocation fails fast and offline,
- * and again immediately before writing to narrow the check-to-write
- * window. (A local hardlink swap in between remains theoretically
- * possible; this guard targets operator error, not a hostile filesystem.)
- */
-function assertOutputNotInput(inputFile: string, outputFile: string): void {
-    const inputId = fileIdentity(inputFile);
-    const outputId = fileIdentity(outputFile);
-    const sameFile =
-        (inputId !== null && inputId === outputId) ||
-        resolveSameFileCandidate(outputFile) === resolveSameFileCandidate(inputFile);
-    if (sameFile) {
-        throw new TimestampError(
-            TimestampErrorCode.INVALID_ARGUMENT,
-            `Refusing to overwrite the input file (output "${outputFile}" is the same file as the input). Choose a different output path.`
-        );
-    }
-}
-
-function generateOutputFilename(inputFile: string): string {
-    const dir = dirname(inputFile);
-    const base = basename(inputFile);
-    const dotIndex = base.lastIndexOf(".");
-
-    if (dotIndex > 0) {
-        const name = base.slice(0, dotIndex);
-        const ext = base.slice(dotIndex);
-        return join(dir, `${name}-timestamped${ext}`);
-    }
-
-    return join(dir, `${base}-timestamped`);
-}
-
-function getCommonName(dn: pkijs.RelativeDistinguishedNames): string {
-    for (const set of dn.typesAndValues) {
-        if (set.type === "2.5.4.3") {
-            return set.value.valueBlock.value as string;
-        }
-    }
-    const first = dn.typesAndValues[0];
-    if (first) {
-        return first.value.valueBlock.value as string;
-    }
-    return "Unknown";
 }
 
 export { handleError, generateOutputFilename, program };
