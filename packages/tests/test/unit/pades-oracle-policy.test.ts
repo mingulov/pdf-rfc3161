@@ -348,11 +348,11 @@ describe("offline PAdES validation-tool policy", () => {
         expect(cliProcess).toContain("PATH: dirname(process.execPath)");
 
         const limitations = readFileSync(
-            resolve(REPOSITORY_ROOT, "docs/pdf-lib-incremental-save-limitations.md"),
+            resolve(REPOSITORY_ROOT, "docs/pdf-library-limitations.md"),
             "utf8"
         );
         expect(limitations).toContain("raw active offsets or revision ownership");
         expect(limitations).toMatch(/targeted ByteRange checks do not harden the loader/i);
-        expect(limitations).toMatch(/future work\s+separate/);
+        expect(limitations).toContain("They are not a sandbox.");
     });
 });

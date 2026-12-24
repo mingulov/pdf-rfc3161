@@ -102,6 +102,13 @@ Removed, because it could not work:
 - `dssCertRefs`, `dssCrlRefs`, `dssOcspRefs` and `timestampRef` of `addVRI` and `addVRIEnhanced`,
   which always threw.
 
+PDF library:
+
+- PDFs are read and written with `@cantoo/pdf-lib` 2.11.1 instead of `pdf-lib-incremental-save`.
+  Nothing in our API uses its types. If your bundler configuration names the old package, for
+  example to put it into a chunk of its own, use the new name. An installation takes about 38 MB
+  instead of 30 MB, because the new package contains more builds of itself.
+
 RFC 5544 and RFC 8933:
 
 - The functions for RFC 5544 envelopes are deprecated. No other tool reads their format, and
@@ -1156,10 +1163,8 @@ pnpm --filter pdf-rfc3161-tests test:package
 For the tool-role boundaries and a reproducible later Acrobat Reader
 observation, see [docs/validation-tools.md](./docs/validation-tools.md) and
 [docs/manual-acrobat-validation.md](./docs/manual-acrobat-validation.md).
-These tests do not change the official `pdf-lib-incremental-save@1.17.4`
-loader boundary. Its hostile-PDF parsing and resource limitations remain
-separate and deferred; see
-[docs/pdf-lib-incremental-save-limitations.md](./docs/pdf-lib-incremental-save-limitations.md).
+These tests say nothing about hostile PDFs; see
+[docs/pdf-library-limitations.md](./docs/pdf-library-limitations.md).
 
 ---
 

@@ -10,7 +10,7 @@ Use [validation-tools.md](validation-tools.md) for the role boundaries of Acroba
 qpdf, pyHanko, and OpenSSL. Do not process an untrusted PDF outside
 resource-limited isolation; the supported signing workflow expects a clean,
 structurally valid input. See
-[pdf-lib-incremental-save-limitations.md](pdf-lib-incremental-save-limitations.md).
+[pdf-library-limitations.md](pdf-library-limitations.md).
 
 Use the tested build's equivalent controls, guided by Adobe's primary documentation for
 [validation](https://helpx.adobe.com/uk/acrobat/desktop/e-sign-documents/manage-digital-signatures/validate-digital-sign.html?screen=modern),

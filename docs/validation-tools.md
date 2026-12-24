@@ -127,7 +127,5 @@ and all transitive dependencies before distribution.
 
 ## Related boundaries
 
-The required validators do not change the PDF loader trust boundary. The project stays
-on the official `pdf-lib-incremental-save@1.17.4`; its loader limitations are separate,
-documented, and deferred in [pdf-lib-incremental-save-limitations.md](pdf-lib-incremental-save-limitations.md).
-Use a resource-limited sandbox for hostile PDFs.
+The validators check our output. They say nothing about reading hostile PDFs, see
+[The PDF library and its limits](pdf-library-limitations.md).

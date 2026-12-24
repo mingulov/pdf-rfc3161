@@ -683,11 +683,9 @@ password fails with `PASSWORD_ERROR` before anything is sent to the TSA.
 - The library creates document timestamps, not signature timestamps on existing signatures
 - The signer expects a clean, structurally valid input PDF. It preserves existing bytes and
   is not a PDF sanitizer, repair tool, or hostile-file validation gateway.
-- The official `pdf-lib-incremental-save@1.17.4` loader has separate hostile-PDF
-  resource and parsing limitations. Read
-  [pdf-lib-incremental-save limitations](./docs/pdf-lib-incremental-save-limitations.md)
-  before broadening a deployment to untrusted input; use a resource-limited sandbox when
-  hostile inputs are in scope.
+- A work limit stops small hostile PDFs, but time and memory still grow with the size of the
+  file. If strangers can upload files, use a low `maxSize` and a sandbox with limits. See
+  [The PDF library and its limits](./docs/pdf-library-limitations.md).
 
 ## Maintainer validation
 

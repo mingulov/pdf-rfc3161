@@ -78,8 +78,8 @@ One pull request updates everything together. Each version is written down in on
 1. Remove the entries under `overrides` in `pnpm-workspace.yaml` and run `pnpm install` and
    `pnpm audit --audit-level=moderate`. Put back only what the audit still needs.
 2. Read the changelog of each runtime dependency of `packages/core`. The PDF library is pinned
-   exactly, because we rely on some of its internals. After changing it, also check the output in
-   Adobe Acrobat Reader (`docs/manual-acrobat-validation.md`).
+   exactly, because we rely on some of its internals. `docs/pdf-library-limitations.md` has the
+   steps for a new version. They end with a look at the output in Adobe Acrobat Reader.
 3. Run `pnpm build`, `pnpm typecheck`, `pnpm lint` and `pnpm test:full`. CI adds the PAdES tools,
    the browsers, macOS and Windows.
 
