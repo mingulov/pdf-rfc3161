@@ -153,6 +153,7 @@ export class ValidationSession {
         clockSkewMs: number;
         maxAgeWithoutNextUpdateMs: number;
         includeOCSPNonce: boolean;
+        requireOCSPNonce: boolean;
         budget: OperationBudgetLimits | undefined;
     };
     private state: "initialized" | "validating" | "completed" = "initialized";
@@ -187,6 +188,12 @@ export class ValidationSession {
                 "ValidationSession maxAgeWithoutNextUpdateMs must be finite and non-negative"
             );
         }
+        if (options.requireOCSPNonce === true && options.includeOCSPNonce === false) {
+            throw new TimestampError(
+                TimestampErrorCode.INVALID_ARGUMENT,
+                "ValidationSession requireOCSPNonce needs includeOCSPNonce"
+            );
+        }
         if (options.budget !== undefined) {
             assertValidOperationBudgetLimits(options.budget);
         }
@@ -200,6 +207,7 @@ export class ValidationSession {
             maxAgeWithoutNextUpdateMs:
                 options.maxAgeWithoutNextUpdateMs ?? DEFAULT_OCSP_MAX_AGE_WITHOUT_NEXT_UPDATE_MS,
             includeOCSPNonce: options.includeOCSPNonce ?? true,
+            requireOCSPNonce: options.requireOCSPNonce ?? false,
             budget: options.budget === undefined ? undefined : { ...options.budget },
         };
     }
@@ -253,7 +261,7 @@ export class ValidationSession {
             const issuerCandidates = chain.filter(
                 (candidate) =>
                     !certificatesByteEqual(candidate, cert) &&
-                    candidate.subject.toString() === cert.issuer.toString()
+                    candidate.subject.isEqual(cert.issuer)
             );
             this.queueCertificate(cert, { issuerCandidates });
         }
@@ -452,6 +460,7 @@ export class ValidationSession {
                 checkDate: budget.checkTime,
                 clockSkewMs: this.options.clockSkewMs,
                 maxAgeWithoutNextUpdateMs: this.options.maxAgeWithoutNextUpdateMs,
+                requireNonce: this.options.requireOCSPNonce,
             });
             this.assertRun(run);
         } catch (e) {

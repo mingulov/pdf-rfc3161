@@ -277,25 +277,21 @@ describe("LTV operation budget (T08)", () => {
         });
 
         it("counts failed bodies and stops issuing fetches once bytes tip over", async () => {
-            const chain = await certificateChain();
+            const certificates = await certificatePair();
             mockGetOCSPURI.mockReturnValue(OCSP_URL);
-            mockGetCRLDistributionPoints.mockReturnValue([CRL_URL]);
+            mockGetCRLDistributionPoints.mockReturnValue([CRL_URL, `${CRL_URL}?second`]);
             const ocspFetcher = vi.fn(async (_url: string, _request: Uint8Array) =>
                 garbageBytes(100)
             );
             const crlFetcher = vi.fn(async (_url: string) => garbageBytes(100));
 
             const result = await completeLTVData(
-                {
-                    certificates: [chain.leafDer, chain.midDer, chain.rootDer],
-                    crls: [],
-                    ocspResponses: [],
-                },
+                { certificates, crls: [], ocspResponses: [] },
                 settingsWithBudget({ fetchers: { ocspFetcher, crlFetcher } }, { maxBytes: 150 })
             );
 
-            // Leaf OCSP (100) + leaf CRL fallback (100, tipping over at 200)
-            // are consumed; the mid OCSP fetch must never be issued.
+            // The OCSP answer and the first CRL (100 bytes each) use up the
+            // budget; the second CRL must never be requested.
             expect(ocspFetcher).toHaveBeenCalledTimes(1);
             expect(crlFetcher).toHaveBeenCalledTimes(1);
             expect(result.errors.join("\n")).toMatch(/operation budget exhausted/);
@@ -383,8 +379,9 @@ describe("LTV operation budget (T08)", () => {
 
             expect(certFetcher).toHaveBeenCalledTimes(1);
             expect(result.errors).toEqual([
-                expect.stringContaining("is not a DER certificate"),
+                expect.stringContaining("is not a certificate"),
                 expect.stringContaining("operation budget exhausted"),
+                expect.stringContaining("No revocation data"),
             ]);
         });
 

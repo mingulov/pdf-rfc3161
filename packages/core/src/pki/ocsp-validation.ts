@@ -129,6 +129,8 @@ export interface ValidateOCSPOptions {
      * than checkDate minus skew minus this age is stale.
      */
     maxAgeWithoutNextUpdateMs: number;
+    /** Refuse a response without the nonce of the request. */
+    requireNonce?: boolean;
 }
 
 interface OCSPRequestBinding {
@@ -1418,6 +1420,9 @@ async function evaluateOCSPEvidence(
         );
         if (unknownCriticalSingle !== null) return unknownEvidence(unknownCriticalSingle);
     }
+    // Why the answer is not good enough for "good". It could be an older one,
+    // sent again to hide a revocation, so "revoked" is accepted all the same.
+    let missingNonce: string | null = null;
     if (binding.nonce !== null) {
         const echoes = responseExtensions.filter(
             (extension) => extension.extnID === OCSP_NONCE_OID
@@ -1432,11 +1437,10 @@ async function evaluateOCSPEvidence(
             // Answers that are signed in advance carry no nonce (RFC 5019). They
             // are accepted for the time that the CA states; the freshness check
             // below enforces it.
-            if (matches.some((match) => match.nextUpdate === undefined)) {
-                return unknownEvidence(
-                    "OCSP: response has neither the nonce of the request nor a nextUpdate; " +
-                        "revocation status unknown"
-                );
+            if (options.requireNonce === true) {
+                missingNonce = "response does not contain the nonce of the request";
+            } else if (matches.some((match) => match.nextUpdate === undefined)) {
+                missingNonce = "response has neither the nonce of the request nor a nextUpdate";
             }
         } else {
             let echoed: Uint8Array;
@@ -1597,6 +1601,9 @@ async function evaluateOCSPEvidence(
     const matched = statuses[0];
     let status: RevocationStatus = "unknown";
     if (matched === CertificateStatus.GOOD) {
+        if (missingNonce !== null) {
+            return unknownEvidence(`OCSP: ${missingNonce}; revocation status unknown`);
+        }
         status = "good";
     } else if (matched === CertificateStatus.REVOKED) {
         status = "revoked";

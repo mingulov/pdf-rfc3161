@@ -14,6 +14,7 @@ import {
     OCSP_NONCE_OID,
 } from "../../../core/src/pki/ocsp-utils.js";
 import type {
+    ValidationSessionOptions,
     RevocationDataFetcher,
     ValidationCache,
 } from "../../../core/src/pki/validation-types.js";
@@ -1279,7 +1280,10 @@ describe("OCSP authentication (T06)", () => {
 
         // Most public CAs sign their answers in advance (RFC 5019), so these
         // cannot contain the nonce of a request.
-        const answerWithoutNonce = (nextUpdate: Date | undefined) =>
+        const answerWithoutNonce = (
+            nextUpdate: Date | undefined,
+            status: "good" | "revoked" = "good"
+        ) =>
             createSignedOCSPResponse(ca.cert, {
                 signerKeys: ca.keys,
                 producedAt: PRODUCED_AT,
@@ -1287,7 +1291,8 @@ describe("OCSP authentication (T06)", () => {
                     {
                         cert: leaf.cert,
                         issuer: ca.cert,
-                        status: "good",
+                        status,
+                        ...(status === "revoked" && { revocationTime: PRODUCED_AT }),
                         thisUpdate: THIS_UPDATE,
                         nextUpdate,
                     },
@@ -1309,6 +1314,32 @@ describe("OCSP authentication (T06)", () => {
             expect(late.status).toBe("unknown");
         });
 
+        it("can insist on the nonce, against the replay of an older answer", async () => {
+            const statusWith = async (
+                options: ValidationSessionOptions,
+                status: "good" | "revoked" = "good"
+            ) => {
+                const fetcher = new MockFetcher();
+                fetcher.setOCSPResponse(OCSP_URL, await answerWithoutNonce(NEXT_UPDATE, status));
+                const session = new ValidationSession({
+                    ...options,
+                    fetcher,
+                    checkDate: CHECK_DATE,
+                });
+                session.queueCertificate(leaf.cert, { issuer: ca.cert });
+                const [result] = await session.validateAll();
+                return result?.revocationStatus;
+            };
+
+            expect(await statusWith({})).toBe("good");
+            expect(await statusWith({ requireOCSPNonce: true })).toBe("unknown");
+            // Nobody hides a revocation by repeating it.
+            expect(await statusWith({ requireOCSPNonce: true }, "revoked")).toBe("revoked");
+            expect(
+                () => new ValidationSession({ requireOCSPNonce: true, includeOCSPNonce: false })
+            ).toThrow(/requireOCSPNonce/);
+        });
+
         it("stays unknown when an answer has neither a nonce nor a nextUpdate", async () => {
             const { requestBytes } = await boundRequest();
             const result = await validateDirect(await answerWithoutNonce(undefined), {
@@ -1317,6 +1348,11 @@ describe("OCSP authentication (T06)", () => {
 
             expect(result.status).toBe("unknown");
             expect(result.errors.join("\n")).toMatch(/neither.*nonce.*nextUpdate/i);
+            expect(
+                await validateDirect(await answerWithoutNonce(undefined, "revoked"), {
+                    requestBytes,
+                })
+            ).toMatchObject({ status: "revoked" });
         });
 
         it("stays unknown when the echoed nonce differs", async () => {

@@ -1,3 +1,4 @@
+import { DEFAULT_CRL_CONFIG } from "../constants.js";
 import { TimestampError, TimestampErrorCode } from "../types.js";
 import { monotonicNow, type MonotonicClock } from "./clock.js";
 import { ResponseTooLargeError } from "./bounded-fetch.js";
@@ -10,7 +11,10 @@ import { ResponseTooLargeError } from "./bounded-fetch.js";
 export interface OperationBudgetLimits {
     /** Network attempts including retries (built-in and custom fetches). */
     maxAttempts?: number;
-    /** Returned network bytes, counted even for rejected evidence. */
+    /**
+     * Returned network bytes, counted even for rejected evidence. Requests that
+     * are already running may exceed it by up to 10 MiB in total.
+     */
     maxBytes?: number;
     /** Certificates admitted into collection. */
     maxCertificates?: number;
@@ -179,9 +183,13 @@ export class OperationBudget {
      * Counts consumed bytes, including evidence later rejected. Tipping
      * over the cap only flags exhaustion: the call that delivered the
      * bytes still returns them, the next dispatch is refused.
+     *
+     * Requests that run at the same time could all do that. Together they get
+     * no more than the largest single response; then all of them are aborted.
      */
     addBytes(count: number): void {
         this.bytes += count;
+        if (this.bytes > this.maxBytes + DEFAULT_CRL_CONFIG.maxResponseBytes) this.exhaust();
     }
 
     /**

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as asn1js from "asn1js";
 import * as pkijs from "pkijs";
 import { completeLTVData } from "../../../core/src/pdf/ltv.js";
@@ -188,9 +188,16 @@ function nonMinimalFirstInteger(bytes: Uint8Array): Uint8Array {
 }
 
 describe("network LTV validation material", () => {
+    // An attempt that failed is only logged when another one supplied the data.
+    let logged: string[];
+    const previousLogger = getLogger();
+
     beforeEach(() => {
         vi.clearAllMocks();
+        logged = [];
+        setLogger({ ...previousLogger, warn: (message: string) => void logged.push(message) });
     });
+    afterEach(() => setLogger(previousLogger));
 
     it("skips malformed OCSP bytes and falls back to a structurally complete CRL candidate", async () => {
         vi.mocked(getOCSPURI).mockReturnValue("https://ocsp.example.test");
@@ -209,7 +216,8 @@ describe("network LTV validation material", () => {
 
         expect(result.data.ocspResponses).toEqual([]);
         expect(result.data.crls).toEqual([crl]);
-        expect(result.errors.join(" ")).toMatch(/OCSP.*structural/i);
+        expect(logged.join()).toMatch(/^OCSP response for certificate "LTV Test Leaf"/);
+        expect(result.errors).toEqual([]);
     });
 
     it("does not accept a non-good OCSP response and uses the CRL fallback", async () => {
@@ -250,7 +258,8 @@ describe("network LTV validation material", () => {
 
             expect(result.data.ocspResponses).toEqual([]);
             expect(result.data.crls).toEqual([crl]);
-            expect(result.errors.join(" ")).toMatch(/structural parsing/i);
+            expect(logged.join()).toMatch(/^OCSP response for certificate "LTV Test Leaf"/);
+            expect(result.errors).toEqual([]);
         });
     }
 
@@ -275,7 +284,8 @@ describe("network LTV validation material", () => {
 
             expect(result.data.ocspResponses).toEqual([]);
             expect(result.data.crls).toEqual([crl]);
-            expect(result.errors.join(" ")).toMatch(/OCSP.*structural/i);
+            expect(logged.join()).toMatch(/^OCSP response for certificate "LTV Test Leaf"/);
+        expect(result.errors).toEqual([]);
         });
     }
 
@@ -297,7 +307,7 @@ describe("network LTV validation material", () => {
 
         expect(result.data.ocspResponses).toEqual([]);
         expect(result.data.crls).toEqual([crl]);
-        expect(result.errors.join(" ")).toMatch(/indefinite-length/i);
+        expect(logged.join()).toMatch(/indefinite-length/i);
     });
 
     it("rejects a canonically framed OCSP response with an extra outer value and uses the CRL fallback", async () => {
@@ -318,7 +328,8 @@ describe("network LTV validation material", () => {
 
         expect(result.data.ocspResponses).toEqual([]);
         expect(result.data.crls).toEqual([crl]);
-        expect(result.errors.join(" ")).toMatch(/OCSP.*structural/i);
+        expect(logged.join()).toMatch(/^OCSP response for certificate "LTV Test Leaf"/);
+        expect(result.errors).toEqual([]);
     });
 
     for (const [description, response] of [
@@ -348,7 +359,7 @@ describe("network LTV validation material", () => {
 
             expect(result.data.ocspResponses).toEqual([]);
             expect(result.data.crls).toEqual([crl]);
-            expect(result.errors.join(" ")).toMatch(/non-minimal.*(INTEGER|ENUMERATED)/i);
+            expect(logged.join()).toMatch(/non-minimal.*(INTEGER|ENUMERATED)/i);
         });
     }
 
@@ -379,7 +390,7 @@ describe("network LTV validation material", () => {
 
             expect(result.data.ocspResponses).toEqual([]);
             expect(result.data.crls).toEqual([crl]);
-            expect(result.errors.join(" ")).toMatch(/responseStatus/i);
+            expect(logged.join()).toMatch(/responseStatus/i);
         });
     }
 
@@ -404,7 +415,7 @@ describe("network LTV validation material", () => {
 
             expect(result.data.ocspResponses).toEqual([]);
             expect(result.data.crls).toEqual([crl]);
-            expect(result.errors.join(" ")).toMatch(
+            expect(logged.join()).toMatch(
                 /BasicOCSPResponse.*(indefinite-length|non-minimal|DER)/i
             );
         });
@@ -433,7 +444,7 @@ describe("network LTV validation material", () => {
         );
 
         expect(result.data.crls).toEqual([crl]);
-        expect(result.errors.filter((message) => /CRL.*structural/i.test(message))).toHaveLength(2);
+        expect(logged.filter((message) => message.startsWith("CRL for certificate"))).toHaveLength(2);
     });
 
     it("skips indefinite-length and non-minimal-length CRLs before collecting a DER candidate", async () => {
@@ -459,7 +470,7 @@ describe("network LTV validation material", () => {
         );
 
         expect(result.data.crls).toEqual([crl]);
-        expect(result.errors.filter((message) => /CRL.*structural/i.test(message))).toHaveLength(2);
+        expect(logged.filter((message) => message.startsWith("CRL for certificate"))).toHaveLength(2);
     });
 
     it("skips a canonical-outer CRL with indefinite TBSCertList before collecting a DER candidate", async () => {
@@ -483,7 +494,7 @@ describe("network LTV validation material", () => {
         );
 
         expect(result.data.crls).toEqual([crl]);
-        expect(result.errors.join(" ")).toMatch(/indefinite-length/i);
+        expect(logged.join()).toMatch(/indefinite-length/i);
     });
 
     it("skips a canonically framed CRL with an extra outer value before collecting a complete candidate", async () => {
@@ -505,7 +516,7 @@ describe("network LTV validation material", () => {
         );
 
         expect(result.data.crls).toEqual([crl]);
-        expect(result.errors.filter((message) => /CRL.*structural/i.test(message))).toHaveLength(1);
+        expect(logged.filter((message) => message.startsWith("CRL for certificate"))).toHaveLength(1);
     });
 
     it("skips a CRL with a non-minimal INTEGER before collecting a complete candidate", async () => {
@@ -527,7 +538,7 @@ describe("network LTV validation material", () => {
         );
 
         expect(result.data.crls).toEqual([crl]);
-        expect(result.errors.join(" ")).toMatch(/non-minimal.*INTEGER/i);
+        expect(logged.join()).toMatch(/non-minimal.*INTEGER/i);
     });
 
     it("collects a structurally good OCSP response as candidate material without asserting revocation trust", async () => {
@@ -755,7 +766,11 @@ describe("issuer-gated AIA chain building and serial-twin handling (T05)", () =>
         );
 
         expect(result.data.certificates).toHaveLength(4);
-        expect(result.errors).toEqual([]);
+        // Only the leaves have a gap: this test gives them no address.
+        expect(result.errors).toEqual([
+            expect.stringContaining('No revocation data for certificate "Chain Leaf A"'),
+            expect.stringContaining('No revocation data for certificate "Chain Leaf B"'),
+        ]);
         expect(certFetcher).toHaveBeenCalledTimes(2);
     });
 
@@ -791,7 +806,7 @@ describe("issuer-gated AIA chain building and serial-twin handling (T05)", () =>
     });
 
     it.each([
-        ["a PEM certificate", "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"],
+        ["a damaged PEM certificate", "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"],
         ["an HTML page", "<!DOCTYPE html><title>Moved</title>"],
         ["nothing", ""],
     ])("reports an AIA address that returns %s", async (_name, body) => {
@@ -813,7 +828,9 @@ describe("issuer-gated AIA chain building and serial-twin handling (T05)", () =>
 
         expect(result.data.certificates).toHaveLength(1);
         expect(result.errors).toEqual([
-            "AIA issuer from https://aia.example.test/gated is not a DER certificate; trying next URL",
+            'The issuer of certificate "Gated Leaf" (serial 025b) from ' +
+                "https://aia.example.test/gated is not a certificate",
+            expect.stringContaining("No revocation data"),
         ]);
     });
 

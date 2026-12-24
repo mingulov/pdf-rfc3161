@@ -311,8 +311,16 @@ export interface VerificationOptions {
     trustStore?: TrustStore | null;
 
     /**
-     * Moment the signer's chain must have been valid at. `"current"`
-     * (default) validates at a fresh wall-clock capture per distinct
+     * Moment the signer's chain must have been valid at.
+     *
+     * `"renewal"` is the default. It follows the renewals of a PDF: the
+     * newest timestamp must be valid now, and every older one at the time
+     * of the next newer timestamp that is valid itself. So a file that was
+     * renewed in time stays valid after the older certificates have
+     * expired. For a single `verifyTimestamp` call, and for a store without
+     * `verifyChainAtTime`, it is the same as `"current"`.
+     *
+     * `"current"` validates at a fresh wall-clock capture per distinct
      * signature value -- batch calls do not share one capture across
      * values -- and works with any store; `"genTime"` validates at the
      * token's own genTime; a `Date` validates at that instant (must be
@@ -328,7 +336,7 @@ export interface VerificationOptions {
      * additionally takes a discarded default-date reading per chain on
      * construction; verdicts follow only the captured or supplied date.
      */
-    chainValidationTime?: "current" | "genTime" | Date;
+    chainValidationTime?: "renewal" | "current" | "genTime" | Date;
 
     /**
      * Enforce strict PAdES ESS validation. If true, verifies the complete
