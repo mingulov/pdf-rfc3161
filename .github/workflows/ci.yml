@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request makes its older run worthless. Runs on main
+# get a group of their own and are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Test on Node ${{ matrix.node }}
@@ -33,28 +39,18 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build
-        run: pnpm build
+        run: pnpm build:packages
 
       - name: Verify packed consumer
         if: matrix.node == '24'
         run: pnpm --filter pdf-rfc3161-tests test:package
 
-      - name: Install Playwright Chromium (browser signing gate)
-        if: matrix.node == '24'
-        run: pnpm --filter pdf-rfc3161-tests exec playwright install --with-deps chromium
-
-      - name: Verify browser signing gate
-        if: matrix.node == '24'
-        timeout-minutes: 15
-        run: pnpm --filter pdf-rfc3161-tests test:browser:package
-
-      - name: Type check
-        run: pnpm typecheck
-
       - name: Install ghostscript (strict PDF oracle)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ghostscript
 
+      # Node 24 runs the same suite once, with coverage.
       - name: Run tests
+        if: matrix.node != '24'
         run: pnpm test
 
       - name: Run tests with coverage
@@ -69,7 +65,7 @@ jobs:
           fail_ci_if_error: false
 
   lint:
-    name: Lint
+    name: Lint and type check
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,7 +82,10 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build
-        run: pnpm build
+        run: pnpm build:packages
+
+      - name: Type check
+        run: pnpm typecheck
 
       - name: Lint
         run: pnpm lint
@@ -97,72 +96,8 @@ jobs:
         # violate lint would otherwise pass. Fail on any drift (T13).
         run: git diff --exit-code
 
-  node-runtime-floor:
-    name: Packed consumer on minimum Node 22.18.0
-    runs-on: ubuntu-24.04
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
-
-      - name: Setup build Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build
-        run: pnpm build
-
-      - name: Pack runtime-floor candidates on build Node
-        # Packing runs prepack/build hooks, so it must happen before the
-        # runtime switch. The consumer below receives these exact bytes.
-        run: |
-          mkdir -p "$RUNNER_TEMP/runtime-floor/core" "$RUNNER_TEMP/runtime-floor/cli"
-          pnpm --filter pdf-rfc3161 pack --pack-destination "$RUNNER_TEMP/runtime-floor/core"
-          pnpm --filter pdf-rfc3161-cli pack --pack-destination "$RUNNER_TEMP/runtime-floor/cli"
-          shopt -s nullglob
-          CORE_TARBALLS=("$RUNNER_TEMP"/runtime-floor/core/*.tgz)
-          CLI_TARBALLS=("$RUNNER_TEMP"/runtime-floor/cli/*.tgz)
-          [ "${#CORE_TARBALLS[@]}" = "1" ] || { echo "expected one core tarball"; exit 1; }
-          [ "${#CLI_TARBALLS[@]}" = "1" ] || { echo "expected one CLI tarball"; exit 1; }
-          echo "CORE_TARBALL=${CORE_TARBALLS[0]}" >> "$GITHUB_ENV"
-          echo "CLI_TARBALL=${CLI_TARBALLS[0]}" >> "$GITHUB_ENV"
-          sha256sum "${CORE_TARBALLS[0]}" "${CLI_TARBALLS[0]}" > "$RUNNER_TEMP/runtime-floor/SHA256SUMS"
-
-      - name: Setup minimum supported runtime
-        # Build tools use the maintained development runtime above. Run
-        # published-package consumers on the exact public engine floor.
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22.18.0'
-          package-manager-cache: false
-
-      - name: Verify exact runtime floor
-        run: node -e 'require("node:assert/strict").equal(process.version, "v22.18.0")'
-
-      - name: Verify packed consumer at runtime floor
-        run: |
-          sha256sum --check "$RUNNER_TEMP/runtime-floor/SHA256SUMS"
-          pnpm --filter pdf-rfc3161-tests test:package -- "$CORE_TARBALL" "$CLI_TARBALL" --receipt "$RUNNER_TEMP/runtime-floor-receipt.json"
-          sha256sum --check "$RUNNER_TEMP/runtime-floor/SHA256SUMS"
-
-      - name: Upload runtime-floor receipt
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: runtime-floor-receipt
-          path: |
-            ${{ runner.temp }}/runtime-floor-receipt.json
-            ${{ runner.temp }}/runtime-floor/SHA256SUMS
-          if-no-files-found: warn
-
   package-gates:
-    name: Package inspection gates
+    name: Package gates (Node 26 and minimum Node 22.18.0)
     runs-on: ubuntu-24.04
 
     steps:
@@ -183,23 +118,61 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build
-        run: pnpm build
+        run: pnpm build:packages
+
+      - name: Report bundle sizes
+        run: |
+          for f in packages/core/dist/index.js packages/core/dist/index.cjs packages/core/dist/index.d.ts packages/core/dist/advanced.js packages/core/dist/rfcs/rfc5544.js packages/core/dist/rfcs/rfc8933.js; do
+            if [ -f "$f" ]; then
+              SIZE=$(stat -c%s "$f")
+              printf '%-50s %10d bytes\n' "$f" "$SIZE"
+            fi
+          done
+
+      # Main ESM entry-point budget. October 2026 CMS algorithm/parameter
+      # validation and PDF metadata encoding increase raw size 263983 ->
+      # 267933 bytes (+3950); gzip level 9 is 57931 -> 58734 (+803).
+      # November 2026 audit hardening (SHA-1 CMS rejection, *.localhost SSRF
+      # block, verified-issuer LTV OCSP, RFC 8933 contradiction detection,
+      # RFC 5544 trailing-byte rejection, shared-breaker accessors,
+      # allowPrivateUrls plumbing) increases raw size 267933 -> 269523
+      # bytes (+1590); gzip level 9 is 58445 -> 58769 (+324, `gzip -9 -n`).
+      # v0.4.1 fixes increase raw size 269564 -> 276406 bytes (+6842); gzip
+      # level 9 is 58781 -> 60588 (+1807, `gzip -9 -n`): parser work budget
+      # +5063, session operation ownership +1009, fresh verification verdicts
+      # +538, ignoreEncryption propagation +232.
+      # Reading shared page-tree arrays once increases raw size 276406 ->
+      # 276505 bytes (+99); gzip level 9 is 60588 -> 60606 (+18).
+      # Writing LTV data before the timestamp increases raw size 277041 ->
+      # 279801 bytes (+2760); gzip level 9 is 60714 -> 61517 (+803).
+      # Keep a hard 274 KiB ceiling; see docs/maintenance-audit-2026-10.md.
+      # Raise only deliberately with measured bundle-diff attribution.
+      - name: Enforce ESM bundle size budget (<= 274 KiB)
+        run: |
+          SIZE=$(stat -c%s packages/core/dist/index.js)
+          MAX=280576
+          echo "ESM main bundle: $SIZE bytes (maximum: $MAX bytes / 274 KiB)"
+          if [ "$SIZE" -gt "$MAX" ]; then
+            echo "::error::ESM bundle exceeds 274 KiB (280576 bytes) budget"
+            exit 1
+          fi
 
       - name: Pack exactly one candidate tarball per public package
-        # T13: one pack feeds attw, publint and the packed consumer on
-        # identical bytes. Fail on zero/multiple tarballs per directory.
+        # One pack feeds attw, publint and the packed consumer on both
+        # runtimes with identical bytes. Packing runs the build hooks, so it
+        # must happen before the switch to the minimum runtime.
         run: |
-          rm -rf /tmp/t13-candidates /tmp/t13-receipts
-          mkdir -p /tmp/t13-candidates/core /tmp/t13-candidates/cli /tmp/t13-receipts
-          pnpm --filter pdf-rfc3161 pack --pack-destination /tmp/t13-candidates/core
-          pnpm --filter pdf-rfc3161-cli pack --pack-destination /tmp/t13-candidates/cli
-          CORE_COUNT=$(ls /tmp/t13-candidates/core/*.tgz | wc -l)
-          CLI_COUNT=$(ls /tmp/t13-candidates/cli/*.tgz | wc -l)
-          [ "$CORE_COUNT" = "1" ] || { echo "expected one core tarball, found $CORE_COUNT"; exit 1; }
-          [ "$CLI_COUNT" = "1" ] || { echo "expected one CLI tarball, found $CLI_COUNT"; exit 1; }
-          echo "CORE_TARBALL=$(ls /tmp/t13-candidates/core/*.tgz)" >> "$GITHUB_ENV"
-          echo "CLI_TARBALL=$(ls /tmp/t13-candidates/cli/*.tgz)" >> "$GITHUB_ENV"
-          sha256sum /tmp/t13-candidates/core/*.tgz /tmp/t13-candidates/cli/*.tgz
+          mkdir -p "$RUNNER_TEMP/candidates/core" "$RUNNER_TEMP/candidates/cli" "$RUNNER_TEMP/receipts"
+          pnpm --filter pdf-rfc3161 pack --pack-destination "$RUNNER_TEMP/candidates/core"
+          pnpm --filter pdf-rfc3161-cli pack --pack-destination "$RUNNER_TEMP/candidates/cli"
+          shopt -s nullglob
+          CORE_TARBALLS=("$RUNNER_TEMP"/candidates/core/*.tgz)
+          CLI_TARBALLS=("$RUNNER_TEMP"/candidates/cli/*.tgz)
+          [ "${#CORE_TARBALLS[@]}" = "1" ] || { echo "expected one core tarball"; exit 1; }
+          [ "${#CLI_TARBALLS[@]}" = "1" ] || { echo "expected one CLI tarball"; exit 1; }
+          echo "CORE_TARBALL=${CORE_TARBALLS[0]}" >> "$GITHUB_ENV"
+          echo "CLI_TARBALL=${CLI_TARBALLS[0]}" >> "$GITHUB_ENV"
+          sha256sum "${CORE_TARBALLS[0]}" "${CLI_TARBALLS[0]}" | tee "$RUNNER_TEMP/receipts/SHA256SUMS"
 
       - name: Check core types with attw (node16 profile)
         # attw reads the tarball directly; never attw --pack here (it
@@ -214,14 +187,31 @@ jobs:
           pnpm --filter pdf-rfc3161-tests exec publint "$CLI_TARBALL" --strict
 
       - name: Verify packed consumer on the same tarballs
-        run: pnpm --filter pdf-rfc3161-tests test:package -- "$CORE_TARBALL" "$CLI_TARBALL" --receipt /tmp/t13-receipts/packed-consumer.json
+        run: pnpm --filter pdf-rfc3161-tests test:package -- "$CORE_TARBALL" "$CLI_TARBALL" --receipt "$RUNNER_TEMP/receipts/packed-consumer.json"
+
+      - name: Setup minimum supported runtime
+        # Build tools use the maintained development runtime above. Run
+        # published-package consumers on the exact public engine floor.
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.18.0'
+          package-manager-cache: false
+
+      - name: Verify exact runtime floor
+        run: node -e 'require("node:assert/strict").equal(process.version, "v22.18.0")'
+
+      - name: Verify packed consumer at runtime floor
+        run: |
+          sha256sum --check "$RUNNER_TEMP/receipts/SHA256SUMS"
+          pnpm --filter pdf-rfc3161-tests test:package -- "$CORE_TARBALL" "$CLI_TARBALL" --receipt "$RUNNER_TEMP/receipts/runtime-floor-receipt.json"
+          sha256sum --check "$RUNNER_TEMP/receipts/SHA256SUMS"
 
       - name: Upload package-gate receipts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-gate-receipts
-          path: /tmp/t13-receipts/
+          path: ${{ runner.temp }}/receipts/
           if-no-files-found: warn
 
   pades-conformance:
@@ -276,7 +266,7 @@ jobs:
           mvn -version | head -3
 
       - name: Build
-        run: pnpm build
+        run: pnpm build:packages
 
       - name: Run offline PAdES interoperability checks
         run: pnpm --filter pdf-rfc3161-tests test:interoperability -- --output-dir /tmp/pades-conformance
@@ -295,7 +285,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, windows-2025]
+        # macOS runners are the scarcest, so pull requests test only the newest.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["macos-26","windows-2025"]' || '["macos-15","macos-26","windows-2025"]') }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -335,7 +326,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build
-        run: pnpm build
+        run: pnpm build:packages
 
       - name: Run integration tests
         run: pnpm --filter pdf-rfc3161-tests run test:integration

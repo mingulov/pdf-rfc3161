@@ -9,7 +9,7 @@ const REPOSITORY_ROOT = resolve(TEST_DIRECTORY, "../../../..");
 describe("core bundle size policy", () => {
     it("keeps the documented 274 KiB ESM ceiling and its rationale", () => {
         const workflow = readFileSync(
-            resolve(REPOSITORY_ROOT, ".github/workflows/size.yml"),
+            resolve(REPOSITORY_ROOT, ".github/workflows/ci.yml"),
             "utf8"
         );
 

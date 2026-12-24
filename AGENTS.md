@@ -8,8 +8,9 @@ Pure-JS RFC 3161 PDF timestamping library. Monorepo with edge-runtime support (n
 
 ```bash
 pnpm install            # uses pnpm workspaces — npm/yarn won't work
-pnpm build              # builds all packages (tsup → ESM + CJS dual)
-pnpm test               # needs a current `pnpm build` first (see below); about 2350 passed, 51 skipped, 2 todo
+pnpm build              # builds all packages (tsup → ESM + CJS dual) and the demo
+pnpm build:packages     # library and CLI only; enough for tests, lint and type checks
+pnpm test               # needs a current build first (see below); about 2400 passed, 51 skipped, 2 todo
 pnpm typecheck          # tsc --noEmit, all packages
 pnpm lint               # eslint --fix, all packages
 pnpm cli -- <args>      # run CLI from source (tsx)
@@ -43,7 +44,7 @@ packages/
 
 **Module-level singletons:** OCSP/CRL/cert clients use shared `CircuitBreaker` instances. Serverless cold starts reset them; long-lived processes share state across calls. Tests must call `reset*Circuits()` between cases.
 
-**Test imports point at source, not dist:** `packages/tests/vitest.config.ts` aliases `pdf-rfc3161` → `../core/src/index.ts`, so library changes need no rebuild to be tested, and type errors in core surface only via `pnpm typecheck`. **But `pnpm test` as a whole does require a current build:** the CLI suites run the real `packages/cli/dist/cli.cjs` and throw at collection (`missing build`/`missing build manifest`/`stale build: run \`pnpm build\``) when it is absent or was built from different `packages/cli/src` or `packages/core/src` sources. Run `pnpm build` first, and again after editing core or CLI sources.
+**Test imports point at source, not dist:** `packages/tests/vitest.config.ts` aliases `pdf-rfc3161` → `../core/src/index.ts`, so library changes need no rebuild to be tested, and type errors in core surface only via `pnpm typecheck`. **But `pnpm test` as a whole does require a current build:** the CLI suites run the real `packages/cli/dist/cli.cjs` and throw at collection (`missing build`/`missing build manifest`/`stale build: run \`pnpm build\``) when it is absent or was built from different `packages/cli/src` or `packages/core/src` sources. Run `pnpm build:packages` first, and again after editing core or CLI sources.
 
 ## Code style
 
@@ -79,9 +80,10 @@ When reviewing a Jules patch: check whether it touches files listed in "Known is
 
 ## Gotchas
 
-- Some focused retry tests use **real** `setTimeout`/`AbortSignal.timeout`. Don't add global `vi.useFakeTimers()` — it breaks fetcher tests. Per-test fake timers are fine (see `tests/test/unit/tsa-client.test.ts`); current unit-suite timing is about five seconds but varies by environment.
+- Some focused retry tests use **real** `setTimeout`/`AbortSignal.timeout`. Don't add global `vi.useFakeTimers()` — it breaks fetcher tests. Per-test fake timers are fine (see `tests/test/unit/tsa-client.test.ts`); the full suite takes about a minute on a busy machine.
 - `tsconfig.base.json` sets `preserveSymlinks: true`.
-- Integration job only runs on `main` (TSAs rate-limit). Don't expect them on PRs.
+- Integration job only runs on `main` (TSAs rate-limit), and so does the macOS 15 reader check. Don't expect them on PRs.
+- A new push to a PR cancels its older CI run. `test/unit/ci-workflow-policy.test.ts` pins what each CI job must keep checking.
 - Per-package `CHANGELOG.md` is gitignored; only root `CHANGELOG.md` is canonical.
 - `packages/core/src/utils.ts` (legacy top-level helpers) and `packages/core/src/utils/` (newer subdir) both exist — new code goes into `utils/`.
 - `KNOWN_TSA_URLS` is a const object — adding a TSA there is the right way to expose it; don't hardcode TSA URLs elsewhere.
