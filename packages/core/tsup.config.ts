@@ -16,6 +16,7 @@ export default defineConfig({
     sourcemap: false,
     target: "es2022",
     minify: false,
-    splitting: false,
+    // One copy of every class and of the logger for all entry points.
+    splitting: true,
     treeshake: true,
 });

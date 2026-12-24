@@ -280,6 +280,46 @@ function writeConsumerPackage(consumerDirectory: string, artifacts: PackedArtifa
     );
 }
 
+type EntryPoint = Record<string, (...args: unknown[]) => unknown>;
+
+/**
+ * All entry points must share their classes and state: `instanceof` with the
+ * `TimestampError` of the main entry, and `setLogger` for all of them. Runs in
+ * the consumer, so it may use nothing from this module.
+ */
+async function checkSharedState(load: (specifier: string) => Promise<EntryPoint>): Promise<void> {
+    const main = await load("pdf-rfc3161");
+    const advanced = await load("pdf-rfc3161/advanced");
+    const internals = await load("pdf-rfc3161/internals");
+    const rfc5544 = await load("pdf-rfc3161/rfcs/rfc5544");
+    const noPdf = new Uint8Array(3);
+
+    const failures: Record<string, () => unknown> = {
+        advanced: () =>
+            Reflect.construct(advanced.ValidationSession as never, [{ checkDate: new Date(NaN) }]),
+        internals: () => internals.addDSS?.(noPdf, { certificates: [], crls: [], ocspResponses: [] }),
+        rfc5544: () => rfc5544.parseTimeStampedData?.(noPdf),
+    };
+    for (const [entry, fail] of Object.entries(failures)) {
+        let error: unknown;
+        try {
+            await fail();
+        } catch (caught) {
+            error = caught;
+        }
+        if (!(error instanceof (main.TimestampError as never))) {
+            throw new Error(`${entry} throws an error of another class: ${String(error)}`);
+        }
+    }
+
+    const messages: unknown[] = [];
+    const add = (message: unknown) => void messages.push(message);
+    main.setLogger?.({ debug: add, info: add, warn: add, error: add });
+    // An unreadable extension is logged.
+    internals.getCaIssuers?.({ extensions: [{ extnID: "1.3.6.1.5.5.7.1.1", extnValue: {} }] });
+    if (messages.length === 0) throw new Error("setLogger does not reach internals");
+}
+
 function writeChecks(consumerDirectory: string): { cjsPath: string; esmPath: string } {
     const esmPath = join(consumerDirectory, "check-esm.mjs");
     writeFileSync(
@@ -304,6 +344,10 @@ function writeChecks(consumerDirectory: string): { cjsPath: string; esmPath: str
             "    assertResolvedInsideConsumer(fileURLToPath(import.meta.resolve(specifier)));",
             "    assertResolvedInsideConsumer(require.resolve(specifier));",
             "}",
+            // tsx wraps inner functions in this helper.
+            "const __name = (value) => value;",
+            String(checkSharedState),
+            "await checkSharedState((specifier) => import(specifier));",
         ].join("\n"),
         "utf8"
     );
@@ -326,6 +370,13 @@ function writeChecks(consumerDirectory: string): { cjsPath: string; esmPath: str
             '    if (typeof exported[exportName] !== "function") throw new Error("missing CJS export " + exportName);',
             "    assertResolvedInsideConsumer(require.resolve(specifier));",
             "}",
+            // tsx wraps inner functions in this helper.
+            "const __name = (value) => value;",
+            String(checkSharedState),
+            "checkSharedState(async (specifier) => require(specifier)).catch((error) => {",
+            "    console.error(error);",
+            "    process.exitCode = 1;",
+            "});",
         ].join("\n"),
         "utf8"
     );
@@ -873,7 +924,11 @@ async function checkInstalledConsumer(
         // S12 tree-shaking proof: a verify-only bundle must drop every
         // unused main-entry API, and a timestamp+verify bundle must both
         // drop its unused APIs and execute end to end.
-        const fullEntryBytes = readFileSync(join(coreDirectory, "dist", "index.js")).length;
+        const everythingPath = join(consumerDirectory, "treeshake-all.mjs");
+        writeFileSync(everythingPath, 'export * from "pdf-rfc3161";\n', "utf8");
+        const fullEntryBytes = readFileSync(
+            bundleTreeShakeEntry(consumerDirectory, everythingPath, "treeshake-all.bundle.mjs")
+        ).length;
         const verifyBundle = bundleTreeShakeEntry(
             consumerDirectory,
             writeTreeShakeProbe(consumerDirectory),
