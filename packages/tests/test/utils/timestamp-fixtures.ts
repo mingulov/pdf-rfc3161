@@ -42,10 +42,8 @@ export async function makeInput(useObjectStreams: boolean): Promise<Uint8Array> 
 }
 
 /**
- * Diagnostic parser fixture: an ordinary PDF with a registered /Encrypt
- * dictionary in its trailer. Its contents are NOT encrypted. It exercises
- * explicit ignoreEncryption opt-in across every load, not password decryption
- * or compatibility with readers of genuinely encrypted documents.
+ * An ordinary PDF whose trailer names an /Encrypt dictionary without the values
+ * that belong into it. Really encrypted files are in `fixtures/encrypted-pdfs.ts`.
  */
 export async function makeEncryptFlaggedInput(): Promise<Uint8Array> {
     const document = await PDFDocument.create();

@@ -288,7 +288,8 @@ export async function getDSSInfo(
     try {
         return readDSSInfo(
             await loadPdfDocument(pdf, {
-                ignoreEncryption: options?.ignoreEncryption ?? false,
+                password: options?.password,
+                ignoreEncryption: options?.ignoreEncryption,
             })
         );
     } catch {

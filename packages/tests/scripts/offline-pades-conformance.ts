@@ -55,6 +55,7 @@ import {
     deltaCrlIndicatorExtension,
     issuingDistributionPointExtension,
 } from "../test/fixtures/signed-revocation-material.js";
+import { ENCRYPTED_SAMPLES, encryptedPdf, userPasswordOf } from "../test/fixtures/encrypted-pdfs.js";
 import { createLocalTsa, createUnrelatedTrustAnchor, TSA_POLICY } from "./local-tsa-fixture";
 import { assertDssCase, parseDssOutput, type DssReport } from "../test/utils/dss-verdict";
 import {
@@ -897,7 +898,8 @@ function runPyhanko(
     return {
         status: result.status,
         summary: parsePyhankoSummary(stdout),
-        stderr: result.stderr,
+        // The script reports its own errors in the JSON.
+        stderr: result.stderr || stdout,
     };
 }
 
@@ -1050,11 +1052,13 @@ async function stampWithLocalTsa(
     tag: string,
     inputPdf: Uint8Array,
     tsaConfig: string,
-    hashAlgorithm: HashAlgorithm
+    hashAlgorithm: HashAlgorithm,
+    password?: string
 ): Promise<StampedCase> {
     const session = new TimestampSession(inputPdf, {
         enableLTV: true,
         signatureSize: SIGNATURE_SIZE,
+        password,
     });
     const request = (await session.createTimestampRequest({
         hashAlgorithm,
@@ -2948,6 +2952,80 @@ async function sectionClosureC03(
     ledger.record(section, "pyhanko", "C03 tamper", "rejected", "rejected");
 }
 
+/**
+ * pyHanko 0.38.2 fails on these samples before anything is signed: it does not
+ * know revision 5, and it decrypts metadata that is not encrypted.
+ */
+const UNREADABLE_FOR_PYHANKO: ReadonlySet<string> = new Set([
+    "aes-256-r5",
+    "aes-128-open-metadata",
+]);
+
+/**
+ * Timestamps and LTV data in encrypted files, opened by programs that share no
+ * code with us. qpdf also decrypts the result, which shows that the new texts
+ * and the certificates in the DSS were encrypted with the right keys.
+ */
+async function sectionEncrypted(
+    ctx: SectionContext,
+    tsaConfig: string,
+    rootCert: string,
+    tsaCertDer: Uint8Array
+): Promise<void> {
+    const section = "encrypted";
+    const { ledger } = ctx;
+    for (const name of ENCRYPTED_SAMPLES) {
+        const password = userPasswordOf(name);
+        const stamped = await stampWithLocalTsa(
+            ctx,
+            `encrypted-${name}`,
+            encryptedPdf(name),
+            tsaConfig,
+            "SHA-256",
+            password
+        );
+
+        const check = run(
+            "qpdf",
+            ["--password=owner", "--check", stamped.pdfPath],
+            PINNED_ORACLE_INSTALLATION_GUIDANCE
+        );
+        assert.equal(check.status, 0, commandFailure(check));
+        ledger.record(section, "qpdf", `${name} --check`, "status 0", "status 0");
+
+        const decryptedPath = join(ctx.workdir, `encrypted-${name}-decrypted.pdf`);
+        assertSuccess(
+            "qpdf",
+            [
+                "--password=owner",
+                "--decrypt",
+                "--object-streams=disable",
+                "--stream-data=uncompress",
+                stamped.pdfPath,
+                decryptedPath,
+            ],
+            PINNED_ORACLE_INSTALLATION_GUIDANCE
+        );
+        ledger.artifact(ctx.workdir, decryptedPath, "decrypted by qpdf");
+        const decrypted = readFileSync(decryptedPath);
+        assert.ok(decrypted.includes("/T (Timestamp)"), `${name}: field name`);
+        assert.ok(decrypted.includes(tsaCertDer), `${name}: certificate in the DSS`);
+        assert.ok(!Buffer.from(stamped.pdf).includes(tsaCertDer), `${name}: nothing in the clear`);
+        ledger.record(section, "qpdf", `${name} --decrypt`, "name and DSS", "name and DSS");
+
+        if (!UNREADABLE_FOR_PYHANKO.has(name)) {
+            const pyhanko = runPyhanko(ctx, stamped.pdfPath, rootCert, ["--password", "owner"]);
+            assert.equal(pyhanko.status, 0, pyhanko.stderr);
+            assert.equal(pyhanko.summary.timestampCount, 1);
+            ledger.record(section, "pyhanko", name, "1 intact+trusted", "1 intact+trusted");
+        }
+
+        const [timestamp] = await verifyPdfTimestamps(stamped.pdf, { password });
+        assert.equal(timestamp?.status, "valid", timestamp?.verificationError);
+        ledger.record(section, "library", name, "valid", "valid");
+    }
+}
+
 // DSS validates PAdES structure, CMS/timestamp cryptography, and ETSI
 // indications under direct leaf trust. Chain-to-root is asserted by the
 // openssl, pyHanko, and verifiedby legs and revocation by the revocation
@@ -3005,6 +3083,7 @@ const REQUIRED_SECTION_COUNTS = [
     "section:token-rigor",
     "section:revocation",
     "section:c03-closure",
+    "section:encrypted",
     "section:dss-oracle",
 ];
 
@@ -3036,18 +3115,19 @@ const REQUIRED_MINIMUM_COUNTS: Record<string, number> = {
     "section:token-rigor": 12,
     "section:revocation": 26,
     "section:c03-closure": 12,
+    "section:encrypted": 38,
     "section:dss-oracle": 4,
     "oracle:openssl-ts": 51,
     "oracle:openssl-verify": 10,
     "oracle:openssl-ocsp": 5,
     "oracle:openssl-crl": 6,
-    "oracle:qpdf": 15,
-    "oracle:pyhanko": 20,
+    "oracle:qpdf": 35,
+    "oracle:pyhanko": 28,
     "oracle:verifiedby": 27,
-    "oracle:library": 47,
+    "oracle:library": 57,
     "oracle:dss": 4,
 };
-const REQUIRED_MINIMUM_TOTAL = 186;
+const REQUIRED_MINIMUM_TOTAL = 224;
 
 const RECORDED_LIMITATIONS = [
     "OpenSSL 3.0.13 ts -verify -attime treats notAfter as exclusive while the library and pyHanko 0.38.2 (tolerance 0) treat it as inclusive; pinned at the exact na instant in validity-boundaries and token-rigor.",
@@ -3096,6 +3176,7 @@ async function runConformance(options: ConformanceOptions): Promise<void> {
             goodOcspDer: revocation.goodOcspDer,
             tsaCertDer,
         });
+        await sectionEncrypted(ctx, config, rootCert, tsaCertDer);
         await sectionDssOracle(ctx, config, tsaCert);
 
         for (const key of [...REQUIRED_SECTION_COUNTS, ...REQUIRED_ORACLE_COUNTS]) {

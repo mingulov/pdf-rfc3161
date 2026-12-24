@@ -3,7 +3,7 @@ import { extractBytesToHash } from "./pdf/embed.js";
 import { createTimestampRequestFromHash, type TimestampRequest } from "./tsa/request.js";
 import { assertHashAlgorithm } from "./tsa/config.js";
 import { toArrayBuffer } from "./utils.js";
-import { toBytes } from "./utils/input.js";
+import { readPassword, toBytes } from "./utils/input.js";
 import { subtleCrypto } from "./utils/web-crypto.js";
 import { embedTimestampToken } from "./pdf/embed.js";
 import { assertTimestampReadable } from "./pdf/extract.js";
@@ -109,13 +109,15 @@ export class TimestampSession {
      */
     constructor(pdfBytes: Uint8Array | ArrayBuffer, options: TimestampSessionOptions = {}) {
         // eslint-disable-next-line @typescript-eslint/no-deprecated -- the old place still works.
-        const nested = options.prepareOptions ?? {};
+        const { prepareOptions, password, ...rest } = options;
+        const nested = prepareOptions ?? {};
+        // The password is only in currentPrepareOptions, where dispose() removes it.
+        this.options = rest;
         this.pdfBytes = readPdfInput(
             pdfBytes,
             options.maxSize,
             pdfSizeCeiling(isOwnCall(options) ? options : nested)
         );
-        this.options = options;
         this.currentPrepareOptions = {
             // Also passes on the mark of an own call.
             ...nested,
@@ -125,7 +127,7 @@ export class TimestampSession {
             contactInfo: options.contactInfo ?? nested.contactInfo,
             signatureFieldName: options.signatureFieldName ?? nested.signatureFieldName,
             omitModificationTime: options.omitModificationTime ?? nested.omitModificationTime,
-            ignoreEncryption: options.ignoreEncryption ?? nested.ignoreEncryption,
+            password: readPassword(password) ?? readPassword(nested.password),
         };
         if (isOwnCall(options)) markOwnCall(this.currentPrepareOptions);
         assertValidSignatureSize(this.currentPrepareOptions.signatureSize);
@@ -185,6 +187,7 @@ export class TimestampSession {
         this.prepared = null;
         this.currentRequestContext = null;
         this.ltvErrors = [];
+        this.currentPrepareOptions.password = undefined;
         this.currentPrepareOptions = {};
     }
 
@@ -322,8 +325,8 @@ export class TimestampSession {
         const operation = (this.operation = {});
         try {
             const { signerCertificates: callerCertificates, ...settings } = options;
-            const signerCertificates = callerCertificates?.map((bytes) => bytes.slice());
-            const { ignoreEncryption } = this.currentPrepareOptions;
+            const signerCertificates = callerCertificates?.map((bytes) => new Uint8Array(bytes));
+            const { password } = this.currentPrepareOptions;
             const { token } = await this.readResponse(
                 responseOrToken,
                 signerCertificates,
@@ -342,7 +345,7 @@ export class TimestampSession {
                 settings
             );
             this.assertOperation(operation);
-            const pdf = await addDSS(this.pdfBytes, completed.data, { ignoreEncryption });
+            const pdf = await addDSS(this.pdfBytes, completed.data, { password });
             this.assertOperation(operation);
 
             this.pdfBytes = pdf;
@@ -375,7 +378,7 @@ export class TimestampSession {
         try {
             const appendsLTV = this.options.enableLTV === true && !this.hasLTVData;
             if (appendsLTV) this.ltvErrors = [];
-            const { ignoreEncryption } = this.currentPrepareOptions;
+            const { password } = this.currentPrepareOptions;
             const readsBack = !isOwnCall(this.currentPrepareOptions);
 
             const { prepared, token } = await this.readResponse(
@@ -388,11 +391,11 @@ export class TimestampSession {
                 const completed = await completeLTVData(extractLTVData(token));
                 this.assertOperation(operation);
                 this.ltvErrors = completed.errors;
-                finalPdf = await addDSS(finalPdf, completed.data, { ignoreEncryption });
+                finalPdf = await addDSS(finalPdf, completed.data, { password });
                 this.assertOperation(operation);
             }
             if (readsBack) {
-                await assertTimestampReadable(finalPdf, token, ignoreEncryption);
+                await assertTimestampReadable(finalPdf, token, password);
                 this.assertOperation(operation);
             }
             return finalPdf;

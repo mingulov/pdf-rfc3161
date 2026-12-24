@@ -11,6 +11,13 @@ export function invalidArgument(message: string): TimestampError {
     return new TimestampError(TimestampErrorCode.INVALID_ARGUMENT, message);
 }
 
+/** Checks the password of a PDF, and copies it if the caller could change it. */
+export function readPassword(value: unknown): string | Uint8Array | undefined {
+    if (value === undefined || typeof value === "string") return value;
+    if (value instanceof Uint8Array) return new Uint8Array(value);
+    throw invalidArgument(`password must be a string or a Uint8Array, not ${describeValue(value)}`);
+}
+
 /** Refuses a call without its options object, which plain JavaScript allows. */
 export function assertOptions(options: unknown): void {
     if (typeof options !== "object" || options === null) {

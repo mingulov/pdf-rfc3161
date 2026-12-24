@@ -160,10 +160,13 @@ export interface TimestampOptions extends NetworkOptions {
         ocspResponses?: Uint8Array[];
     };
     /**
-     * Whether to ignore PDF encryption when loading the document.
-     * Diagnostic parser opt-in only; does not decrypt password-protected PDFs.
-     * Applies to preparation and any DSS update.
-     * @default false
+     * User or owner password of an encrypted PDF. The result has the same
+     * passwords. The permissions that the PDF sets are not enforced.
+     */
+    password?: string | Uint8Array;
+    /**
+     * @deprecated Has no effect when signing. It used to write unencrypted text
+     * into an encrypted PDF, which other programs could not read. Use `password`.
      */
     ignoreEncryption?: boolean;
     /**
@@ -256,6 +259,8 @@ export enum TimestampErrorCode {
     MALFORMED_RESPONSE = "MALFORMED_RESPONSE",
     /** PDF parsing or manipulation error */
     PDF_ERROR = "PDF_ERROR",
+    /** The PDF is encrypted, and the password is missing or wrong */
+    PASSWORD_ERROR = "PASSWORD_ERROR",
     /** Timeout waiting for TSA response */
     TIMEOUT = "TIMEOUT",
     /** Hash algorithm not supported */
@@ -321,8 +326,12 @@ export interface ParsedTimestampResponse {
  * Options for extracting timestamps or inspecting LTV info from a PDF
  */
 export interface ExtractOptions {
+    /** User or owner password of an encrypted PDF. */
+    password?: string | Uint8Array;
     /**
-     * Whether to ignore PDF encryption when loading the document.
+     * Reads an encrypted PDF even if the password is missing or wrong. The
+     * timestamps can be verified then, but their texts, such as `reason`, are
+     * unreadable. Has no effect on functions that write a PDF.
      * @default false
      */
     ignoreEncryption?: boolean;

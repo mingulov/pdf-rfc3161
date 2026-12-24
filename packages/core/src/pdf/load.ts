@@ -11,10 +11,11 @@ import {
     PDFRawStream,
     PDFXRefStreamParser,
     type PDFObject,
-    type PDFRef,
+    PDFRef,
 } from "pdf-lib-incremental-save";
 import { TimestampError, TimestampErrorCode } from "../types.js";
-import { toBytes } from "../utils/input.js";
+import { readPassword, toBytes } from "../utils/input.js";
+import { type PdfEncryption, setEncryption, streamContents } from "./encryption-state.js";
 
 /**
  * Bytes one load may read from the file: a fixed allowance plus a multiple of
@@ -60,7 +61,13 @@ export class PdfWorkBudget {
 }
 
 export interface LoadPdfOptions {
-    ignoreEncryption: boolean;
+    /** User or owner password. Without one, the empty password is tried. */
+    password?: string | Uint8Array;
+    /**
+     * Loads an encrypted file as it is if no password opens it. Its strings and
+     * streams are unreadable then, so nothing may be written to it.
+     */
+    ignoreEncryption?: boolean;
 }
 
 /** Private members of the exactly pinned dependency parser used below. */
@@ -144,7 +151,8 @@ function decodeOnce(stream: PDFRawStream, budget: PdfWorkBudget): Uint8Array {
  * Decodes a stream within the budget. Filters run one at a time because a
  * chained decoder already expands its source while being constructed.
  */
-export function decodePdfStream(stream: PDFRawStream, budget: PdfWorkBudget): Uint8Array {
+export function decodePdfStream(source: PDFRawStream, budget: PdfWorkBudget): Uint8Array {
+    const stream = PDFRawStream.of(source.dict, streamContents(source));
     const { dict } = stream;
     const filter = dict.lookup(PDFName.of("Filter"));
     // Input is charged too: a rejected stream may be reached again.
@@ -171,15 +179,26 @@ function decodedCopy(stream: PDFRawStream, contents: Uint8Array): PDFRawStream {
     return PDFRawStream.of(dict, contents);
 }
 
-/** The dependency's `parseIndirectObject`, with its nested parsers metered. */
+/** How to read the objects of an encrypted file. */
+interface Decryption {
+    encryption: PdfEncryption;
+    /** The object with the encryption dictionary, which is not encrypted itself. */
+    dictRef: PDFRef | undefined;
+}
+
+/**
+ * The dependency's `parseIndirectObject`, with its nested parsers metered.
+ * Object streams are left out for "outline", because they may be encrypted.
+ */
 async function parseIndirectObject(
     parser: ParserInternals,
-    budget: PdfWorkBudget
+    budget: PdfWorkBudget,
+    decryption: Decryption | "outline" | undefined
 ): Promise<PDFRef> {
     const start = parser.bytes.offset();
     const ref = parser.parseIndirectObjectHeader();
     parser.skipWhitespaceAndComments();
-    const object = parser.parseObject();
+    let object = parser.parseObject();
     parser.skipWhitespaceAndComments();
     parser.matchKeyword(ENDOBJ);
     // A negative stream /Length can end an object before it starts. The parser
@@ -188,7 +207,11 @@ async function parseIndirectObject(
 
     const type =
         object instanceof PDFRawStream ? object.dict.lookup(PDFName.of("Type")) : undefined;
+    if (typeof decryption === "object" && type !== PDFName.of("XRef")) {
+        if (ref !== decryption.dictRef) object = decryption.encryption.decryptObject(ref, object);
+    }
     if (object instanceof PDFRawStream && type === PDFName.of("ObjStm")) {
+        if (decryption === "outline") return ref;
         const nested = PDFObjectStreamParser.forStream(
             decodedCopy(object, decodePdfStream(object, budget)),
             () => parser.shouldWaitForTick()
@@ -210,8 +233,7 @@ async function parseIndirectObject(
 }
 
 /**
- * `PDFDocument.load(bytes, { updateMetadata: false, ... })` with a bound on
- * the work the dependency parser does.
+ * The parser of `PDFDocument.load`, with a bound on the work it does.
  *
  * That parser trusts sizes, offsets and lengths from the file, so a small
  * malformed input can make it scan, decode or allocate without limit. One
@@ -220,13 +242,10 @@ async function parseIndirectObject(
  * be swallowed. The overrides live on this parser instance, never on the
  * shared prototype. See docs/pdf-lib-incremental-save-limitations.md.
  */
-export async function loadPdfDocument(
+async function parsePdf(
     pdfBytes: Uint8Array,
-    options: LoadPdfOptions
-): Promise<PDFDocument> {
-    // Without a length, the parser would never reach the end of the file.
-    pdfBytes = toBytes(pdfBytes, "pdf");
-    const { ignoreEncryption } = options;
+    decryption?: Decryption | "outline"
+): Promise<PDFDocument["context"]> {
     // Slow is the PDFDocument.load default: yield every 100 objects.
     const parser = PDFParser.forBytesWithOptions(
         pdfBytes,
@@ -238,7 +257,7 @@ export async function loadPdfDocument(
     // stream contents ever leave this library or get written again.
     parser.bytes.slice = (start, end) => pdfBytes.subarray(start, end);
     meterReads(parser.bytes, budget);
-    parser.parseIndirectObject = () => parseIndirectObject(parser, budget);
+    parser.parseIndirectObject = () => parseIndirectObject(parser, budget, decryption);
     const parseHexString = parser.parseHexString.bind(parser);
     parser.parseHexString = () => {
         const start = parser.bytes.offset();
@@ -248,6 +267,82 @@ export async function loadPdfDocument(
         return value;
     };
 
-    const context = await parser.parseDocument();
-    return new (PDFDocument as unknown as DocumentConstructor)(context, ignoreEncryption, false);
+    return parser.parseDocument();
+}
+
+const ENCRYPT = Uint8Array.from("/Encrypt", (character) => character.charCodeAt(0));
+/** How far a search can move on when it finds a byte at the end of its window. */
+const ENCRYPT_SKIPS = new Uint8Array(256).fill(ENCRYPT.length);
+ENCRYPT.forEach((code, index) => {
+    ENCRYPT_SKIPS[code] = ENCRYPT.length - 1 - index;
+});
+
+/** Whether a name in the file starts with /Encrypt. Every PDF is searched, so it is fast. */
+function mentionsEncryption(bytes: Uint8Array): boolean {
+    const last = ENCRYPT.length - 1;
+    let end = last;
+    while (end < bytes.length) {
+        const skip = ENCRYPT_SKIPS[bytes[end] ?? 0] ?? 1;
+        if (skip === 0 && ENCRYPT.every((code, index) => bytes[end - last + index] === code)) {
+            return true;
+        }
+        end += skip || ENCRYPT.length;
+    }
+    return false;
+}
+
+/** Finds the encryption of a file and opens it; undefined if there is none. */
+async function openDecryption(
+    context: PDFDocument["context"],
+    { password, ignoreEncryption }: LoadPdfOptions
+): Promise<Decryption | undefined> {
+    const entry = context.trailerInfo.Encrypt;
+    if (entry === undefined) return undefined;
+    try {
+        const dict = context.lookup(entry);
+        if (!(dict instanceof PDFDict)) {
+            throw new TimestampError(
+                TimestampErrorCode.PDF_ERROR,
+                "PDF has a damaged encryption entry"
+            );
+        }
+        const { openEncryption } = await import("./encryption.js");
+        return {
+            encryption: await openEncryption(context, dict, password),
+            dictRef: entry instanceof PDFRef ? entry : undefined,
+        };
+    } catch (error) {
+        if (ignoreEncryption === true) return undefined;
+        throw error;
+    }
+}
+
+/**
+ * Loads a PDF for reading or for an update, with a bound on the work.
+ *
+ * An encrypted file is read twice: its trailer, which names the encryption,
+ * comes after the objects.
+ */
+export async function loadPdfDocument(
+    pdf: Uint8Array,
+    options: LoadPdfOptions = {}
+): Promise<PDFDocument> {
+    // Without a length, the parser would never reach the end of the file.
+    const pdfBytes = toBytes(pdf, "pdf");
+    const password = readPassword(options.password);
+    const { ignoreEncryption = false } = options;
+
+    const maybeEncrypted = mentionsEncryption(pdfBytes);
+    let context = await parsePdf(pdfBytes, maybeEncrypted ? "outline" : undefined);
+    const decryption = await openDecryption(context, { password, ignoreEncryption });
+    if (maybeEncrypted || decryption !== undefined) {
+        context = await parsePdf(pdfBytes, decryption);
+    }
+    if (decryption !== undefined) setEncryption(context, decryption.encryption);
+    // Without a key, the constructor refuses every file that still names an encryption.
+    return new (PDFDocument as unknown as DocumentConstructor)(
+        context,
+        ignoreEncryption || decryption !== undefined,
+        false
+    );
 }

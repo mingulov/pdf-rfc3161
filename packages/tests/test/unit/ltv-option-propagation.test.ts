@@ -16,6 +16,7 @@ import * as ltv from "../../../core/src/pdf/ltv.js";
 import * as prepare from "../../../core/src/pdf/prepare.js";
 import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";
 import { pauseAfter } from "../utils/deferred.js";
+import { encryptedPdf } from "../fixtures/encrypted-pdfs.js";
 import { makeEncryptFlaggedInput, stubTsaFetch } from "../utils/timestamp-fixtures.js";
 
 const tsa = { url: "https://timestamp.mock.test", retry: 0 };
@@ -35,9 +36,9 @@ async function signSession(pdf: Uint8Array, options: TimestampSessionOptions): P
 async function expectValidTimestamps(
     pdf: Uint8Array,
     count: number,
-    ignoreEncryption = false
+    password?: string
 ): Promise<void> {
-    const timestamps = await extractTimestamps(pdf, { ignoreEncryption });
+    const timestamps = await extractTimestamps(pdf, { password });
     expect(timestamps).toHaveLength(count);
     for (const timestamp of timestamps) {
         const verified = await verifyTimestamp(timestamp, { pdf, trustStore: null });
@@ -52,39 +53,46 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-describe("diagnostic Encrypt-flagged PDFs through signing and DSS loads", () => {
-    it("requires parser opt-in on a real trailer Encrypt marker", async () => {
-        const input = await makeEncryptFlaggedInput();
-        await expect(PDFDocument.load(input)).rejects.toThrow(/encrypted/);
-        const document = await PDFDocument.load(input, { ignoreEncryption: true });
-        expect(document.context.trailerInfo.Encrypt).toBeDefined();
-        expect(document.getPageCount()).toBe(1);
+const PASSWORD = "user";
+
+describe("the password of an encrypted PDF on every way of signing", () => {
+    it("refuses a PDF whose encryption is damaged", async () => {
+        const pdf = await makeEncryptFlaggedInput();
+        const failure = {
+            code: TimestampErrorCode.PDF_ERROR,
+            message: expect.stringContaining("damaged encryption entry") as string,
+        };
+        for (const ignoreEncryption of [false, true]) {
+            await expect(timestampPdf({ pdf, tsa, ignoreEncryption })).rejects.toMatchObject(
+                failure
+            );
+        }
+        expect(await extractTimestamps(pdf, { ignoreEncryption: true })).toEqual([]);
+        expect(fetch).not.toHaveBeenCalled();
     });
 
     for (const path of ["session", "one-call", "multiple", "archive"] as const) {
         for (const enableLTV of [false, true]) {
-            async function run(pdf: Uint8Array, ignoreEncryption?: boolean): Promise<Uint8Array> {
+            async function run(pdf: Uint8Array, password?: string): Promise<Uint8Array> {
                 if (path === "session") {
                     return signSession(pdf, {
                         enableLTV,
-                        // Exercise the effective nested setting, not just the top-level alias.
-                        prepareOptions: { ignoreEncryption },
+                        // The nested place of the option, not the usual one.
+                        prepareOptions: { password },
                     });
                 }
                 if (path === "one-call") {
-                    return (await timestampPdf({ pdf, tsa, enableLTV, ignoreEncryption })).pdf;
+                    return (await timestampPdf({ pdf, tsa, enableLTV, password })).pdf;
                 }
                 if (path === "multiple") {
-                    return (
-                        await timestampPdfMultiple({ pdf, tsaList, enableLTV, ignoreEncryption })
-                    ).pdf;
+                    return (await timestampPdfMultiple({ pdf, tsaList, enableLTV, password })).pdf;
                 }
                 return (
                     await archiveTimestamp({
                         pdf,
                         tsa,
                         enableLTV,
-                        ignoreEncryption,
+                        password,
                         strictExistingVerification: true,
                         existingTimestampVerifyOptions: { trustStore: null },
                     })
@@ -92,30 +100,28 @@ describe("diagnostic Encrypt-flagged PDFs through signing and DSS loads", () => 
             }
 
             async function input(): Promise<Uint8Array> {
-                const pdf = await makeEncryptFlaggedInput();
+                const pdf = encryptedPdf("aes-256");
                 // Renewal must discover and preserve an earlier real signature.
                 return path === "archive"
-                    ? signSession(pdf, { enableLTV: false, ignoreEncryption: true })
+                    ? signSession(pdf, { enableLTV: false, password: PASSWORD })
                     : pdf;
             }
 
-            it(`${path} rejects without opt-in with enableLTV=${String(enableLTV)}`, async () => {
+            it(`${path} asks for it with enableLTV=${String(enableLTV)}`, async () => {
                 await expect(run(await input())).rejects.toMatchObject({
-                    code: TimestampErrorCode.PDF_ERROR,
+                    code: TimestampErrorCode.PASSWORD_ERROR,
                 });
             });
 
-            it(`${path} retains the flag through real loads with enableLTV=${String(enableLTV)}`, async () => {
-                const pdf = await run(await input(), true);
+            it(`${path} uses it in every step with enableLTV=${String(enableLTV)}`, async () => {
+                const pdf = await run(await input(), PASSWORD);
                 await expect(PDFDocument.load(pdf)).rejects.toThrow(/encrypted/);
-                const loaded = await PDFDocument.load(pdf, { ignoreEncryption: true });
-                expect(loaded.context.trailerInfo.Encrypt).toBeDefined();
                 await expectValidTimestamps(
                     pdf,
                     path === "multiple" || path === "archive" ? 2 : 1,
-                    true
+                    PASSWORD
                 );
-                const dss = await ltv.getDSSInfo(pdf, { ignoreEncryption: true });
+                const dss = await ltv.getDSSInfo(pdf, { password: PASSWORD });
                 if (enableLTV || path === "archive") {
                     // Archive owns collection even when the final timestamp disables LTV.
                     expect(dss?.certs).toBeGreaterThan(0);
@@ -126,53 +132,46 @@ describe("diagnostic Encrypt-flagged PDFs through signing and DSS loads", () => 
         }
     }
 
-    it("honors a top-level false over nested true", async () => {
+    it("prefers the direct option of a session to the nested one", async () => {
+        const pdf = encryptedPdf("aes-256");
         await expect(
-            signSession(await makeEncryptFlaggedInput(), {
-                ignoreEncryption: false,
-                prepareOptions: { ignoreEncryption: true },
-            })
-        ).rejects.toMatchObject({ code: TimestampErrorCode.PDF_ERROR });
-    });
+            signSession(pdf, { password: "wrong", prepareOptions: { password: PASSWORD } })
+        ).rejects.toMatchObject({ code: TimestampErrorCode.PASSWORD_ERROR });
 
-    it("honors top-level true over nested false during LTV embedding", async () => {
-        const pdf = await signSession(await makeEncryptFlaggedInput(), {
+        const signed = await signSession(pdf, {
             enableLTV: true,
-            ignoreEncryption: true,
-            prepareOptions: { ignoreEncryption: false },
+            password: PASSWORD,
+            prepareOptions: { password: "wrong" },
         });
-        await expectValidTimestamps(pdf, 1, true);
-        expect((await ltv.getDSSInfo(pdf, { ignoreEncryption: true }))?.certs).toBeGreaterThan(0);
+        await expectValidTimestamps(signed, 1, PASSWORD);
     });
 
-    it("captures one-call parser opt-in before optional collection yields", async () => {
+    it.each([
+        ["the collection of LTV data", {}, ltv, "completeLTVData"],
+        [
+            "the optimization probe",
+            { optimizePlaceholder: true },
+            prepare,
+            "preparePdfForTimestamp",
+        ],
+    ] as const)("keeps the password that it had before %s", async (_, extra, module, name) => {
         const options: TimestampOptions = {
-            pdf: await makeEncryptFlaggedInput(),
+            pdf: encryptedPdf("aes-256"),
             tsa,
-            ignoreEncryption: true,
+            password: PASSWORD,
+            ...extra,
         };
-        const boundary = pauseAfter(ltv.completeLTVData);
-        vi.spyOn(ltv, "completeLTVData").mockImplementationOnce(boundary.run);
+        const original = (module as unknown as Record<string, () => Promise<unknown>>)[name];
+        if (original === undefined) throw new Error("no such function");
+        const boundary = pauseAfter(original);
+        vi.spyOn(
+            module as unknown as Record<string, () => Promise<unknown>>,
+            name
+        ).mockImplementationOnce(boundary.run);
         const pending = timestampPdf(options);
         await boundary.entered;
-        options.ignoreEncryption = false;
+        options.password = "wrong";
         boundary.resume.resolve(undefined);
-        await expectValidTimestamps((await pending).pdf, 1, true);
-    });
-
-    it("captures one-call preparation options before the optimization probe yields", async () => {
-        const options: TimestampOptions = {
-            pdf: await makeEncryptFlaggedInput(),
-            tsa,
-            optimizePlaceholder: true,
-            ignoreEncryption: true,
-        };
-        const boundary = pauseAfter(prepare.preparePdfForTimestamp);
-        vi.spyOn(prepare, "preparePdfForTimestamp").mockImplementationOnce(boundary.run);
-        const pending = timestampPdf(options);
-        await boundary.entered;
-        options.ignoreEncryption = false;
-        boundary.resume.resolve(undefined);
-        await expectValidTimestamps((await pending).pdf, 1, true);
+        await expectValidTimestamps((await pending).pdf, 1, PASSWORD);
     });
 });

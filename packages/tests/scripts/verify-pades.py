@@ -51,10 +51,16 @@ def parse_moment(raw: str) -> datetime:
 
 
 def validate(
-    pdf_path: Path, root_path: Path, moment: datetime | None, tolerance: float
+    pdf_path: Path,
+    root_path: Path,
+    moment: datetime | None,
+    tolerance: float,
+    password: str | None,
 ) -> dict[str, Any]:
     with pdf_path.open("rb") as pdf_file:
         reader = PdfFileReader(pdf_file)
+        if password is not None:
+            reader.decrypt(password)
         timestamps = list(reader.embedded_timestamp_signatures)
         context = ValidationContext(
             trust_roots=[load_cert_from_pemder(root_path)],
@@ -94,6 +100,7 @@ def main() -> int:
 
     moment: datetime | None = None
     tolerance = 1.0
+    password: str | None = None
     positional: list[str] = []
     index = 0
     try:
@@ -111,14 +118,24 @@ def main() -> int:
                 tolerance = float(args[index])
                 if not (tolerance >= 0):
                     raise ValueError("--tolerance must be non-negative")
+            elif argument == "--password":
+                index += 1
+                if index >= len(args):
+                    raise ValueError("--password requires a value")
+                password = args[index]
             elif argument.startswith("-"):
                 raise ValueError(f"unknown option: {argument}")
             else:
                 positional.append(argument)
             index += 1
         if len(positional) != 2:
-            raise ValueError("usage: verify-pades.py PDF ROOT_CERT [--moment ISO] [--tolerance SEC]")
-        summary = validate(Path(positional[0]), Path(positional[1]), moment, tolerance)
+            raise ValueError(
+                "usage: verify-pades.py PDF ROOT_CERT"
+                " [--moment ISO] [--tolerance SEC] [--password TEXT]"
+            )
+        summary = validate(
+            Path(positional[0]), Path(positional[1]), moment, tolerance, password
+        )
     except Exception as error:
         emit(
             {
