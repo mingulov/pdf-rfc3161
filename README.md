@@ -62,6 +62,24 @@ await writeFile("document-timestamped.pdf", result.pdf);
 console.log("Timestamp added at:", result.timestamp.genTime);
 ```
 
+Save this as `index.mjs`, or set `"type": "module"` in `package.json`: Node.js reads an `index.js` in a
+new npm project as CommonJS, where `import` does not work. In CommonJS, use `require`:
+
+```javascript
+const { timestampPdf, KNOWN_TSA_URLS } = require("pdf-rfc3161");
+const { readFile, writeFile } = require("node:fs/promises");
+
+async function main() {
+    const result = await timestampPdf({
+        pdf: await readFile("document.pdf"),
+        tsa: { url: KNOWN_TSA_URLS.FREETSA },
+    });
+    await writeFile("document-timestamped.pdf", result.pdf);
+}
+
+main();
+```
+
 ## Installation
 
 ```bash
@@ -76,13 +94,24 @@ yarn add pdf-rfc3161
 pnpm add pdf-rfc3161
 ```
 
+With its dependencies, the package takes about 38 MB on disk, mostly for the PDF library. A
+bundler takes only the used part of it.
+
 ## Production checklist
 
-In 0.2.0, LTV collection, timestamping-EKU enforcement, and certificate
-validity-at-generation-time enforcement are on by default. Production still
-requires a caller-selected TSA trust policy. SSRF protection (URL allowlist
-for AIA / OCSP / CRL fetches) is **on by default** and has no opt-out at the
-public-call level.
+The defaults are strict: LTV data is collected, the certificate of the TSA must be made for
+timestamps, and it must have been valid at the time of the timestamp. What remains for you:
+
+- **Decide which TSAs you trust.** The library contains no trusted roots. Pass a `trustStore` when
+  you verify, or read `status` as described below.
+- **Look at `ltvErrors`.** The timestamp is valid also when LTV data is missing.
+- **Set a limit for the size** with `maxSize`, and `totalTimeout` for the time. If strangers can
+  upload files, see [Memory and large files](#memory-and-large-files).
+
+Addresses in certificates come from strangers. The library never downloads from private,
+loopback or link-local addresses that a certificate names, and this cannot be turned off. It
+checks the address as it is written, not what a host name resolves to. If that matters to you,
+block private networks for the process as well.
 
 Minimal timestamp metadata is the default: `/M`, `Reason`, `Location`, and
 `ContactInfo` are omitted unless explicitly requested. `omitModificationTime:
@@ -115,9 +144,6 @@ round trip, use `TimestampSession.createTimestampRequest()` followed by
 const verified = await verifyTimestamp(ts, {
     trustStore, // your SimpleTrustStore
     pdf, // enables PDF-level checks
-    // requireTimestampingEKU and requireCertValidAtGenTime already default
-    // to true since 0.2.0 (RFC 3161 EKU 1.3.6.1.5.5.7.3.8; cert valid at
-    // the signing instant).
     strictESSValidation: true, // ESS cert identifier must match
 });
 ```
@@ -140,17 +166,15 @@ elliptic curves that Web Crypto does not offer, such as brainpool).
 
 ### Flag reference
 
-In 0.2.0, `enableLTV`, `requireTimestampingEKU`, and
-`requireCertValidAtGenTime` default to `true`. See `MIGRATION.md` if you need
-to verify legacy or non-conforming tokens whose certificates do not satisfy the
-RFC 3161 EKU requirement.
+See [MIGRATION.md](./MIGRATION.md) if you need to verify old tokens whose certificates do not satisfy
+these rules.
 
 | Flag                        | Default          | Recommended for prod                              |
 | --------------------------- | ---------------- | ------------------------------------------------- |
-| `enableLTV`                 | `true` (0.2.0)   | `true`                                            |
+| `enableLTV`                 | `true`           | `true`                                            |
 | `rejectOnRevocationWarning` | deprecated no-op | not applicable; TSA statuses 4/5 are always fatal |
-| `requireTimestampingEKU`    | `true` (0.2.0)   | `true`                                            |
-| `requireCertValidAtGenTime` | `true` (0.2.0)   | `true`                                            |
+| `requireTimestampingEKU`    | `true`           | `true`                                            |
+| `requireCertValidAtGenTime` | `true`           | `true`                                            |
 | `strictESSValidation`       | `false`          | `true`                                            |
 
 ## Command-line interface
@@ -213,7 +237,13 @@ says why. `ltvErrors` also names every gap in the LTV data: a missing issuer, a 
 without revocation data, or one that is reported as revoked. It is absent if there is none.
 
 One request is enough with `enableLTV: false` or with your own `revocationData`
-(`optimizePlaceholder` adds one in both cases).
+(`optimizePlaceholder` adds one in both cases). Some TSAs limit how often you may ask: Sectigo
+wants 15 seconds between two requests of a script.
+
+`tsa.retry` applies to the TSA only. The downloads of certificates, OCSP responses and CRLs have
+their own fixed number of attempts, three or four. If an address fails for three downloads in a
+row, the process does not ask it again for one or two minutes, and `ltvErrors` says "Circuit
+breaker OPEN".
 
 Versions 0.2.0 to 0.4.2 wrote the LTV data after the timestamp. To repair such a file, verify
 it, then add one more timestamp with `enableLTV: false` (CLI: `--no-ltv`).
@@ -313,24 +343,49 @@ renewed: the PDF only got a new timestamp.
 
 ### Extract and Verify Timestamps
 
-Extract timestamps from an existing PDF:
+`inspectPdfTimestamps` checks everything about the timestamps of a PDF at once:
 
 ```typescript
-import { extractTimestamps, verifyTimestamp } from "pdf-rfc3161";
+import { inspectPdfTimestamps } from "pdf-rfc3161";
 
-const timestamps = await extractTimestamps(pdfBytes);
+const { timestamps, unreadable, dss } = await inspectPdfTimestamps(pdfBytes, { trustStore });
 
-for (const ts of timestamps) {
-    console.log(`Timestamp: ${ts.info.genTime}`);
-    console.log(`Policy: ${ts.info.policy}`);
-
-    const verified = await verifyTimestamp(ts, { pdf: pdfBytes });
-    console.log(`Verification: ${verified.status}`); // "valid" or "invalid"
+for (const { fieldName, info, status, coversWholeDocument, verificationError } of timestamps) {
+    console.log(fieldName, info.genTime, status, coversWholeDocument, verificationError);
 }
+for (const { fieldName, reason } of unreadable) console.warn(fieldName, reason);
+console.log("LTV data:", dss); // { certs, crls, ocsps } or null
 ```
 
-This example does not make a TSA trust decision because it supplies no
-`trustStore`. Add a caller-selected store when TSA-chain trust is required.
+A timestamp vouches only for the part of the file that it covers. `verified` is about that part.
+If no timestamp has `coversWholeDocument`, something was added after the newest one, for example a
+changed page. So this is the question for "is the whole file as it was timestamped?":
+
+```typescript
+const isUnchanged =
+    unreadable.length === 0 &&
+    timestamps.every((timestamp) => timestamp.verified) &&
+    timestamps.some((timestamp) => timestamp.coversWholeDocument);
+```
+
+`verifyPdfTimestamps` returns only the list. `extractTimestamps` reads the timestamps without
+checking them, and `verifyTimestamp` checks a single one.
+
+Without a `trustStore`, nobody has decided whether the TSA can be trusted: the best `status` is
+then `"valid"`, not `"trusted"`.
+
+### Browsers
+
+The library runs in browsers, but a page may only talk to servers that allow it with CORS, and
+hardly any TSA does. Of `KNOWN_TSA_URLS`, only `AIMODA` is known to. The servers for certificates,
+OCSP and CRLs usually do not either, and an `https:` page cannot call `http:` addresses. Use one of
+these ways:
+
+- Send the requests through your own server, with the `fetch` option.
+- Let the page do the PDF part with `TimestampSession`, and your server the TSA part. The PDF then
+  never leaves the browser, because a request contains only its hash.
+
+`crypto.subtle` is missing on plain `http:` pages, except `localhost`.
 
 ### Cloudflare Workers
 
@@ -371,8 +426,11 @@ Options:
 | `pdf`                       | `Uint8Array` | Yes      | PDF document bytes; an `ArrayBuffer` works too                                                                                      |
 | `tsa.url`                   | `string`     | Yes      | TSA server URL                                                                                                                      |
 | `tsa.hashAlgorithm`         | `string`     | No       | SHA-256, SHA-384, or SHA-512 (default: SHA-256)                                                                                     |
-| `tsa.timeout`               | `number`     | No       | Request timeout in ms (default: 30000)                                                                                              |
-| `tsa.retry`                 | `number`     | No       | Retry attempts (default: 3)                                                                                                         |
+| `tsa.policy`                | `string`     | No       | OID of the policy that the TSA must use; most TSAs have only one and need none                                                      |
+| `tsa.headers`               | `object`     | No       | More HTTP headers, for example `{ Authorization: "Bearer ..." }`                                                                    |
+| `tsa.allowPrivateUrls`      | `boolean`    | No       | Allow a TSA in your own network or on `localhost` (default: false). Addresses in certificates stay blocked                          |
+| `tsa.timeout`               | `number`     | No       | Timeout of one attempt in ms (default: 30000)                                                                                       |
+| `tsa.retry`                 | `number`     | No       | More attempts after a network error (default: 3)                                                                                    |
 | `tsa.retryDelay`            | `number`     | No       | Base retry delay in ms (default: 1000)                                                                                              |
 | `fallbackTsas`              | `TSAConfig[]` | No      | TSAs to try in order when `tsa` fails; the result lists the failed ones in `tsaErrors`                                              |
 | `totalTimeout`              | `number`     | No       | Time limit in ms for the whole call, with all requests and retries                                                                  |
@@ -405,9 +463,22 @@ Adds timestamps from multiple TSAs. Takes a `tsaList` array and supports `enable
 only the last TSA gets two requests, because each later timestamp covers the LTV data of the
 earlier ones. `ltvErrors` lists the diagnostics of all TSAs.
 
-### `extractTimestamps(pdfBytes)`
+### `inspectPdfTimestamps(pdfBytes, options?)`
 
-Returns an array of `ExtractedTimestamp` objects from the PDF.
+Verifies all timestamps of a PDF, and returns `timestamps`, `unreadable` and `dss`. Takes the
+options of `verifyTimestamp`, except `pdf`, and also `password`.
+
+### `verifyPdfTimestamps(pdfBytes, options?)`
+
+The same, but returns only the list of verified `timestamps`.
+
+### `extractTimestamps(pdfBytes, options?)`
+
+Returns the timestamps of a PDF as `ExtractedTimestamp` objects, without checking them.
+
+Each one has `info` (time, policy, serial number, hash), `fieldName`, `coversWholeDocument`,
+`byteRange`, the `token` in DER, and the `reason`, `location`, `contactInfo` and `m` (time) that
+the PDF states, if any.
 
 ### `verifyTimestamp(timestamp, options?)`
 
@@ -431,14 +502,51 @@ Options:
 | `trustStore`                | `TrustStore \| null` | No       | Caller-selected store for TSA-chain validation. Omit or use `null` for cryptographic/PDF checks only. |
 | `chainValidationTime`       | see below            | No       | When the certificates must have been valid (default: `"renewal"`)                                     |
 | `strictESSValidation`       | `boolean`            | No       | Enforce PAdES ESS-cert-id compliance (default: `false`)                                               |
-| `requireTimestampingEKU`    | `boolean`            | No       | Require id-kp-timeStamping EKU on TSA cert (default: `true` in 0.2.0)                                 |
-| `requireCertValidAtGenTime` | `boolean`            | No       | Require TSA cert valid at timestamp instant (default: `true` in 0.2.0)                                |
+| `requireTimestampingEKU`    | `boolean`            | No       | Require id-kp-timeStamping EKU on TSA cert (default: `true`)                                          |
+| `requireCertValidAtGenTime` | `boolean`            | No       | Require TSA cert valid at timestamp instant (default: `true`)                                         |
 
 `chainValidationTime` applies when there is a trust store. With `"renewal"`,
 `verifyPdfTimestamps` checks the newest timestamp now, and every older one at the time of the
 next newer valid timestamp. A PDF that was renewed in time therefore stays valid after its
 older certificates have expired. `"current"` checks everything now, `"genTime"` at the time in
 the timestamp itself, and a `Date` at that moment.
+
+### Requests and responses alone
+
+To timestamp something other than a PDF, or to send a request yourself:
+
+```typescript
+import {
+    createTimestampRequest,
+    parseTimestampResponse,
+    sendTimestampRequest,
+} from "pdf-rfc3161";
+
+const { request } = await createTimestampRequest(data); // or createTimestampRequestFromHash
+const response = await sendTimestampRequest(request, { url: KNOWN_TSA_URLS.DIGICERT });
+const { token, info } = parseTimestampResponse(response);
+```
+
+`parseTimestampResponse` only reads the response. It does not check the signature, and not that
+the response belongs to the request.
+
+### Package entry points
+
+| Import                     | Contents                                                          | Changes                                 |
+| -------------------------- | ----------------------------------------------------------------- | --------------------------------------- |
+| `pdf-rfc3161`              | Everything above                                                  | Breaking only in a new minor or major version, with a note in [MIGRATION.md](./MIGRATION.md) |
+| `pdf-rfc3161/advanced`     | `ValidationSession`, fetchers, circuit breakers                   | The same                                |
+| `pdf-rfc3161/internals`    | Building blocks such as `addDSS`, `completeLTVData`, `getDSSInfo` | The same for what this README describes; other exports may change in any release |
+
+A few types come from `pkijs`, for example the certificates in `ExtractedTimestamp` and
+`TrustStore`. Use the same `pkijs` version if you create such objects yourself.
+
+## Supported algorithms
+
+- **Hash of the document:** SHA-256, SHA-384, SHA-512.
+- **Signature of the TSA:** RSA (PKCS #1 v1.5 and PSS), and ECDSA with P-256, P-384 and P-521, each
+  with SHA-256, SHA-384 or SHA-512. SHA-1 signatures are refused. For other curves, such as
+  brainpool, the result is `UNSUPPORTED_ALGORITHM`, because Web Crypto does not offer them.
 
 ## TSA Servers
 
@@ -476,6 +584,9 @@ try {
                 break;
             case TimestampErrorCode.TIMEOUT:
                 // Request timed out
+                break;
+            case TimestampErrorCode.PASSWORD_ERROR:
+                // The PDF is encrypted, and the password is missing or wrong
                 break;
         }
     }
@@ -634,10 +745,8 @@ The library implements or aims to support the following standards:
 **TrustStore validation:**
 
 For production chain validation, pass a caller-owned `TrustStore` with the
-roots you accept to `verifyTimestamp()`. In 0.2.0, `getDefaultTrustStore()`
-throws `TimestampError` with code `STATE_ERROR` while the curated bundled-root
-list is empty; it does not provide an implicit TSA trust anchor or full
-chain-validation policy:
+roots you accept to `verifyTimestamp()`. `getDefaultTrustStore()` throws
+`TimestampError` with code `STATE_ERROR`, because the package contains no roots:
 
 ```typescript
 import { readFile } from "node:fs/promises";
@@ -650,8 +759,6 @@ trustStore.addCertificate(await readFile("roots.pem"));
 const verified = await verifyTimestamp(ts, {
     trustStore,
     pdf: pdfBytes, // enables the document-hash check
-    // requireTimestampingEKU and requireCertValidAtGenTime default to
-    // true since 0.2.0; strictESSValidation stays opt-in.
     strictESSValidation: true,
 });
 ```
@@ -677,15 +784,35 @@ password fails with `PASSWORD_ERROR` before anything is sent to the TSA.
 - To list timestamps without the password, use `extractTimestamps(pdf, { ignoreEncryption: true })`.
   Texts such as `reason` are then unreadable.
 
+## Memory and large files
+
+The whole PDF is in memory, and signing needs room for copies. Measured with Node.js 24, for the
+whole process:
+
+| PDF                                       | Signing | Verifying |
+| ----------------------------------------- | ------- | --------- |
+| 50 MB, scanned pages                      | 0.3 GB  | 0.2 GB    |
+| 210 MB, scanned pages                     | 0.9 GB  | 0.5 GB    |
+| 7 MB with 100,000 small objects           | 0.3 GB  | 0.3 GB    |
+| 68 MB with a million small objects        | 1.5 GB  | 1.2 GB    |
+
+As a rule, count four times the size of the file, or 1.5 KB for each object if that is more. A file
+with many objects also takes time: about 15 seconds for a million.
+
+- `maxSize` refuses larger files (default: 250 MiB). It cannot limit the number of objects.
+- The PDF library keeps every distinct name and object reference until the process ends. Restart
+  long-lived workers from time to time if they handle many different files.
+- A work limit stops small hostile files, but it is not a sandbox. If strangers can upload files,
+  use a low `maxSize` and a process or container with limits for memory and CPU time. See
+  [The PDF library and its limits](./docs/pdf-library-limitations.md).
+
 ## Limitations
 
 - PDFs that are encrypted for certificates instead of a password are not supported
+- At most 250 MiB per PDF by default, see [Memory and large files](#memory-and-large-files)
 - The library creates document timestamps, not signature timestamps on existing signatures
 - The signer expects a clean, structurally valid input PDF. It preserves existing bytes and
   is not a PDF sanitizer, repair tool, or hostile-file validation gateway.
-- A work limit stops small hostile PDFs, but time and memory still grow with the size of the
-  file. If strangers can upload files, use a low `maxSize` and a sandbox with limits. See
-  [The PDF library and its limits](./docs/pdf-library-limitations.md).
 
 ## Maintainer validation
 

@@ -73,7 +73,8 @@ For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
   instead of an address, and `verify --validation-time`. `archive` takes the metadata options of
   `timestamp`, and `--trust-store`.
 - `archiveTimestamp` returns `renewedTimestamps`, the number of valid earlier timestamps.
-- `TimestampSession.addLTVData` writes the LTV data before the timestamp.
+- `TimestampSession.addLTVData` writes the LTV data before the timestamp. `getLTVErrors` then
+  also says if the TSA signed the timestamp with other certificates.
 - `fallbackTsas`: other TSAs to try when the first one fails.
 - `signal` cancels a call, `totalTimeout` limits its whole duration, and `fetch` replaces
   the global function, for example for a proxy.
@@ -111,6 +112,8 @@ For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
   for example without seconds or with a time zone like `+02` or `+02'00`.
 - The CLI did nothing, without a message, when the environment contained
   `CLI_TEST_MODE=true`.
+- The demo writes the LTV data before the timestamp, shows the certificate that signed, and
+  asks for the password of an encrypted PDF.
 
 ### Deprecated
 
