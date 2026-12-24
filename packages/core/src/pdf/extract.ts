@@ -391,7 +391,11 @@ function assertTimestampByteRangeGeometry(
             "RFC 3161 document timestamp /ByteRange gap must exactly exclude its /Contents hex string"
         );
     }
-    if (!occurrenceIndex.isRevisionBoundary(secondEnd, pdfBytes.length)) {
+    // A range up to the last byte leaves nothing out, whatever the structure is.
+    if (
+        secondEnd !== pdfBytes.length &&
+        !occurrenceIndex.isRevisionBoundary(secondEnd, pdfBytes.length)
+    ) {
         throw new Error(
             "RFC 3161 document timestamp /ByteRange endpoint must be the current PDF end or an earlier revision boundary"
         );
