@@ -145,17 +145,17 @@ jobs:
       # 276505 bytes (+99); gzip level 9 is 60588 -> 60606 (+18).
       # Writing LTV data before the timestamp increases raw size 277041 ->
       # 279801 bytes (+2760); gzip level 9 is 60714 -> 61517 (+803).
-      # v0.4.4 fixes increase raw size 279801 -> 288500 bytes (+8699); gzip
-      # level 9 is 61517 -> 64003 (+2486).
-      # Keep a hard 282 KiB ceiling; see docs/maintenance-audit-2026-10.md.
+      # v0.4.4 fixes increase raw size 279801 -> 289432 bytes (+9631); gzip
+      # level 9 is 61517 -> 64271 (+2754).
+      # Keep a hard 283 KiB ceiling; see docs/maintenance-audit-2026-10.md.
       # Raise only deliberately with measured bundle-diff attribution.
-      - name: Enforce ESM bundle size budget (<= 282 KiB)
+      - name: Enforce ESM bundle size budget (<= 283 KiB)
         run: |
           SIZE=$(stat -c%s packages/core/dist/index.js)
-          MAX=288768
-          echo "ESM main bundle: $SIZE bytes (maximum: $MAX bytes / 282 KiB)"
+          MAX=289792
+          echo "ESM main bundle: $SIZE bytes (maximum: $MAX bytes / 283 KiB)"
           if [ "$SIZE" -gt "$MAX" ]; then
-            echo "::error::ESM bundle exceeds 282 KiB (288768 bytes) budget"
+            echo "::error::ESM bundle exceeds 283 KiB (289792 bytes) budget"
             exit 1
           fi
 

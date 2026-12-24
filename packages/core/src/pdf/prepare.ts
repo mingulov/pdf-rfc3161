@@ -176,6 +176,35 @@ function resolvePdfArray(
     );
 }
 
+/**
+ * Adds an entry to /Fields or /Annots where Acrobat finds it. Acrobat stops at
+ * the first null or missing object and shows no signature that comes later.
+ * Nulls mean nothing and are dropped. Everything else stays, behind the new
+ * entry: references to missing objects, which another reader may still find,
+ * and fields with such a gap inside (`incomplete`).
+ */
+function addListEntry(
+    context: PDFDict["context"],
+    list: PDFArray,
+    entry: PDFRef,
+    incomplete?: ReadonlySet<PDFObject>
+): void {
+    const resolve = (item: PDFObject): PDFObject | undefined =>
+        item instanceof PDFRef ? context.lookup(item) : item;
+    const entries = list.asArray().filter((item) => resolve(item) !== PDFNull);
+    const stop = entries.findIndex(
+        (item) => resolve(item) === undefined || incomplete?.has(item) === true
+    );
+    entries.splice(stop < 0 ? entries.length : stop, 0, entry);
+
+    // Dropping entries from the end keeps this fast for very long lists.
+    while (list.size() > entries.length) list.remove(list.size() - 1);
+    entries.forEach((item, index) => {
+        if (index < list.size()) list.set(index, item);
+        else list.push(item);
+    });
+}
+
 function resolveFieldName(
     context: PDFDict["context"],
     rawValue: PDFObject | undefined
@@ -228,8 +257,16 @@ function findFirstPage(pdfDoc: PDFDocument): { node: PDFPageLeaf; ref: PDFRef } 
     throw pdfError("PDF has no pages");
 }
 
-function collectFieldNames(context: PDFDict["context"], fields: PDFArray): Set<string> {
+interface ExistingFields {
+    names: Set<string>;
+    /** Entries of /Fields with a null or missing object at any level below. */
+    incomplete: Set<PDFObject>;
+}
+
+function readExistingFields(context: PDFDict["context"], fields: PDFArray): ExistingFields {
     const names = new Set<string>();
+    const incomplete = new Set<PDFObject>();
+    let gapCount = 0;
     const ancestors = new Set<PDFObject>();
     const visited = new Set<PDFObject>();
     // Every entry counts, also skipped ones: many fields can share one /Kids.
@@ -248,7 +285,10 @@ function collectFieldNames(context: PDFDict["context"], fields: PDFArray): Set<s
             throw pdfError("Field hierarchy exceeds the supported node count");
         }
         const field = resolvePdfDict(context, rawField, "Field");
-        if (field === undefined) return;
+        if (field === undefined) {
+            gapCount += 1;
+            return;
+        }
 
         const identity = field.ref ?? field.value;
         if (ancestors.has(identity)) {
@@ -288,10 +328,13 @@ function collectFieldNames(context: PDFDict["context"], fields: PDFArray): Set<s
     };
 
     for (let index = 0; index < fields.size(); index++) {
-        visitField(fields.get(index), undefined, 0);
+        const entry = fields.get(index);
+        const gapsBefore = gapCount;
+        visitField(entry, undefined, 0);
+        if (gapCount > gapsBefore) incomplete.add(entry);
     }
 
-    return names;
+    return { names, incomplete };
 }
 
 function allocateSignatureFieldName(requestedBaseName: string, existingNames: Set<string>): string {
@@ -506,12 +549,11 @@ export async function preparePdfForTimestamp(
         acroForm.value.get(PDFName.of("Fields"), true),
         "AcroForm /Fields array"
     );
-    const signatureFieldName = allocateSignatureFieldName(
-        requestedSignatureFieldName,
-        existingFields === undefined
-            ? new Set<string>()
-            : collectFieldNames(sigContext, existingFields.value)
+    const { names: fieldNames, incomplete: incompleteFields } = readExistingFields(
+        sigContext,
+        existingFields?.value ?? PDFArray.withContext(sigContext)
     );
+    const signatureFieldName = allocateSignatureFieldName(requestedSignatureFieldName, fieldNames);
 
     // Create signature field widget
     const sigFirstPage = findFirstPage(sigPdfDoc);
@@ -547,7 +589,7 @@ export async function preparePdfForTimestamp(
             snapshot.markRefForSave(acroForm.ref);
         }
     } else {
-        existingFields.value.push(newSigFieldRef);
+        addListEntry(sigContext, existingFields.value, newSigFieldRef, incompleteFields);
         if (existingFields.ref === undefined) {
             if (acroForm.ref === undefined) {
                 markCatalogForSave();
@@ -570,7 +612,7 @@ export async function preparePdfForTimestamp(
         sigFirstPage.node.set(PDFName.of("Annots"), newAnnots);
         snapshot.markRefForSave(sigFirstPage.ref);
     } else {
-        existingAnnots.value.push(newSigFieldRef);
+        addListEntry(sigContext, existingAnnots.value, newSigFieldRef);
         if (existingAnnots.ref === undefined) {
             snapshot.markRefForSave(sigFirstPage.ref);
         } else {
