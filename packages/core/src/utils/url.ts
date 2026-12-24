@@ -332,3 +332,13 @@ export function validateUrl(urlString: string, options: ValidateUrlOptions = {})
         }
     }
 }
+
+/**
+ * Leaves out addresses that cannot be fetched, such as the `ldap://` address
+ * that Microsoft CAs list before the `http://` one. Without any web address the
+ * list stays as it is, so that an error can name them.
+ */
+export function preferWebUrls(urls: string[]): string[] {
+    const webUrls = urls.filter((url) => /^https?:\/\//i.test(url));
+    return webUrls.length > 0 ? webUrls : urls;
+}

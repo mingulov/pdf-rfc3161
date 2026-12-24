@@ -3,6 +3,7 @@ import * as asn1js from "asn1js";
 import { getLogger } from "../utils/logger.js";
 import { ensureWebCrypto } from "../utils/web-crypto.js";
 import { bytesToHex } from "../utils.js";
+import { preferWebUrls } from "../utils/url.js";
 
 /**
  * Authority Information Access (AIA) Extension OID
@@ -74,7 +75,7 @@ export function getCaIssuers(cert: pkijs.Certificate): string[] {
         getLogger().warn("[Cert-Utils] Failed to parse AIA extension:", e);
     }
 
-    return urls;
+    return preferWebUrls(urls);
 }
 
 /**

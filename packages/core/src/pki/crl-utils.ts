@@ -1,6 +1,7 @@
 import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
 import { getLogger } from "../utils/logger.js";
+import { preferWebUrls } from "../utils/url.js";
 import { TimestampError, TimestampErrorCode } from "../types.js";
 import { parseCanonicalDERValue, type DerDecodeBudget } from "./der-utils.js";
 import {
@@ -11,6 +12,7 @@ import {
 
 /**
  * Extracts CRL Distribution Points (URLs) from a certificate's extension.
+ * Returns other addresses, such as `ldap://`, only when there is no web address.
  *
  * @param cert - The certificate to inspect
  * @returns Array of CRL URLs found
@@ -67,7 +69,10 @@ export function getCRLDistributionPoints(cert: pkijs.Certificate): string[] {
 
         if (distPoint && typeof distPoint === "object") {
             const dpObj = distPoint as Record<string, unknown>;
-            if (Array.isArray(dpObj.names)) {
+            if (Array.isArray(distPoint)) {
+                // Several names of one point are alternative addresses of the same CRL.
+                generalNames = distPoint;
+            } else if (Array.isArray(dpObj.names)) {
                 generalNames = dpObj.names;
             } else if (typeof dpObj.value === "string") {
                 generalNames = [distPoint];
@@ -97,7 +102,7 @@ export function getCRLDistributionPoints(cert: pkijs.Certificate): string[] {
         }
     }
 
-    return urls;
+    return preferWebUrls(urls);
 }
 
 /** Maximum distribution points inspected on one certificate. */
