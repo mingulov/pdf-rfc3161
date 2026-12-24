@@ -1,5 +1,5 @@
 // test/unit/circuit-breaker.test.ts - Comprehensive circuit breaker tests
-import { describe, it, expect, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, beforeEach, vi } from "vitest";
 import {
     CircuitBreaker,
     CircuitBreakerMap,
@@ -140,18 +140,45 @@ describe("Circuit Breaker", () => {
         });
 
         describe("configuration", () => {
-            it("should use default configuration when none provided", () => {
-                const defaultBreaker = new CircuitBreaker();
-                expect(defaultBreaker).toBeDefined();
+            const fail = (target: CircuitBreaker): Promise<unknown> =>
+                target.execute(() => Promise.reject(new Error("down"))).catch(() => undefined);
+
+            afterEach(() => {
+                vi.useRealTimers();
             });
 
-            it("should accept custom configuration", () => {
-                const customBreaker = new CircuitBreaker({
-                    failureThreshold: 5,
+            it("opens after 5 failures, retries after 30 s and closes after one success", async () => {
+                vi.useFakeTimers();
+                const defaults = new CircuitBreaker();
+                for (let failure = 0; failure < 4; failure++) await fail(defaults);
+                expect(defaults.currentState).toBe(CircuitState.CLOSED);
+                await fail(defaults);
+                expect(defaults.currentState).toBe(CircuitState.OPEN);
+
+                vi.advanceTimersByTime(29_999);
+                expect(defaults.currentState).toBe(CircuitState.OPEN);
+                vi.advanceTimersByTime(1);
+                expect(defaults.currentState).toBe(CircuitState.HALF_OPEN);
+
+                await defaults.execute(() => Promise.resolve());
+                expect(defaults.currentState).toBe(CircuitState.CLOSED);
+            });
+
+            it("follows a custom configuration", async () => {
+                vi.useFakeTimers();
+                const custom = new CircuitBreaker({
+                    failureThreshold: 1,
                     resetTimeoutMs: 5000,
-                    successThreshold: 3,
+                    successThreshold: 2,
                 });
-                expect(customBreaker).toBeDefined();
+                await fail(custom);
+                expect(custom.currentState).toBe(CircuitState.OPEN);
+                vi.advanceTimersByTime(5000);
+                expect(custom.currentState).toBe(CircuitState.HALF_OPEN);
+                await custom.execute(() => Promise.resolve());
+                expect(custom.currentState).toBe(CircuitState.HALF_OPEN);
+                await custom.execute(() => Promise.resolve());
+                expect(custom.currentState).toBe(CircuitState.CLOSED);
             });
         });
     });

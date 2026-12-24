@@ -10,10 +10,10 @@ Pure-JS RFC 3161 PDF timestamping library. Monorepo with edge-runtime support (n
 pnpm install            # uses pnpm workspaces — npm/yarn won't work
 pnpm build              # builds all packages (tsup → ESM + CJS dual) and the demo
 pnpm build:packages     # library and CLI only; enough for tests, lint and type checks
-pnpm test               # needs a current build first (see below); about 2580 passed, 51 skipped, 2 todo
+pnpm test               # needs a current build first (see below); about 2550 passed, 51 skipped, 2 todo
 pnpm typecheck          # tsc --noEmit, all packages
 pnpm lint               # eslint --fix, all packages
-pnpm cli -- <args>      # run CLI from source (tsx)
+pnpm cli <args>         # run CLI from source (tsx)
 pnpm test:full          # workspace tests, corpus robustness (missing/empty/all-skipped corpus fails), packed consumer, then demo E2E
 
 # Filtered:

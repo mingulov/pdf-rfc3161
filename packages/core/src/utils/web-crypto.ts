@@ -8,7 +8,7 @@
  * The previous implementation lived at the top of tsa/request.ts and used
  * `require("node:crypto")`. That worked in CJS but tsup transformed it to
  * `__require("crypto")` in the ESM build, which throws and is silently
- * swallowed by the surrounding try/catch — leaving any ESM consumer without
+ * swallowed by the surrounding try/catch -- leaving any ESM consumer without
  * a `crypto` global broken.
  *
  * Using `await import("node:crypto")` works in both ESM and CJS bundles. The

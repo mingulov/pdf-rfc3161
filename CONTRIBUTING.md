@@ -42,7 +42,7 @@ pdf-rfc3161/
 | `pnpm --filter pdf-rfc3161-tests run test:robustness`  | Long-running adversarial suite                   |
 | `pnpm --filter pdf-rfc3161-tests run test:coverage`    | v8 coverage report                               |
 | `pnpm --filter pdf-rfc3161-demo dev`                   | Vite dev server for the demo app                 |
-| `pnpm cli -- <args>`                                   | Run the CLI from source via tsx                  |
+| `pnpm cli <args>`                                      | Run the CLI from source via tsx                  |
 
 ## Before opening a PR
 
@@ -225,6 +225,8 @@ harm: npm provenance, the Git tag, and the GitHub Release all identify the relea
 ## Tests
 
 Tests live in `packages/tests/test/{unit,integration,fixtures,utils}/`. The Vitest config aliases `pdf-rfc3161` → `../core/src/index.ts`, so tests import from source directly and don't require a built `dist/`.
+
+Test files share a worker, and with it the loaded library and its circuit breakers. Files that replace modules (`vi.mock`, `vi.resetModules` and similar) get one of their own; `vitest.config.ts` finds them by itself. `generateRSAKeyPair()` hands out keys that are created once per run.
 
 Per-test fake timers are encouraged for retry/backoff logic — see `packages/tests/test/unit/cert-client.test.ts` for the canonical pattern. Do **not** introduce a top-of-file `vi.useFakeTimers()` — that has historically broken fetcher tests.
 

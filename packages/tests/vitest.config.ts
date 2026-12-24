@@ -1,5 +1,5 @@
 import { defineConfig } from "vitest/config";
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,11 +10,38 @@ const cliPackageJson = JSON.parse(
 
 const coreSrc = resolve(__dirname, "../core/src");
 
+// Files that replace modules or globals need a module registry of their own.
+// All others share one per worker, which saves loading the library every time.
+// Vitest matches only patterns with "/", also on Windows.
+const testFiles = globSync("test/**/*.test.ts", { cwd: __dirname }).map((file) =>
+    file.replaceAll("\\", "/")
+);
+const replacesModules = (file: string): boolean =>
+    /\bvi\.(?:mock|doMock|hoisted|resetModules)\(|^vi\.stubGlobal\(/m.test(
+        readFileSync(join(__dirname, file), "utf8")
+    );
+const isolatedFiles = testFiles.filter(replacesModules);
+const sharedFiles = testFiles.filter((file) => !isolatedFiles.includes(file));
+
 export default defineConfig({
     test: {
         globals: true,
         environment: "node",
-        include: ["test/**/*.test.ts"],
+        globalSetup: ["./test/key-pool.ts"],
+        projects: [
+            { extends: true, test: { name: "isolated", include: isolatedFiles } },
+            {
+                extends: true,
+                test: {
+                    name: "shared",
+                    include: sharedFiles,
+                    isolate: false,
+                    restoreMocks: true,
+                    unstubEnvs: true,
+                    unstubGlobals: true,
+                },
+            },
+        ],
         setupFiles: ["./test/setup.ts"],
         alias: {
             "pdf-rfc3161/internals": resolve(coreSrc, "internals.ts"),

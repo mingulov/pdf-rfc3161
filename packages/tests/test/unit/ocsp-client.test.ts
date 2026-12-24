@@ -135,38 +135,27 @@ describe("OCSP Client", () => {
                 expect(state).toBeUndefined();
             });
 
-            it("should return circuit state for URLs that have been accessed", async () => {
-                const testUrl = "http://example.com";
-
-                // Make a request to initialize circuit breaker for this URL
+            it("is closed after a successful request", async () => {
                 mockFetch.mockResolvedValue(okResponse(new Uint8Array([0x30, 0x01])));
-
-                await fetchOCSPResponse(testUrl, new Uint8Array([0x30, 0x01]));
-
-                const state = getOCSPCircuitState(testUrl);
-                // The state should be defined after a request has been made
-                expect(state).toBeDefined();
-                expect([CircuitState.OPEN, CircuitState.HALF_OPEN, CircuitState.CLOSED]).toContain(
-                    state
-                );
+                await fetchOCSPResponse("http://example.com", new Uint8Array([0x30, 0x01]));
+                expect(getOCSPCircuitState("http://example.com")).toBe(CircuitState.CLOSED);
             });
         });
 
         describe("resetOCSPCircuits", () => {
-            it("should not throw when called", () => {
-                expect(() => {
-                    resetOCSPCircuits();
-                }).not.toThrow();
-            });
+            it("lets requests through again after the circuit has opened", async () => {
+                const url = "http://ocsp-reset.example.com";
+                const request = new Uint8Array([0x30, 0x01]);
+                mockFetch.mockRejectedValue(new Error("down"));
+                for (let i = 0; i < 3; i++) await expectRejected(fetchOCSPResponse(url, request));
+                expect(getOCSPCircuitState(url)).toBe(CircuitState.OPEN);
 
-            it("should reset circuit breaker state", () => {
-                // Call reset multiple times
                 resetOCSPCircuits();
-                resetOCSPCircuits();
-
-                expect(() => {
-                    resetOCSPCircuits();
-                }).not.toThrow();
+                expect(getOCSPCircuitState(url)).not.toBe(CircuitState.OPEN);
+                mockFetch.mockResolvedValue(okResponse(new Uint8Array([0x30, 0x02])));
+                await expect(fetchOCSPResponse(url, request)).resolves.toEqual(
+                    new Uint8Array([0x30, 0x02])
+                );
             });
         });
 

@@ -7,7 +7,7 @@ const packageJson = JSON.parse(readFileSync(join(__dirname, "package.json"), "ut
 const repositoryRoot = resolve(__dirname, "../..");
 
 export default defineConfig({
-    entry: ["src/cli.ts"],
+    entry: { cli: "src/main.ts" },
     format: ["cjs"],
     dts: false,
     clean: true,
