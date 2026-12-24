@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const workflow = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
-const job = workflow.split("  node-runtime-floor:")[1]?.split("\n  package-gates:")[0] ?? "";
+const job = workflow.split("\n  package-gates:")[1]?.split("\n  pades-conformance:")[0] ?? "";
 
 function stepRun(name: string): string {
     const step = job.split(`      - name: ${name}\n`)[1]?.split("\n      - ")[0] ?? "";
@@ -30,9 +30,9 @@ describe("minimum runtime artifact policy", () => {
     it.runIf(process.platform === "linux")(
         "packs on Node 26 and verifies those exact bytes after switching runtimes",
         () => {
-            const pack = stepRun("Pack runtime-floor candidates on build Node");
+            const pack = stepRun("Pack exactly one candidate tarball per public package");
             const verify = stepRun("Verify packed consumer at runtime floor");
-            expect(job.indexOf("Pack runtime-floor candidates on build Node")).toBeLessThan(
+            expect(job.indexOf("Pack exactly one candidate tarball per public package")).toBeLessThan(
                 job.indexOf("Setup minimum supported runtime")
             );
             const directory = mkdtempSync(join(tmpdir(), "runtime floor policy "));

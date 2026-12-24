@@ -25,7 +25,6 @@ const nonMatrixWorkflowFiles = [
     ".github/workflows/ci.yml",
     ".github/workflows/release.yml",
     ".github/workflows/security.yml",
-    ".github/workflows/size.yml",
     ".github/workflows/deploy-demo.yml",
     ".github/workflows/fuzz.yml",
 ];
@@ -132,7 +131,7 @@ describe("supply-chain runtime policy", () => {
             expect(workflow).toMatch(/node: \[22, 24, 26\]/);
             expect(workflow).not.toContain("node: [20");
         }
-        expect(ciWorkflow).toContain("  node-runtime-floor:");
+        expect(ciWorkflow).toContain("  package-gates:");
         expect(ciWorkflow).toContain("node-version: '22.18.0'");
         expect(ciWorkflow).toContain("runtime-floor-receipt.json");
 
@@ -227,7 +226,7 @@ describe("supply-chain runtime policy", () => {
             }
         }
 
-        for (const path of ["ci.yml", "security.yml", "size.yml"]) {
+        for (const path of ["ci.yml", "security.yml"]) {
             const content = workflows.find((workflow) => workflow.path === path)?.content;
             expect(content?.split("\njobs:", 1)[0]).toContain("permissions:\n  contents: read");
         }
