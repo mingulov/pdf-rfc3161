@@ -10,6 +10,7 @@ import {
 } from "pdf-lib-incremental-save";
 import { addDSS } from "../../../core/src/pdf/ltv.js";
 import { restoreLargestObjectNumber } from "../../../core/src/pdf/internals.js";
+import { formPdf } from "../utils/form-pdf.js";
 
 interface DssFixtureOptions {
     indirectDss: boolean;
@@ -230,5 +231,66 @@ describe("validation store updates", () => {
         if (stream) {
             expect(decodePDFRawStream(stream).decode()).toEqual(Uint8Array.of(0x30, 0x06));
         }
+    });
+
+    describe("completes the data of other programs", () => {
+        const OLD = Uint8Array.of(0x30, 0x01, 0x05);
+        const NEW = Uint8Array.of(0x30, 0x01, 0x06);
+        const KEY = "A".repeat(40);
+        // Object 5 of every file below.
+        const stream = `<< /Length 3 >>\nstream\n${String.fromCharCode(...OLD)}\nendstream`;
+
+        /** The bytes behind every entry of a list; `undefined` for a dead entry. */
+        const contents = (list: PDFArray | undefined) =>
+            list?.asArray().map((entry) => {
+                const value = entry instanceof PDFRef ? list.context.lookup(entry) : entry;
+                return value instanceof PDFRawStream ? value.getContents() : undefined;
+            });
+
+        async function completed(dss: string) {
+            const pdf = formPdf({ catalog: "/DSS 4 0 R", objects: [dss, stream] });
+            const updated = await addDSS(pdf, { certificates: [NEW], crls: [], ocspResponses: [] });
+            const store = await readDss(updated);
+            const entry = store
+                .lookupMaybe(PDFName.of("VRI"), PDFDict)
+                ?.lookupMaybe(PDFName.of(KEY), PDFDict);
+            return {
+                certs: contents(store.lookupMaybe(PDFName.of("Certs"), PDFArray)),
+                vriCerts: contents(entry?.lookupMaybe(PDFName.of("Cert"), PDFArray)),
+            };
+        }
+
+        it.each([
+            ["lists it only for one signature", "/Certs [] "],
+            ["has no list for the whole file", ""],
+        ])("which %s", async (_name, certs) => {
+            expect(
+                await completed(`<< ${certs}/VRI << /${KEY} << /Cert [5 0 R] >> >> >>`)
+            ).toEqual({ certs: [OLD, NEW], vriCerts: [OLD] });
+        });
+
+        // The number of a missing object could go to a new one, so the entry must go.
+        it.each(["6 0 R", "99 0 R", "null", "(text)"])(
+            "and drops an entry without a stream: %s",
+            async (dead) => {
+                expect(
+                    await completed(
+                        `<< /Certs [${dead} 5 0 R] /VRI << /${KEY} << /Cert [5 0 R ${dead}] >> >> >>`
+                    )
+                ).toEqual({ certs: [OLD, NEW], vriCerts: [OLD] });
+            }
+        );
+
+        it.each([
+            ["a null list", "<< /Certs [5 0 R] /OCSPs null /CRLs 99 0 R >>"],
+            ["null VRI data", "<< /Certs [5 0 R] /VRI null >>"],
+            ["a null VRI entry", `<< /Certs [5 0 R] /VRI << /${KEY} 99 0 R >> >>`],
+        ])("with %s", async (_name, dss) => {
+            expect(await completed(dss)).toEqual({ certs: [OLD, NEW], vriCerts: undefined });
+        });
+
+        it("which is missing although the catalog names it", async () => {
+            expect(await completed("null")).toEqual({ certs: [NEW], vriCerts: undefined });
+        });
     });
 });

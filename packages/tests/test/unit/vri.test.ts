@@ -430,6 +430,17 @@ function requireArray(value: unknown, message: string): PDFArray {
     return value;
 }
 
+async function dssBytes(pdf: Uint8Array, key: string): Promise<Uint8Array[]> {
+    const document = await PDFDocument.load(pdf, { updateMetadata: false });
+    const dss = requireDict(document.catalog.lookup(PDFName.of("DSS")), "DSS is required");
+    const list = requireArray(dss.lookup(PDFName.of(key)), `DSS /${key} is required`);
+    return arrayRefs(list, `${key} entries must be references`).map((ref) => {
+        const stream = document.context.lookup(ref);
+        if (!(stream instanceof PDFRawStream)) throw new Error("DSS stream is missing");
+        return stream.getContents();
+    });
+}
+
 function arrayRefs(array: PDFArray, message: string): PDFRef[] {
     const refs: PDFRef[] = [];
     for (let index = 0; index < array.size(); index++) {
@@ -837,54 +848,48 @@ describe("signature-specific VRI", () => {
     });
 
     it.each(["Cert", "CRL", "OCSP"] as const)(
-        "rejects an orphan target VRI /%s reference even when no category is incoming",
+        "adds a VRI /%s stream that the DSS does not list, even without new data",
         async (orphanTargetKey: "Cert" | "CRL" | "OCSP") => {
-            const input = await createExistingVriFixture({ orphanTarget: true, orphanTargetKey });
-            const original = input.slice();
+            const updated = await addVRIForSignature(
+                await createExistingVriFixture({ orphanTarget: true, orphanTargetKey }),
+                { fieldName: "Timestamp" },
+                { validationData: { certificates: [], crls: [], ocspResponses: [] } }
+            );
 
-            await expect(
-                addVRIForSignature(
-                    input,
-                    { fieldName: "Timestamp" },
-                    {
-                        validationData: { certificates: [], crls: [], ocspResponses: [] },
-                    }
-                )
-            ).rejects.toMatchObject({ code: TimestampErrorCode.PDF_ERROR });
-            expect(input).toEqual(original);
-            await expect(PDFDocument.load(input, { updateMetadata: false })).resolves.toBeDefined();
+            expect(await dssBytes(updated, `${orphanTargetKey}s`)).toContainEqual(
+                Uint8Array.of(0x30, 0x01, 0x7f)
+            );
         }
     );
 
-    it("rejects an orphan reference in any existing DSS VRI entry", async () => {
-        const input = await createExistingVriFixture({ orphanOtherEntry: true });
-        const original = input.slice();
+    it("adds the stream of another signature's VRI entry", async () => {
+        const updated = await addVRIForSignature(
+            await createExistingVriFixture({ orphanOtherEntry: true }),
+            { fieldName: "Timestamp" },
+            { validationData }
+        );
 
-        await expect(
-            addVRIForSignature(input, { fieldName: "Timestamp" }, { validationData })
-        ).rejects.toMatchObject({ code: TimestampErrorCode.PDF_ERROR });
-        expect(input).toEqual(original);
-        await expect(PDFDocument.load(input, { updateMetadata: false })).resolves.toBeDefined();
+        expect(await dssBytes(updated, "Certs")).toContainEqual(Uint8Array.of(0x30, 0x01, 0x7f));
     });
 
-    it("rejects a dangling VRI reference before incoming global data can capture it", async () => {
-        const input = await createExistingVriFixture({ capturedTarget: true });
-        const original = input.slice();
+    it("drops a dangling VRI reference before new data can take its number", async () => {
+        const certificate = Uint8Array.of(0x30, 0x01, 0x04);
+        const updated = await addVRIForSignature(
+            await createExistingVriFixture({ capturedTarget: true }),
+            { fieldName: "Timestamp" },
+            { validationData: { certificates: [certificate], crls: [], ocspResponses: [] } }
+        );
+        const document = await PDFDocument.load(updated, { updateMetadata: false });
+        const dss = requireDict(document.catalog.lookup(PDFName.of("DSS")), "DSS is required");
+        const vri = requireDict(dss.lookup(PDFName.of("VRI")), "DSS /VRI is required");
+        const entry = requireDict(document.context.lookup(vri.values()[0]), "VRI entry is required");
+        const refs = arrayRefs(
+            requireArray(entry.lookup(PDFName.of("Cert")), "VRI /Cert is required"),
+            "VRI /Cert entries must be references"
+        );
 
-        await expect(
-            addVRIForSignature(
-                input,
-                { fieldName: "Timestamp" },
-                {
-                    validationData: {
-                        certificates: [Uint8Array.of(0x30, 0x01, 0x04)],
-                        crls: [],
-                        ocspResponses: [],
-                    },
-                }
-            )
-        ).rejects.toMatchObject({ code: TimestampErrorCode.PDF_ERROR });
-        expect(input).toEqual(original);
+        expect(refs).toHaveLength(1);
+        expect(document.context.lookup(refs[0])).toMatchObject({ contents: certificate });
     });
 
     it("rejects a multi-category VRI update when a later registration exceeds the safe range", async () => {

@@ -4,6 +4,7 @@ import {
     type PDFDocument,
     PDFHexString,
     PDFName,
+    PDFNull,
     PDFObject,
     PDFRawStream,
     PDFRef,
@@ -69,7 +70,11 @@ function resolvePdfValue<T extends PDFObject>(
 
     const ref = rawValue instanceof PDFRef ? rawValue : undefined;
     const value = ref === undefined ? rawValue : context.lookup(ref);
-    if (value === undefined || !isExpectedType(value)) {
+    // Both mean the same as a missing entry (ISO 32000-1, 7.3.9 and 7.3.10).
+    if (value === undefined || value === PDFNull) {
+        return undefined;
+    }
+    if (!isExpectedType(value)) {
         throw validationStoreError(`${description} must be a ${expectedType}`);
     }
 
@@ -135,6 +140,14 @@ function resolveValidationArray(
     return { array };
 }
 
+/** The entries of a list that lead to a stream. Readers can use no others. */
+function streamReferences(context: PDFDocument["context"], list: PDFArray): PDFRef[] {
+    return list
+        .asArray()
+        .filter((entry) => entry instanceof PDFRef)
+        .filter((ref) => context.lookup(ref) instanceof PDFRawStream);
+}
+
 function existingStreamRefs(
     context: PDFDocument["context"],
     array: PDFArray,
@@ -144,17 +157,9 @@ function existingStreamRefs(
     const refs = new Map<string, PDFRef>();
     const decoded = new Set<PDFRef>();
 
-    for (let index = 0; index < array.size(); index++) {
-        const ref = array.get(index);
-        if (!(ref instanceof PDFRef)) {
-            throw validationStoreError(`${key} entries must be indirect PDF raw streams`);
-        }
-
+    for (const ref of streamReferences(context, array)) {
         const stream = context.lookup(ref);
-        if (!(stream instanceof PDFRawStream)) {
-            throw validationStoreError(`${key} entries must reference PDF raw streams`);
-        }
-        if (decoded.has(ref)) continue;
+        if (decoded.has(ref) || !(stream instanceof PDFRawStream)) continue;
         decoded.add(ref);
 
         try {
@@ -401,123 +406,99 @@ const VRI_VALIDATION_KEYS = [
     { vri: "OCSP", dss: "OCSPs" },
 ] as const;
 
-interface ExistingVriEntry {
-    entry: ResolvedPdfValue<PDFDict>;
-    vri: ResolvedPdfValue<PDFDict>;
+/** Marks the innermost object of its own that contains a changed value. */
+function markForSave(
+    snapshot: ReturnType<PDFDocument["takeSnapshot"]>,
+    ...containers: ({ ref?: PDFRef } | undefined)[]
+): void {
+    const ref = containers.find((container) => container?.ref !== undefined)?.ref;
+    // The catalog, which contains all of them, is always saved.
+    if (ref !== undefined) snapshot.markRefForSave(ref);
 }
 
-function globalValidationReferences(
-    context: PDFDocument["context"],
-    dss: PDFDict,
-    key: ValidationArrayKey
-): Set<string> {
-    const validationArray = resolveValidationArray(context, dss, key, false);
-    const references = new Set<string>();
-    if (validationArray === undefined) {
-        return references;
-    }
-
-    for (let index = 0; index < validationArray.array.size(); index++) {
-        const ref = validationArray.array.get(index);
-        if (!(ref instanceof PDFRef)) {
-            throw validationStoreError(`${key} entries must be indirect PDF raw streams`);
-        }
-        if (!(context.lookup(ref) instanceof PDFRawStream)) {
-            throw validationStoreError(`${key} entries must reference PDF raw streams`);
-        }
-        references.add(ref.toString());
-    }
-    return references;
+/**
+ * Removes the entries that lead to no stream. A new object could otherwise get
+ * the number of a missing one, and so become an entry of this list.
+ */
+function dropDeadEntries(context: PDFDocument["context"], list: PDFArray): boolean {
+    const usable = streamReferences(context, list);
+    if (usable.length === list.size()) return false;
+    while (list.size() > 0) list.remove(list.size() - 1);
+    for (const ref of usable) list.push(ref);
+    return true;
 }
 
-function validateExistingVriReferences(
+/**
+ * Prepares the data that another program has written. Everything that the entry
+ * of one signature names must also be in the lists for the whole file.
+ */
+function repairExistingData(
     context: PDFDocument["context"],
-    dss: PDFDict
-): ExistingVriEntry[] {
+    snapshot: ReturnType<PDFDocument["takeSnapshot"]>,
+    dss: ResolvedPdfValue<PDFDict>
+): void {
+    for (const { dss: key } of VRI_VALIDATION_KEYS) {
+        const list = resolveValidationArray(context, dss.value, key, false);
+        if (list !== undefined && dropDeadEntries(context, list.array)) {
+            markForSave(snapshot, list, dss);
+        }
+    }
+
     const vri = resolvePdfValue(
         context,
-        dss.get(PDFName.of("VRI")),
+        dss.value.get(PDFName.of("VRI")),
         (value): value is PDFDict => value instanceof PDFDict,
         "DSS /VRI",
         "PDF dictionary"
     );
-    if (vri === undefined) {
-        return [];
-    }
-
-    const globalReferences: Record<ValidationArrayKey, Set<string>> = {
-        Certs: globalValidationReferences(context, dss, "Certs"),
-        CRLs: globalValidationReferences(context, dss, "CRLs"),
-        OCSPs: globalValidationReferences(context, dss, "OCSPs"),
-    };
-
-    const entriesWithoutType: ExistingVriEntry[] = [];
-    for (const [entryKey, rawEntry] of vri.value.entries()) {
+    for (const [entryKey, rawEntry] of vri?.value.entries() ?? []) {
+        const name = `VRI entry ${entryKey.decodeText()}`;
         const entry = resolvePdfValue(
             context,
             rawEntry,
             (value): value is PDFDict => value instanceof PDFDict,
-            `VRI entry ${entryKey.decodeText()}`,
+            name,
             "PDF dictionary"
         );
         if (entry === undefined) {
-            throw validationStoreError(`VRI entry ${entryKey.decodeText()} is missing`);
+            vri?.value.delete(entryKey);
+            markForSave(snapshot, vri, dss);
+            continue;
         }
+
         const type = resolvePdfValue(
             context,
             entry.value.get(PDFName.of("Type")),
             (value): value is PDFName => value instanceof PDFName,
-            `VRI entry ${entryKey.decodeText()} /Type`,
+            `${name} /Type`,
             "PDF name"
         );
-        if (type !== undefined && type.value.toString() !== "/VRI") {
-            throw validationStoreError(`VRI entry ${entryKey.decodeText()} /Type must be /VRI`);
-        }
         if (type === undefined) {
-            entriesWithoutType.push({ entry, vri });
+            entry.value.set(PDFName.of("Type"), PDFName.of("VRI"));
+            markForSave(snapshot, entry, vri, dss);
+        } else if (type.value.toString() !== "/VRI") {
+            throw validationStoreError(`${name} /Type must be /VRI`);
         }
 
         for (const { vri: vriKey, dss: dssKey } of VRI_VALIDATION_KEYS) {
-            const validationArray = resolvePdfValue(
+            const list = resolvePdfValue(
                 context,
                 entry.value.get(PDFName.of(vriKey)),
                 (value): value is PDFArray => value instanceof PDFArray,
                 `VRI /${vriKey}`,
                 "PDF array"
             );
-            if (validationArray === undefined) {
-                continue;
-            }
+            if (list === undefined) continue;
+            if (dropDeadEntries(context, list.value)) markForSave(snapshot, list, entry, vri, dss);
 
-            for (let index = 0; index < validationArray.value.size(); index++) {
-                const ref = validationArray.value.get(index);
-                if (!(ref instanceof PDFRef)) {
-                    throw validationStoreError(`VRI /${vriKey} entries must be PDF references`);
-                }
-                if (!globalReferences[dssKey].has(ref.toString())) {
-                    throw validationStoreError(
-                        `VRI /${vriKey} reference is not present in DSS /${dssKey}`
-                    );
-                }
+            const global = resolveValidationArray(context, dss.value, dssKey, list.value.size() > 0);
+            const known = new Set(global?.array.asArray());
+            for (const ref of list.value.asArray()) {
+                if (known.has(ref)) continue;
+                known.add(ref);
+                global?.array.push(ref);
+                markForSave(snapshot, global, dss);
             }
-        }
-    }
-    return entriesWithoutType;
-}
-
-function normalizeExistingVriEntryTypes(
-    snapshot: ReturnType<PDFDocument["takeSnapshot"]>,
-    dss: ResolvedPdfValue<PDFDict>,
-    entries: ExistingVriEntry[]
-): void {
-    for (const { entry, vri } of entries) {
-        entry.value.set(PDFName.of("Type"), PDFName.of("VRI"));
-        if (entry.ref !== undefined) {
-            snapshot.markRefForSave(entry.ref);
-        } else if (vri.ref !== undefined) {
-            snapshot.markRefForSave(vri.ref);
-        } else if (dss.ref !== undefined) {
-            snapshot.markRefForSave(dss.ref);
         }
     }
 }
@@ -546,20 +527,11 @@ function mergeVriReferences(
         entry.value.set(keyName, array);
     }
 
-    const knownRefs = new Set<string>();
-    for (let index = 0; index < array.size(); index++) {
-        const current = array.get(index);
-        if (!(current instanceof PDFRef)) {
-            throw validationStoreError(`VRI /${key} entries must be PDF references`);
-        }
-        knownRefs.add(current.toString());
-    }
-
+    const knownRefs = new Set(array.asArray());
     let changed = existing === undefined;
     for (const ref of refs) {
-        const refKey = ref.toString();
-        if (!knownRefs.has(refKey)) {
-            knownRefs.add(refKey);
+        if (!knownRefs.has(ref)) {
+            knownRefs.add(ref);
             array.push(ref);
             changed = true;
         }
@@ -618,23 +590,13 @@ export async function updateValidationStore(
         }
         let vriKey: PDFName | undefined;
         const existingDss = findExistingDss(pdfDoc);
-        let existingVriEntriesWithoutType: ExistingVriEntry[] = [];
-        if (existingDss !== undefined) {
-            // Validate every pre-existing VRI relationship before an incoming stream
-            // can make a dangling reference appear valid.
-            existingVriEntriesWithoutType = validateExistingVriReferences(
-                context,
-                existingDss.value
-            );
-        }
         if (update.vri !== undefined) {
-            // Validate all existing references before any call can allocate a new
-            // object or make an incoming stream satisfy a previously dangling ref.
             vriKey = await vriKeyForSignatureField(pdfDoc, update.vri.fieldName);
         }
         const snapshot = pdfDoc.takeSnapshot();
         if (existingDss !== undefined) {
-            normalizeExistingVriEntryTypes(snapshot, existingDss, existingVriEntriesWithoutType);
+            // Before a new object can get the number of a missing one.
+            repairExistingData(context, snapshot, existingDss);
         }
         const { dss, ref: dssRef } = resolveDss(pdfDoc);
 
