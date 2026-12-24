@@ -56,14 +56,40 @@ export interface TimestampResponseValidationOptions {
  */
 export type HashAlgorithm = "SHA-256" | "SHA-384" | "SHA-512";
 
+/** Settings for all requests of an operation, the downloads of LTV data included. */
+export interface NetworkOptions {
+    /** Cancels the operation, which then rejects with the reason of the signal. */
+    signal?: AbortSignal;
+    /**
+     * Time limit for the whole operation in milliseconds, with all requests and
+     * retries. `tsa.timeout` limits only a single attempt. A timestamp that has
+     * already been received when the time is up is still returned.
+     */
+    totalTimeout?: number;
+    /** Replaces the global `fetch`, for example to use a proxy. */
+    fetch?: typeof fetch;
+}
+
+/** A TSA that did not return a usable timestamp. */
+export interface TSAFailure {
+    /** Address of the TSA, without user name, password and query */
+    url: string;
+    error: TimestampError;
+}
+
 /**
  * Options for timestamping a PDF document
  */
-export interface TimestampOptions {
+export interface TimestampOptions extends NetworkOptions {
     /** PDF document bytes to timestamp */
     pdf: Uint8Array;
     /** TSA configuration */
     tsa: TSAConfig;
+    /**
+     * TSAs to use instead when `tsa` is unavailable, refuses the request or
+     * sends an invalid answer. They are tried in order.
+     */
+    fallbackTsas?: TSAConfig[];
     /** Optional reason for the timestamp */
     reason?: string;
     /** Optional location metadata */
@@ -170,6 +196,8 @@ export interface TimestampResult {
      * `ltvData` is absent and the last entry says why. See MIGRATION.md.
      */
     ltvErrors?: string[];
+    /** The TSAs that failed, in order; absent when there are none. */
+    tsaErrors?: TSAFailure[];
     /** @deprecated Successful timestamp operations never set this field. */
     tsaRevocationWarning?: TSAStatus;
 }

@@ -15,7 +15,9 @@ import {
     type TimestampResult,
     type VerificationOptions,
 } from "../types.js";
+import { withinLimits } from "../utils/limits.js";
 import { getLogger } from "../utils/logger.js";
+import { assertTsaUrl } from "../utils/url.js";
 import { bytesToHex } from "../utils.js";
 
 /**
@@ -89,8 +91,17 @@ export interface ArchiveTimestampOptions extends TimestampOptions {
  * ```
  */
 export async function archiveTimestamp(options: ArchiveTimestampOptions): Promise<TimestampResult> {
+    return withinLimits(options, (signal) => renewTimestamps(options, signal));
+}
+
+async function renewTimestamps(
+    options: ArchiveTimestampOptions,
+    signal: AbortSignal | undefined
+): Promise<TimestampResult> {
     const {
         tsa,
+        fallbackTsas,
+        fetch,
         includeExistingRevocationData = true,
         strictExistingVerification = false,
         existingTimestampVerifyOptions,
@@ -99,6 +110,7 @@ export async function archiveTimestamp(options: ArchiveTimestampOptions): Promis
     // Freeze the caller-owned validation instant before discovery awaits.
     const frozenExisting = freezeValidationTime(existingTimestampVerifyOptions ?? {});
 
+    for (const candidate of [tsa, ...(fallbackTsas ?? [])]) assertTsaUrl(candidate);
     assertPdfWithinSize(options.pdf, options.maxSize);
     assertValidSignatureSize(options.signatureSize);
     // The caller could change the buffer while a request is pending.
@@ -201,7 +213,7 @@ export async function archiveTimestamp(options: ArchiveTimestampOptions): Promis
     };
 
     // Fetch structural candidate material for verified-token certificates.
-    const ltvResult = await completeLTVData(ltvData);
+    const ltvResult = await completeLTVData(ltvData, { signal, fetch });
     const completeData = ltvResult.data;
 
     // Collection errors do not turn fetched or caller-provided bytes into
@@ -241,6 +253,9 @@ export async function archiveTimestamp(options: ArchiveTimestampOptions): Promis
     const finalOptions = markOwnCall<TimestampOptions>({
         pdf: currentPdf,
         tsa,
+        fallbackTsas,
+        signal,
+        fetch,
         signatureFieldName: options.signatureFieldName ?? "ArchiveTimestamp",
         signatureSize: options.signatureSize,
         ignoreEncryption: options.ignoreEncryption,

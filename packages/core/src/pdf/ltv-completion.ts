@@ -26,6 +26,7 @@ import type { CompletedLTVData, LTVData, LTVSettings } from "./ltv.js";
 /** What the steps of one completion share. */
 interface Completion {
     fetchers: NonNullable<LTVSettings["fetchers"]>;
+    fetch: LTVSettings["fetch"];
     budget: OperationBudget;
     /** Everything that leaves a gap in the result. */
     errors: string[];
@@ -66,10 +67,12 @@ export async function completeLTVData(
     ltvData: LTVData,
     settings?: LTVSettings
 ): Promise<CompletedLTVData> {
+    settings?.signal?.throwIfAborted();
     // One budget per completion, carrying the single check-time capture.
     // Invalid limits or checkDate fail fast here, never as a diagnostic.
     const budget = new OperationBudget(settings?.budget ?? {}, {
         checkTime: settings?.checkDate,
+        signal: settings?.signal,
     });
     const data: LTVData = {
         certificates: [...ltvData.certificates],
@@ -77,7 +80,12 @@ export async function completeLTVData(
         ocspResponses: [...ltvData.ocspResponses],
     };
     const errors: string[] = [];
-    const completion: Completion = { fetchers: settings?.fetchers ?? {}, budget, errors };
+    const completion: Completion = {
+        fetchers: settings?.fetchers ?? {},
+        fetch: settings?.fetch,
+        budget,
+        errors,
+    };
 
     try {
         const chain = await completeChain(readCertificates(ltvData, completion), completion);
@@ -112,7 +120,7 @@ export async function completeLTVData(
     } finally {
         budget.dispose();
     }
-
+    settings?.signal?.throwIfAborted();
     return { data, errors };
 }
 
@@ -201,7 +209,7 @@ const isSelfIssued = (cert: pkijs.Certificate): boolean => cert.subject.isEqual(
  */
 async function downloadIssuer(
     { cert, bytes }: EncodedCertificate,
-    { fetchers, budget, errors }: Completion
+    { fetchers, fetch, budget, errors }: Completion
 ): Promise<EncodedCertificate[]> {
     const { certFetcher } = fetchers;
     const urls = getCaIssuers(cert);
@@ -234,7 +242,7 @@ async function downloadIssuer(
                       DEFAULT_CERT_CONFIG.maxResponseBytes,
                       ({ signal }) => certFetcher(url, { signal })
                   )
-                : await fetchCertificate(url, { signal: budget.signal, budget });
+                : await fetchCertificate(url, { signal: budget.signal, budget, fetch });
 
             const certificates = readCertificateFile(file).slice(0, budget.maxCertificates);
             // Only a certificate that really issued this one joins the chain.
@@ -272,7 +280,7 @@ interface RevocationData {
 /** Asks for the status of one certificate: first with OCSP, then for a CRL. */
 async function collectRevocationData(
     { cert, issuer }: ChainCertificate,
-    { fetchers, budget }: Completion
+    { fetchers, fetch, budget }: Completion
 ): Promise<RevocationData> {
     const result: RevocationData = { ocspResponse: [], crl: [], errors: [] };
     // Nobody can revoke a root certificate.
@@ -295,7 +303,11 @@ async function collectRevocationData(
                       DEFAULT_OCSP_CONFIG.maxResponseBytes,
                       ({ signal }) => ocspFetcher(ocspUrl, request, { signal })
                   )
-                : await fetchOCSPResponse(ocspUrl, request, { signal: budget.signal, budget });
+                : await fetchOCSPResponse(ocspUrl, request, {
+                      signal: budget.signal,
+                      budget,
+                      fetch,
+                  });
             // This checks the structure and the stated status only, not the
             // signature or the time.
             const { certStatus } = parseOCSPResponse(response);
@@ -321,7 +333,7 @@ async function collectRevocationData(
                       DEFAULT_CRL_CONFIG.maxResponseBytes,
                       ({ signal }) => crlFetcher(url, { signal })
                   )
-                : await fetchCRL(url, { signal: budget.signal, budget });
+                : await fetchCRL(url, { signal: budget.signal, budget, fetch });
             readCrlStructure(crl, "CRL candidate");
             result.crl.push(crl);
             logProblems(problems);

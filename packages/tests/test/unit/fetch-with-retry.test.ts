@@ -1054,11 +1054,23 @@ describe("fetchBytesWithRetry", () => {
         });
     });
 
+    it("refuses a user name in the URL at once, because fetch would do so on every attempt", async () => {
+        const error: unknown = await fetchBytesWithRetry(
+            makeOptions({ url: "https://user:pass@ocsp.example.com/", retry: 3 })
+        ).catch((reason: unknown) => reason);
+        expect(error).toMatchObject({ code: TimestampErrorCode.NETWORK_ERROR });
+        expect(String(error)).toContain("user name or password");
+        expect(String(error)).not.toContain("user:pass");
+        expect(mockFetch).not.toHaveBeenCalled();
+    });
+
     describe("diagnostic URL redaction (M1)", () => {
-        const SECRET_URL = "https://user:pass@tsa.example.com/ts?token=secret#frag";
+        const SECRET_URL = "https://tsa.example.com/ts?user=pass&token=secret#frag";
+        // Never requested, but an error of another layer could contain it.
+        const CREDENTIAL_URL = "https://user:pass@tsa.example.com/ts?token=secret#frag";
         const SECRET_FRAGMENTS = ["user", "pass", "token", "secret", "frag"];
 
-        it("redacts credentials, query, and fragment from NETWORK_ERROR", async () => {
+        it("redacts query and fragment from NETWORK_ERROR", async () => {
             mockFetch.mockRejectedValue(new Error("down"));
             const error = await fetchBytesWithRetry(
                 makeOptions({ url: SECRET_URL, retry: 0, retryDelay: 5 })
@@ -1074,7 +1086,7 @@ describe("fetchBytesWithRetry", () => {
             }
         });
 
-        it("redacts credentials, query, and fragment from TIMEOUT", async () => {
+        it("redacts query and fragment from TIMEOUT", async () => {
             hangUntilAbort();
             const error = await fetchBytesWithRetry(
                 makeOptions({ url: SECRET_URL, retry: 0, timeout: 40 })
@@ -1097,7 +1109,7 @@ describe("fetchBytesWithRetry", () => {
             mockFetch.mockRejectedValue(
                 new TypeError(
                     "Request cannot be constructed from a URL that includes " +
-                        `credentials: ${SECRET_URL}`
+                        `credentials: ${CREDENTIAL_URL}`
                 )
             );
             const error = await fetchBytesWithRetry(
@@ -1121,7 +1133,7 @@ describe("fetchBytesWithRetry", () => {
             const upperUrl = "HTTPS://user:pass@tsa.example.com/ts?token=secret";
             mockFetch.mockRejectedValue(new TypeError(`Request failed for ${upperUrl}`));
             const error = await fetchBytesWithRetry(
-                makeOptions({ url: upperUrl, retry: 0, retryDelay: 5 })
+                makeOptions({ url: SECRET_URL, retry: 0, retryDelay: 5 })
             ).then(
                 () => null,
                 (e: unknown) => e
@@ -1138,7 +1150,7 @@ describe("fetchBytesWithRetry", () => {
         });
 
         it("redacts nested causes on attached transport errors", async () => {
-            const nested = new Error(`responder boom for ${SECRET_URL}`);
+            const nested = new Error(`responder boom for ${CREDENTIAL_URL}`);
             mockFetch.mockRejectedValue(new Error("outer failure", { cause: nested }));
             const error = await fetchBytesWithRetry(
                 makeOptions({ url: SECRET_URL, retry: 0, retryDelay: 5 })
@@ -1168,7 +1180,7 @@ describe("fetchBytesWithRetry", () => {
             expect((error as TimestampError).cause).toBe(failure);
         });
 
-        it("redacts credentials, query, and fragment from CIRCUIT_OPEN", async () => {
+        it("redacts query and fragment from CIRCUIT_OPEN", async () => {
             const breakers = new CircuitBreakerMap({ failureThreshold: 1 });
             breakers.recordFailure(SECRET_URL);
             expect(breakers.getState(SECRET_URL)).toBe(CircuitState.OPEN);
@@ -1188,7 +1200,7 @@ describe("fetchBytesWithRetry", () => {
             expect(mockFetch).not.toHaveBeenCalled();
         });
 
-        it("preserves caller-reason identity for credential-bearing URLs", async () => {
+        it("preserves caller-reason identity for URLs with secrets", async () => {
             const controller = new AbortController();
             const reason = new Error("caller stopped");
             controller.abort(reason);

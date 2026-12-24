@@ -1,6 +1,6 @@
 import { DEFAULT_CRL_CONFIG } from "../constants.js";
 import { TimestampError, TimestampErrorCode } from "../types.js";
-import { monotonicNow, type MonotonicClock } from "./clock.js";
+import { MAX_TIMER_DELAY_MS, monotonicNow, type MonotonicClock } from "./clock.js";
 import { ResponseTooLargeError } from "./bounded-fetch.js";
 
 /**
@@ -36,12 +36,6 @@ export const DEFAULT_OPERATION_BUDGET_LIMITS = {
     maxUrlsPerCertificate: 8,
     maxElapsedMs: 60000,
 };
-
-/**
- * Largest delay the platform timer accepts (mirrors the fetch shell's
- * cap; defined here to avoid a module cycle).
- */
-const MAX_TIMER_DELAY_MS = 2147483647;
 
 const COUNT_LIMIT_KEYS = [
     "maxAttempts",
@@ -109,6 +103,7 @@ export class OperationBudget {
     private readonly deadline: number;
     private readonly controller = new AbortController();
     private readonly timer: ReturnType<typeof setTimeout>;
+    private readonly callerSignal: AbortSignal | undefined;
     private readonly urlsByCert = new Map<string, Set<string>>();
     private attempts = 0;
     private bytes = 0;
@@ -117,7 +112,7 @@ export class OperationBudget {
 
     constructor(
         limits: OperationBudgetLimits = {},
-        options: { checkTime?: Date; clock?: MonotonicClock } = {}
+        options: { checkTime?: Date; clock?: MonotonicClock; signal?: AbortSignal } = {}
     ) {
         assertValidOperationBudgetLimits(limits);
         if (
@@ -148,7 +143,16 @@ export class OperationBudget {
         }, this.maxElapsedMs);
         // Never hold a Node process open past the completion's own life.
         (this.timer as unknown as { unref?: () => void }).unref?.();
+        this.callerSignal = options.signal;
+        if (this.callerSignal?.aborted === true) this.cancel();
+        else this.callerSignal?.addEventListener("abort", this.cancel, { once: true });
     }
+
+    /** The caller has cancelled: everything stops with the caller's reason. */
+    private readonly cancel = (): void => {
+        this.done = true;
+        this.controller.abort(this.callerSignal?.reason);
+    };
 
     /** True once any limit is spent (further dispatches are refused). */
     get exhausted(): boolean {
@@ -290,9 +294,10 @@ export class OperationBudget {
         );
     }
 
-    /** Releases the deadline timer; completions call this in a finally. */
+    /** Releases the timer and the caller's signal; completions call this in a finally. */
     dispose(): void {
         clearTimeout(this.timer);
+        this.callerSignal?.removeEventListener("abort", this.cancel);
     }
 
     private exhaust(): void {

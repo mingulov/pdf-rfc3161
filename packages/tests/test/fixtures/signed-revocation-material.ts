@@ -141,7 +141,7 @@ export function unknownExtension(oid: string, critical: boolean): pkijs.Extensio
     });
 }
 
-function crlDistributionPointsExtension(crlUrls: string[]): pkijs.Extension {
+export function crlDistributionPointsExtension(crlUrls: string[]): pkijs.Extension {
     const cdp = new pkijs.CRLDistributionPoints({
         distributionPoints: crlUrls.map(
             (crlUrl) =>

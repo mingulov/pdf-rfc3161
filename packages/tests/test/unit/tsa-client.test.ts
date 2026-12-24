@@ -164,7 +164,7 @@ describe("TSA Client", () => {
                 .mockResolvedValueOnce(tsrResponse(responseBytes));
 
             const pending = sendTimestampRequest(new Uint8Array([0x30, 0x05]), {
-                url: "http://user:pass@timestamp.test.com/ts?token=MARKER",
+                url: "http://timestamp.test.com/ts?token=MARKER",
                 retry: 1,
                 retryDelay: 5,
             });
@@ -178,7 +178,6 @@ describe("TSA Client", () => {
             expect(message).toMatch(/plain HTTP/i);
             expect(message).toContain("http://timestamp.test.com/ts");
             expect(message).not.toContain("MARKER");
-            expect(message).not.toContain("user:pass@");
             expect(message).not.toMatch(/auth/i);
         });
 
@@ -218,7 +217,7 @@ describe("TSA Client", () => {
             );
 
             expect(error).toBeInstanceOf(TimestampError);
-            expect((error as TimestampError).code).toBe(TimestampErrorCode.NETWORK_ERROR);
+            expect((error as TimestampError).code).toBe(TimestampErrorCode.INVALID_ARGUMENT);
             expect(warnSpy).not.toHaveBeenCalled();
         });
 
@@ -284,7 +283,7 @@ describe("TSA Client", () => {
 
             const error = await expectRejected(
                 sendTimestampRequest(new Uint8Array([0x30]), {
-                    url: fixtureUrl,
+                    url: "https://tsa.example.test/ts",
                     retry: 0,
                 })
             );
@@ -327,26 +326,22 @@ describe("TSA Client", () => {
             expect(warnSpy).not.toHaveBeenCalled();
         });
 
-        it("T12 P2: warns fail-closed for unparseable TSA URLs", async () => {
-            const error = await expectRejected(
-                sendTimestampRequest(new Uint8Array([0x30, 0x05]), {
-                    url: "://missing-scheme",
-                })
+        it("refuses unparseable TSA URLs without a request", async () => {
+            const url = "://missing-scheme";
+            await expect(sendTimestampRequest(new Uint8Array([0x30]), { url })).rejects.toMatchObject(
+                { code: TimestampErrorCode.INVALID_ARGUMENT }
             );
-
-            expect(error).toBeInstanceOf(TimestampError);
-            expect(warnSpy).toHaveBeenCalledTimes(1);
-            expect(String(warnSpy.mock.calls[0]?.[0])).toMatch(/plain HTTP/i);
+            expect(mockFetch).not.toHaveBeenCalled();
         });
 
         it("still warns for private-network TSA URLs", async () => {
-            const error = await expectRejected(
-                sendTimestampRequest(new Uint8Array([0x30, 0x05]), {
-                    url: "http://192.168.1.10/tsr",
-                })
-            );
+            mockFetch.mockResolvedValueOnce(tsrResponse(new Uint8Array([0x30, 0x00])));
 
-            expect(error).toBeInstanceOf(TimestampError);
+            await sendTimestampRequest(new Uint8Array([0x30, 0x05]), {
+                url: "http://192.168.1.10/tsr",
+                allowPrivateUrls: true,
+            });
+
             expect(warnSpy).toHaveBeenCalledTimes(1);
             expect(String(warnSpy.mock.calls[0]?.[0])).toMatch(/plain HTTP/i);
         });

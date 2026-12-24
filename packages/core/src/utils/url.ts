@@ -1,4 +1,4 @@
-import { TimestampError, TimestampErrorCode } from "../types.js";
+import { TimestampError, TimestampErrorCode, type TSAConfig } from "../types.js";
 
 /**
  * Matches an http(s) scheme inside free text, case-insensitively: native
@@ -243,10 +243,51 @@ function isPrivateIPv6(stripped: string): boolean {
     return false;
 }
 
+/** Says why an address must not be requested; undefined if nothing speaks against it. */
+function findUrlProblem(urlString: string, options: ValidateUrlOptions): string | undefined {
+    let url: URL;
+    try {
+        url = new URL(urlString);
+    } catch {
+        // Native URL errors retain the complete input (for example in
+        // Node's cause.input), so neither the input nor that cause is safe
+        // to expose when parsing failed and secrets cannot be stripped.
+        return "Invalid URL: [unparseable URL]";
+    }
+
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+        return `Invalid URL protocol: ${url.protocol}. Only http: and https: are allowed.`;
+    }
+    if (url.username !== "" || url.password !== "") {
+        return "URL contains a user name or password, which fetch refuses. Send them as a header.";
+    }
+
+    const rawHost = url.hostname.toLowerCase();
+    if (!rawHost) return "Invalid URL: missing hostname";
+    if (rawHost.length > MAX_HOSTNAME_LENGTH) {
+        return `Hostname too long (${rawHost.length.toString()} > ${MAX_HOSTNAME_LENGTH.toString()})`;
+    }
+    if (options.allowPrivateUrls) return undefined;
+
+    // `localhost.` resolves to localhost.
+    if (isRestrictedHostname(rawHost.replace(/\.$/, ""))) {
+        return `URL targets a restricted hostname: ${rawHost}`;
+    }
+    const ipv4 = parseIPv4(rawHost);
+    if (ipv4 && isPrivateIPv4(ipv4)) {
+        return `URL targets a private or reserved IPv4 address: ${rawHost}`;
+    }
+    if (isLikelyIPv6(rawHost) && isPrivateIPv6(stripBrackets(rawHost))) {
+        return `URL targets a private or reserved IPv6 address: ${rawHost}`;
+    }
+    return undefined;
+}
+
 /**
  * Validate a URL is safe to fetch from the timestamping pipeline. Throws
  * TimestampError(NETWORK_ERROR) on:
  *   - non-http(s) protocols
+ *   - a user name or password, which fetch refuses
  *   - empty or excessively long hostname
  *   - hostnames that point at the local machine
  *   - IP literals in private / loopback / link-local / IPv4-mapped IPv6 ranges
@@ -258,79 +299,20 @@ function isPrivateIPv6(stripped: string): boolean {
  * IP at fetch time (DNS rebinding). For that, use opt-in network policies.
  */
 export function validateUrl(urlString: string, options: ValidateUrlOptions = {}): void {
-    let url: URL;
-    try {
-        url = new URL(urlString);
-    } catch {
-        // Native URL errors retain the complete input (for example in
-        // Node's cause.input), so neither the input nor that cause is safe
-        // to expose when parsing failed and secrets cannot be stripped.
-        throw new TimestampError(
-            TimestampErrorCode.NETWORK_ERROR,
-            "Invalid URL: [unparseable URL]"
-        );
-    }
+    const problem = findUrlProblem(urlString, options);
+    if (problem !== undefined) throw new TimestampError(TimestampErrorCode.NETWORK_ERROR, problem);
+}
 
-    if (url.protocol !== "http:" && url.protocol !== "https:") {
-        throw new TimestampError(
-            TimestampErrorCode.NETWORK_ERROR,
-            `Invalid URL protocol: ${url.protocol}. Only http: and https: are allowed.`
-        );
-    }
-
-    const rawHost = url.hostname.toLowerCase();
-    if (!rawHost) {
-        throw new TimestampError(
-            TimestampErrorCode.NETWORK_ERROR,
-            "Invalid URL: missing hostname"
-        );
-    }
-    if (rawHost.length > MAX_HOSTNAME_LENGTH) {
-        throw new TimestampError(
-            TimestampErrorCode.NETWORK_ERROR,
-            `Hostname too long (${rawHost.length.toString()} > ${MAX_HOSTNAME_LENGTH.toString()})`
-        );
-    }
-
-    if (options.allowPrivateUrls) {
-        return;
-    }
-
-    if (isRestrictedHostname(rawHost)) {
-        throw new TimestampError(
-            TimestampErrorCode.NETWORK_ERROR,
-            `URL targets a restricted hostname: ${rawHost}`
-        );
-    }
-
-    // Trailing-dot canonicalisation: `localhost.` resolves to localhost.
-    if (rawHost.endsWith(".")) {
-        const stripped = rawHost.slice(0, -1);
-        if (isRestrictedHostname(stripped)) {
-            throw new TimestampError(
-                TimestampErrorCode.NETWORK_ERROR,
-                `URL targets a restricted hostname: ${rawHost}`
-            );
-        }
-    }
-
-    const ipv4 = parseIPv4(rawHost);
-    if (ipv4 && isPrivateIPv4(ipv4)) {
-        throw new TimestampError(
-            TimestampErrorCode.NETWORK_ERROR,
-            `URL targets a private or reserved IPv4 address: ${rawHost}`
-        );
-    }
-
-    if (isLikelyIPv6(rawHost)) {
-        const stripped = stripBrackets(rawHost);
-        if (isPrivateIPv6(stripped)) {
-            throw new TimestampError(
-                TimestampErrorCode.NETWORK_ERROR,
-                `URL targets a private or reserved IPv6 address: ${rawHost}`
-            );
-        }
-    }
+/** Refuses a TSA address that cannot work. It comes from the caller, so it is no network error. */
+export function assertTsaUrl({ url, allowPrivateUrls }: TSAConfig): void {
+    const problem = findUrlProblem(url, { allowPrivateUrls });
+    if (problem === undefined) return;
+    const isPrivate = !allowPrivateUrls && !findUrlProblem(url, { allowPrivateUrls: true });
+    throw new TimestampError(
+        TimestampErrorCode.INVALID_ARGUMENT,
+        `Invalid TSA address. ${problem}` +
+            (isPrivate ? ". For a TSA in your own network, set allowPrivateUrls" : "")
+    );
 }
 
 /**
