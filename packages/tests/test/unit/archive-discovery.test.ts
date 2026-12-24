@@ -801,6 +801,8 @@ describe("timestamp discovery prefiltering", () => {
             await expect(discoverArchiveTimestamps(pdf)).resolves.toEqual({
                 timestamps: [],
                 malformedFieldNames: ["PrepassMalformed"],
+                unreadableFieldNames: ["PrepassMalformed"],
+                dss: null,
             });
             await expect(
                 archiveTimestamp({
@@ -824,6 +826,8 @@ describe("timestamp discovery prefiltering", () => {
         await expect(discoverArchiveTimestamps(pdf)).resolves.toEqual({
             timestamps: [],
             malformedFieldNames: [],
+            unreadableFieldNames: [],
+            dss: null,
         });
         await expect(
             archiveTimestamp({
@@ -843,6 +847,8 @@ describe("timestamp discovery prefiltering", () => {
         await expect(discoverArchiveTimestamps(pdf)).resolves.toEqual({
             timestamps: [],
             malformedFieldNames: [],
+            unreadableFieldNames: [],
+            dss: null,
         });
     });
 

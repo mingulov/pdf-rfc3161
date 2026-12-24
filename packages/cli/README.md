@@ -36,6 +36,17 @@ pdf-rfc3161 verify timestamped.pdf --trust-store roots.pem
 
 `--trust-store` accepts a PEM file containing trusted CA certificates. Without it, verification reports cryptographic consistency but does not evaluate TSA trust. LTV data and a valid timestamp structure are not substitutes for a trust policy.
 
+`verify` prints a warning when the PDF was extended after its newest timestamp. That part is not
+covered by the timestamp. It can be LTV data, which versions before 0.4.3 added there, or a change to
+the document.
+
+Exit codes of `verify`:
+
+- `0`: every timestamp is consistent and trusted under `--trust-store`.
+- `2`: every timestamp is consistent, but trust was not evaluated because `--trust-store` is missing.
+- `1`: anything else, for example no timestamp, a timestamp that is invalid or cannot be read, or an
+  error.
+
 Encrypted-PDF parsing remains disabled by default. Use `verify --ignore-encryption` only for
 explicit diagnostic workflows where accepting the parser's encrypted-document handling is
 appropriate.

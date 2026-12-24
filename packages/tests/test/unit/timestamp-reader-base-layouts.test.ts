@@ -39,6 +39,39 @@ function gluedEndstreamPdf(payload = CONTENT): Uint8Array {
     );
 }
 
+/** The same, with a direct /Length (ISO 32000-1, 7.3.8.1 only recommends the line ending). */
+function gluedDirectLengthPdf(): Uint8Array {
+    return latin1(
+        classicPdf([
+            CATALOG,
+            PAGES,
+            PAGE,
+            `4 0 obj\n<< /Length ${CONTENT.length.toString()} >>\nstream\n${CONTENT}endstream\nendobj\n`,
+        ])
+    );
+}
+
+/**
+ * How Microsoft Word ends every exported PDF: a complete classic section,
+ * then a second one with an empty "0 0" subsection whose trailer names the
+ * XRef stream for readers that understand it.
+ */
+function wordHybridPdf(): Uint8Array {
+    const objects = [
+        CATALOG,
+        PAGES,
+        PAGE,
+        `4 0 obj\n<< /Length ${CONTENT.length.toString()} >>\nstream\n${CONTENT}\nendstream\nendobj\n`,
+        "5 0 obj\n<< /Type /XRef /W [1 2 1] /Index [0 1] /Size 6 /Root 1 0 R /Length 4 >>\nstream\n\0\0\0\0\nendstream\nendobj\n",
+    ];
+    const base = classicPdf(objects);
+    const table = base.lastIndexOf("xref\n0 6");
+    const xrefStream = base.indexOf("5 0 obj");
+    return latin1(
+        `${base}xref\n0 0\ntrailer\n<< /Size 6 /Root 1 0 R /Prev ${table.toString()} /XRefStm ${xrefStream.toString()} >>\nstartxref\n${base.length.toString()}\n%%EOF`
+    );
+}
+
 /** Characters between the `stream` keyword and its line ending. */
 function streamKeywordPdf(padding: string): Uint8Array {
     return latin1(
@@ -114,8 +147,11 @@ function linearizedXrefStreamPdf(faults: LinearizedFaults = {}): Uint8Array {
     return latin1(pdf);
 }
 
-async function stamp(pdf: Uint8Array): Promise<Uint8Array> {
-    const session = new TimestampSession(pdf, { prepareOptions: { signatureSize: 8192 } });
+async function stamp(pdf: Uint8Array, enableLTV = true): Promise<Uint8Array> {
+    const session = new TimestampSession(pdf, {
+        prepareOptions: { signatureSize: 8192 },
+        enableLTV,
+    });
     const request = await session.createTimestampRequest({
         hashAlgorithm: "SHA-256",
         requestCertificate: true,
@@ -131,7 +167,9 @@ describe("reading timestamps back from unusual but usable base PDFs", () => {
     it.each([
         ["a linearized base with XRef streams", () => linearizedXrefStreamPdf()],
         ["stream data that touches endstream", () => gluedEndstreamPdf()],
+        ["stream data of a direct length that touches endstream", () => gluedDirectLengthPdf()],
         ["a space after the stream keyword", () => streamKeywordPdf(" ")],
+        ["the empty last section of a Microsoft Word export", () => wordHybridPdf()],
         ["a broken history superseded by a full xref", () => supersededHistoryPdf()],
     ])("finds and verifies both timestamps on %s", async (_: string, build: () => Uint8Array) => {
         const once = await stamp(build());
@@ -150,6 +188,41 @@ describe("reading timestamps back from unusual but usable base PDFs", () => {
     ])("rejects a linearized XRef-stream base with %s", (_: string, faults: LinearizedFaults) => {
         expect(endsAtBoundary(linearizedXrefStreamPdf())).toBe(true);
         expect(endsAtBoundary(linearizedXrefStreamPdf(faults))).toBe(false);
+    });
+
+    it("ends the signed file with a line break, so any tool can append to it", async () => {
+        // Without LTV data the timestamp is the last thing in the file.
+        const signed = await stamp(gluedEndstreamPdf(), false);
+        expect(signed.at(-1)).toBe(0x0a);
+        expect((await stamp(gluedEndstreamPdf())).at(-1)).toBe(0x0a);
+
+        const [timestamp] = await verifyPdfTimestamps(signed);
+        expect(timestamp).toMatchObject({ verified: true, coversWholeDocument: true });
+
+        const text = new TextDecoder("latin1").decode(signed);
+        const previous = /startxref\n(\d{1,10})\n%%EOF\n$/.exec(text)?.[1] ?? "";
+        const object = "900 0 obj\n<< /Marker true >>\nendobj\n";
+        const appended = `${object}xref\n900 1\n${signed.length.toString().padStart(10, "0")} 00000 n \ntrailer\n<< /Size 901 /Root 1 0 R /Prev ${previous} >>\nstartxref\n${(signed.length + object.length).toString()}\n%%EOF\n`;
+        const [kept] = await verifyPdfTimestamps(latin1(text + appended));
+        expect(kept).toMatchObject({ verified: true, coversWholeDocument: false });
+    });
+
+    it("finds a revision that another tool appended directly after %%EOF", () => {
+        // Files signed by 0.4.3 and older end without a line break.
+        const base = classicPdf([CATALOG, PAGES, PAGE]).trimEnd();
+        const table = base.lastIndexOf("xref\n0 4");
+        const object = "900 0 obj\n<< /Marker true >>\nendobj\n";
+        const append = (first: string): PdfSignatureOccurrenceIndex => {
+            const update = `${first}xref\n900 1\n${base.length.toString().padStart(10, "0")} 00000 n \ntrailer\n<< /Size 901 /Root 1 0 R /Prev ${table.toString()} >>\nstartxref\n${(base.length + first.length).toString()}\n%%EOF`;
+            return new PdfSignatureOccurrenceIndex(latin1(base + update), []);
+        };
+        const total = (first: string): number =>
+            base.length + `${first}xref\n900 1\n${"0".repeat(10)} 00000 n \ntrailer\n<< /Size 901 /Root 1 0 R /Prev ${table.toString()} >>\nstartxref\n${(base.length + first.length).toString()}\n%%EOF`.length;
+
+        expect(append(object).isRevisionBoundary(base.length, total(object))).toBe(true);
+        // Only the object header may touch %%EOF; other text still breaks the chain.
+        const junk = `x${object}`;
+        expect(append(junk).isRevisionBoundary(base.length, total(junk))).toBe(false);
     });
 
     it("does not end a stream at an endstream that no endobj follows", () => {

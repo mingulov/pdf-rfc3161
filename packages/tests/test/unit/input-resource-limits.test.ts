@@ -1,14 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_PDF_SIZE, MAX_SIGNATURE_SIZE } from "../../../core/src/constants.js";
-import { timestampPdf } from "../../../core/src/index.js";
+import {
+    MAX_BATCH_TIMESTAMP_VERIFICATION_BYTES,
+    MAX_GROWN_PDF_SIZE,
+    MAX_PDF_SIZE,
+    MAX_SIGNATURE_SIZE,
+    batchVerificationByteLimit,
+} from "../../../core/src/constants.js";
+import { timestampPdf, timestampPdfMultiple } from "../../../core/src/index.js";
 import { archiveTimestamp } from "../../../core/src/pdf/archive.js";
 import { extractTimestamps } from "../../../core/src/pdf/extract.js";
 import { preparePdfForTimestamp } from "../../../core/src/pdf/prepare.js";
 import { TimestampSession } from "../../../core/src/session.js";
 import { TimestampError, TimestampErrorCode } from "../../../core/src/types.js";
+import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";
 
 const send = vi.hoisted(() =>
-    vi.fn(async (): Promise<Uint8Array> => {
+    vi.fn(async (_request: Uint8Array): Promise<Uint8Array> => {
         throw new TimestampError(TimestampErrorCode.NETWORK_ERROR, "mock TSA is unreachable");
     })
 );
@@ -210,8 +217,8 @@ describe("input resource limits (S3)", () => {
             });
         });
 
-        it("rejects a PDF larger than the default 250 MiB ceiling without parsing it", async () => {
-            await expect(extractTimestamps(new Uint8Array(MAX_PDF_SIZE + 1))).rejects.toMatchObject(
+        it("rejects a PDF larger than its default ceiling of 314 MiB without parsing it", async () => {
+            await expect(extractTimestamps(new Uint8Array(MAX_GROWN_PDF_SIZE + 1))).rejects.toMatchObject(
                 {
                     code: TimestampErrorCode.PDF_ERROR,
                     message: expect.stringContaining("maximum supported size"),
@@ -265,5 +272,53 @@ describe("input resource limits (S3)", () => {
                 expect(send).not.toHaveBeenCalled();
             }
         );
+    });
+
+    describe("PDFs that this library has grown itself", () => {
+        const answer = async (request: Uint8Array): Promise<Uint8Array> =>
+            (await createRFC3161TokenFixtureFromRequest(request, { form: "response" })).response;
+
+        it("applies maxSize to the caller's PDF only when several TSAs sign it", async () => {
+            send.mockImplementationOnce(answer).mockImplementationOnce(answer);
+            const pdf = minimalPdf();
+            const result = await timestampPdfMultiple({
+                pdf,
+                tsaList: [TSA, TSA],
+                enableLTV: false,
+                maxSize: pdf.length,
+            });
+            expect(result.timestamps).toHaveLength(2);
+            expect(send).toHaveBeenCalledTimes(2);
+        });
+
+        it("applies maxSize to the caller's PDF only when it renews a timestamp", async () => {
+            send.mockImplementationOnce(answer).mockImplementationOnce(answer);
+            const { pdf } = await timestampPdf({ pdf: minimalPdf(), tsa: TSA, enableLTV: false });
+            const renewed = await archiveTimestamp({ pdf, tsa: TSA, maxSize: pdf.length });
+            expect(await extractTimestamps(renewed.pdf)).toHaveLength(2);
+        });
+
+        it.each([0, -1, 1.5, MAX_PDF_SIZE + 1])(
+            "still rejects maxSize %s and a too large PDF before the first of several TSAs",
+            async (maxSize) => {
+                const options = { pdf: minimalPdf(), tsaList: [TSA, TSA] };
+                await expect(timestampPdfMultiple({ ...options, maxSize })).rejects.toMatchObject({
+                    code: TimestampErrorCode.INVALID_ARGUMENT,
+                });
+                await expect(
+                    timestampPdfMultiple({ ...options, maxSize: 64 })
+                ).rejects.toMatchObject({ code: TimestampErrorCode.PDF_ERROR });
+                expect(send).not.toHaveBeenCalled();
+            }
+        );
+
+        it("reads files up to 64 MiB larger than the largest PDF that it signs", () => {
+            expect(MAX_GROWN_PDF_SIZE).toBe(MAX_PDF_SIZE + 64 * 1024 * 1024);
+        });
+
+        it("lets the verification budget cover 32 timestamps of any supported file", () => {
+            expect(batchVerificationByteLimit(1000)).toBe(MAX_BATCH_TIMESTAMP_VERIFICATION_BYTES);
+            expect(batchVerificationByteLimit(MAX_PDF_SIZE)).toBe(32 * MAX_PDF_SIZE);
+        });
     });
 });

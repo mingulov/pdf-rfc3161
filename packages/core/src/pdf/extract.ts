@@ -18,9 +18,14 @@ import {
 } from "../types.js";
 import { toArrayBuffer, bytesToHex, extractBytesFromByteRange } from "../utils.js";
 import { snapshotDateMs } from "../utils/date.js";
-import { MAX_BATCH_TIMESTAMP_VERIFICATION_BYTES, assertPdfWithinSize } from "../constants.js";
+import {
+    MAX_GROWN_PDF_SIZE,
+    assertPdfWithinSize,
+    batchVerificationByteLimit,
+} from "../constants.js";
 import { ensureWebCrypto } from "../utils/web-crypto.js";
 import { parsePdfDate } from "../utils/pdf-date.js";
+import { type DSSInfo, readDSSInfo } from "./dss-info.js";
 import { loadPdfDocument } from "./load.js";
 import { getLogger } from "../utils/logger.js";
 import {
@@ -117,10 +122,11 @@ export interface ExtractedTimestamp {
  */
 export interface ExtractInputOptions extends ExtractOptions {
     /**
-     * Maximum accepted input PDF size in bytes (default: 250 MiB). Must be a
-     * positive safe integer of at most `MAX_PDF_SIZE`; larger inputs reject
-     * with `PDF_ERROR` before any PDF parsing, invalid overrides with
-     * `INVALID_ARGUMENT`.
+     * Maximum accepted input PDF size in bytes. The default is 64 MiB above
+     * the 250 MiB that can be signed, so signed files can be read back. An
+     * override must be a positive safe integer of at most `MAX_PDF_SIZE`;
+     * larger inputs reject with `PDF_ERROR` before any PDF parsing, invalid
+     * overrides with `INVALID_ARGUMENT`.
      */
     maxSize?: number;
 }
@@ -129,6 +135,9 @@ export interface ExtractInputOptions extends ExtractOptions {
 export interface ArchiveTimestampDiscovery {
     timestamps: ExtractedTimestamp[];
     malformedFieldNames: string[];
+    /** Fields that claim an RFC 3161 timestamp which could not be read. */
+    unreadableFieldNames: string[];
+    dss: DSSInfo | null;
     /** @internal Shared bounded scanner retained for archive verification. */
     occurrenceIndex?: PdfSignatureOccurrenceIndex;
 }
@@ -254,7 +263,7 @@ function collectTimestampFieldDescriptors(
     pdfDoc: PDFDocument,
     fields: readonly ResolvedAcroFormField[],
     archiveDetailed: boolean,
-    recordMalformedField: (fieldName: string | undefined) => void
+    recordUnreadableTimestamp: (fieldName: string) => void
 ): TimestampFieldDescriptor[] {
     const descriptors: TimestampFieldDescriptor[] = [];
 
@@ -283,7 +292,7 @@ function collectTimestampFieldDescriptors(
             const inheritedValue = fieldEntry.inheritedValue("V");
             if (inheritedValue === undefined) {
                 if (fieldMarksRfc3161 || fieldMarksDocumentTimestamp) {
-                    recordMalformedField(fieldName);
+                    recordUnreadableTimestamp(fieldName);
                 }
                 continue;
             }
@@ -298,7 +307,7 @@ function collectTimestampFieldDescriptors(
                     : sigValueRef;
             if (!(sigValue instanceof PDFDict) || sigValueRef === undefined) {
                 if (fieldMarksRfc3161 || fieldMarksDocumentTimestamp) {
-                    recordMalformedField(fieldName);
+                    recordUnreadableTimestamp(fieldName);
                 }
                 continue;
             }
@@ -309,7 +318,7 @@ function collectTimestampFieldDescriptors(
             const valueMarksRfc3161 = isRfc3161SubFilter(sigValue.get(PDFName.of("SubFilter")));
             const valueMarksDocumentTimestamp = isDocumentTimestampType(sigValue.get(PDFName.of("Type")));
             if (archiveDetailed && valueMarksRfc3161 !== valueMarksDocumentTimestamp) {
-                recordMalformedField(fieldName);
+                recordUnreadableTimestamp(fieldName);
                 continue;
             }
             if (!valueMarksRfc3161) continue;
@@ -605,7 +614,7 @@ async function discoverTimestamps(
     options: ExtractInputOptions | undefined,
     archiveDetailed: boolean
 ): Promise<ArchiveTimestampDiscovery> {
-    assertPdfWithinSize(pdfBytes, options?.maxSize);
+    assertPdfWithinSize(pdfBytes, options?.maxSize, MAX_GROWN_PDF_SIZE);
     let pdfDoc;
     try {
         pdfDoc = await loadPdfDocument(pdfBytes, {
@@ -626,13 +635,20 @@ async function discoverTimestamps(
 
     const timestamps: ExtractedTimestamp[] = [];
     const malformedFieldNames: string[] = [];
-    const recordMalformedField = (fieldName: string | undefined): void => {
-        const name = fieldName ?? "<AcroForm>";
+    const unreadableFieldNames: string[] = [];
+    const dss = readDSSInfo(pdfDoc);
+    const recordMalformed = (name: string, message: string): void => {
         if (malformedFieldNames.includes(name)) return;
         malformedFieldNames.push(name);
-        if (!archiveDetailed) {
-            getLogger().warn(`Skipping malformed RFC 3161 document timestamp '${name}'.`);
-        }
+        if (!archiveDetailed) getLogger().warn(message);
+    };
+    const recordMalformedField = (fieldName: string | undefined): void => {
+        const name = fieldName ?? "<AcroForm>";
+        recordMalformed(name, `Skipping malformed form field '${name}'.`);
+    };
+    const recordUnreadableTimestamp = (name: string): void => {
+        recordMalformed(name, `Skipping malformed RFC 3161 document timestamp '${name}'.`);
+        if (!unreadableFieldNames.includes(name)) unreadableFieldNames.push(name);
     };
 
     let fields: ReturnType<typeof collectAcroFormFields>;
@@ -649,7 +665,7 @@ async function discoverTimestamps(
         // needs an auditable rejection target even when no field name can be
         // resolved safely.
         recordMalformedField(undefined);
-        return { timestamps, malformedFieldNames };
+        return { timestamps, malformedFieldNames, unreadableFieldNames, dss };
     }
 
     // First classify actual RFC 3161 candidates. Do not construct a physical
@@ -659,9 +675,11 @@ async function discoverTimestamps(
         pdfDoc,
         fields,
         archiveDetailed,
-        recordMalformedField
+        recordUnreadableTimestamp
     );
-    if (descriptors.length === 0) return { timestamps, malformedFieldNames };
+    if (descriptors.length === 0) {
+        return { timestamps, malformedFieldNames, unreadableFieldNames, dss };
+    }
 
     // Build one physical lexical index for only selected RFC 3161 /V owners.
     // This deduplicates shared signature values and avoids multiplying a raw
@@ -689,8 +707,10 @@ async function discoverTimestamps(
     try {
         occurrenceIndex = new PdfSignatureOccurrenceIndex(pdfBytes, wantedContentsOwners);
     } catch {
-        recordMalformedField(undefined);
-        return { timestamps, malformedFieldNames };
+        // Archive renewal reports the whole form, as for a broken field tree.
+        if (archiveDetailed) recordMalformedField(undefined);
+        else for (const { fieldName } of descriptors) recordUnreadableTimestamp(fieldName);
+        return { timestamps, malformedFieldNames, unreadableFieldNames, dss };
     }
 
     const signatureValueCache = new Map<string, CachedTimestampSignatureValue>();
@@ -775,12 +795,12 @@ async function discoverTimestamps(
                     : { m: new Date(parsedValue.metadata.m.getTime()) }),
             });
         } catch {
-            recordMalformedField(descriptor.fieldName);
+            recordUnreadableTimestamp(descriptor.fieldName);
             continue;
         }
     }
 
-    return { timestamps, malformedFieldNames, occurrenceIndex };
+    return { timestamps, malformedFieldNames, unreadableFieldNames, dss, occurrenceIndex };
 }
 
 function freshVerdict(timestamp: ExtractedTimestamp): ExtractedTimestamp {
@@ -1153,6 +1173,7 @@ export async function verifyTimestampsWithSharedIndex(
     const verifiedValues = new Map<string, VerificationAttempt & { result: ExtractedTimestamp }>();
     const results: ExtractedTimestamp[] = [];
     let coveredBytesReserved = 0;
+    const maxCoveredBytes = batchVerificationByteLimit(frozen.pdf?.length ?? 0);
     for (const timestamp of timestamps) {
         const key = verificationCacheKey(timestamp);
         const shared = key === undefined ? undefined : verifiedValues.get(key);
@@ -1168,7 +1189,7 @@ export async function verifyTimestampsWithSharedIndex(
         const coveredBytes = frozen.pdf === undefined ? undefined : coveredByteLength(timestamp);
         if (
             coveredBytes !== undefined &&
-            coveredBytes > MAX_BATCH_TIMESTAMP_VERIFICATION_BYTES - coveredBytesReserved
+            coveredBytes > maxCoveredBytes - coveredBytesReserved
         ) {
             const exhausted = verificationWorkBudgetFailure(timestamp);
             if (key !== undefined) verifiedValues.set(key, { result: exhausted });
@@ -1217,10 +1238,44 @@ export async function verifyPdfTimestamps(
     pdfBytes: Uint8Array,
     options: ExtractInputOptions & Omit<VerificationOptions, "pdf"> = {}
 ): Promise<ExtractedTimestamp[]> {
+    return (await inspectPdfTimestamps(pdfBytes, options)).timestamps;
+}
+
+/** What {@link inspectPdfTimestamps} found in a PDF. */
+export interface PdfTimestampInspection {
+    /** The same verified results as `verifyPdfTimestamps`. */
+    timestamps: ExtractedTimestamp[];
+    /** Names of fields with an RFC 3161 timestamp that could not be read. */
+    unreadableFieldNames: string[];
+    /** Number of LTV entries, or null without a Document Security Store. */
+    dss: DSSInfo | null;
+}
+
+/**
+ * Like `verifyPdfTimestamps`, but also reports what that list cannot show:
+ * timestamps that could not be read, and the size of the LTV data. The PDF is
+ * parsed once for all of it.
+ */
+export async function inspectPdfTimestamps(
+    pdfBytes: Uint8Array,
+    options: ExtractInputOptions & Omit<VerificationOptions, "pdf"> = {}
+): Promise<PdfTimestampInspection> {
     // Freeze the call-time instant before discovery awaits; discovery
     // itself never reads chainValidationTime.
     const frozen = freezeValidationTime(options);
     const discovery = await discoverTimestamps(pdfBytes, options, false);
+    return {
+        timestamps: await verifyDiscovered(pdfBytes, discovery, frozen),
+        unreadableFieldNames: discovery.unreadableFieldNames,
+        dss: discovery.dss,
+    };
+}
+
+async function verifyDiscovered(
+    pdfBytes: Uint8Array,
+    discovery: ArchiveTimestampDiscovery,
+    frozen: Omit<VerificationOptions, "pdf">
+): Promise<ExtractedTimestamp[]> {
     const timestamps = discovery.timestamps;
     if (timestamps.length === 0) return [];
     let occurrenceIndex: PdfSignatureOccurrenceIndex;

@@ -11,11 +11,13 @@ vi.mock("../../../core/src/index.js", () => ({
     verifyPdfTimestamps: vi.fn(),
     validateTimestampTokenRFC8933Compliance: vi.fn(),
     KNOWN_TSA_URLS: {},
+    // The command's own error handling checks for this class.
+    TimestampError: class extends Error {},
     setLogger: vi.fn(),
 }));
 
 vi.mock("../../../core/src/internals.js", () => ({
-    getDSSInfo: vi.fn(),
+    inspectPdfTimestamps: vi.fn(),
 }));
 
 vi.mock("node:fs/promises", () => ({
@@ -24,8 +26,7 @@ vi.mock("node:fs/promises", () => ({
 }));
 
 const { program } = await import("../../../cli/src/cli");
-const { getDSSInfo } = await import("../../../core/src/internals.js");
-const { extractTimestamps, verifyPdfTimestamps } = await import("../../../core/src/index.js");
+const { inspectPdfTimestamps } = await import("../../../core/src/internals.js");
 const { readFile } = await import("node:fs/promises");
 
 function timestamp(fieldName: string) {
@@ -52,9 +53,7 @@ describe("CLI verify batch routing", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(readFile).mockResolvedValue(Buffer.from([0x25, 0x50, 0x44, 0x46]));
-        vi.mocked(getDSSInfo).mockResolvedValue(null);
-        vi.mocked(extractTimestamps).mockResolvedValue([]);
-        vi.mocked(verifyPdfTimestamps).mockResolvedValue([timestamp("First"), timestamp("Second")]);
+        inspection([timestamp("First"), timestamp("Second")]);
     });
 
     it("verifies all timestamp fields through one PDF-level batch call", async () => {
@@ -69,7 +68,7 @@ describe("CLI verify batch routing", () => {
                 from: "node",
             });
 
-            expect(vi.mocked(verifyPdfTimestamps)).toHaveBeenCalledTimes(1);
+            expect(vi.mocked(inspectPdfTimestamps)).toHaveBeenCalledTimes(1);
             expect(output.join("\n")).toContain("Found 2 timestamp(s)");
             expect(output.join("\n")).toContain("Timestamp 1:");
             expect(output.join("\n")).toContain("Timestamp 2:");
@@ -80,50 +79,103 @@ describe("CLI verify batch routing", () => {
         }
     });
 
-    it("forwards verify --ignore-encryption to DSS inspection and timestamp discovery", async () => {
-        const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-        const exit = stubProcessExit();
-
-        try {
-            await program.parseAsync(
-                ["node", "pdf-rfc3161", "verify", "input.pdf", "--ignore-encryption"],
-                { from: "node" }
-            );
-
-            expect(vi.mocked(getDSSInfo)).toHaveBeenCalledWith(expect.any(Uint8Array), {
-                ignoreEncryption: true,
-            });
-            expect(vi.mocked(verifyPdfTimestamps)).toHaveBeenCalledWith(
-                expect.any(Uint8Array),
-                expect.objectContaining({ ignoreEncryption: true })
-            );
-            expect(exit).toHaveBeenCalledWith(2);
-        } finally {
-            log.mockRestore();
-            exit.mockRestore();
-        }
+    it("forwards verify --ignore-encryption to the inspection", async () => {
+        const { exit } = await verify("--ignore-encryption");
+        expect(vi.mocked(inspectPdfTimestamps)).toHaveBeenCalledWith(
+            expect.any(Uint8Array),
+            expect.objectContaining({ ignoreEncryption: true })
+        );
+        expect(exit).toEqual([2]);
     });
 
     it("exits 1 when only some timestamps verify", async () => {
-        const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-        const exit = stubProcessExit();
-        vi.mocked(verifyPdfTimestamps).mockResolvedValueOnce([
-            timestamp("First"),
-            { ...timestamp("Second"), verified: false },
-        ]);
+        inspection([timestamp("First"), { ...timestamp("Second"), verified: false }]);
+        const { exit, output } = await verify();
+        expect(output).toContain("WARN: 1/2 timestamp(s) verified.");
+        expect(exit).toEqual([1]);
+    });
 
-        try {
-            await program.parseAsync(["node", "pdf-rfc3161", "verify", "input.pdf"], {
-                from: "node",
-            });
+    it("exits 1 and never reports success when a timestamp could not be read", async () => {
+        inspection([timestamp("First")], { unreadableFieldNames: ["Second"] });
+        const { exit, output } = await verify();
+        expect(output).toContain("WARN: 1 timestamp(s) could not be read: 'Second'");
+        expect(output).toContain("WARN: 1/2 timestamp(s) verified.");
+        expect(output).not.toContain("SUCCESS");
+        expect(exit).toEqual([1]);
+    });
 
-            expect(exit).toHaveBeenCalledWith(1);
-        } finally {
-            log.mockRestore();
-            exit.mockRestore();
-        }
+    it("exits 1 when the only timestamp could not be read, without claiming there is none", async () => {
+        inspection([], { unreadableFieldNames: ["Only"] });
+        const { exit, output } = await verify();
+        expect(output).toContain("WARN: 1 timestamp(s) could not be read: 'Only'");
+        expect(output).not.toContain("No RFC 3161 timestamps found");
+        expect(output).not.toContain("SUCCESS");
+        expect(exit).toEqual([1]);
+    });
+
+    it("exits 1 when there is no timestamp", async () => {
+        inspection([]);
+        const { exit, output } = await verify();
+        expect(output).toContain("No RFC 3161 timestamps found in this PDF.");
+        expect(exit).toEqual([1]);
+    });
+
+    it("warns, without --verbose, when the file was extended after its newest timestamp", async () => {
+        inspection([{ ...timestamp("First"), coversWholeDocument: false }]);
+        const { exit, output } = await verify();
+        expect(output).toContain("WARN: This PDF was extended after its newest timestamp");
+        // Files of 0.2.0 to 0.4.2 have LTV data there, so the code stays.
+        expect(exit).toEqual([2]);
+    });
+
+    it("does not warn when an older timestamp is followed by one that covers the file", async () => {
+        inspection([{ ...timestamp("First"), coversWholeDocument: false }, timestamp("Second")]);
+        expect((await verify()).output).not.toContain("WARN");
     });
 });
+
+type Inspection = Awaited<ReturnType<typeof inspectPdfTimestamps>>;
+
+function inspection(
+    timestamps: Inspection["timestamps"],
+    rest: Partial<Omit<Inspection, "timestamps">> = {}
+): void {
+    vi.mocked(inspectPdfTimestamps).mockResolvedValue({
+        timestamps,
+        unreadableFieldNames: [],
+        dss: null,
+        ...rest,
+    });
+}
+
+class ProcessExit extends Error {}
+
+/** Runs the command; like the real process, it stops at the first exit. */
+async function verify(...options: string[]): Promise<{ exit: number[]; output: string }> {
+    const lines: string[] = [];
+    const codes: number[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((message?: unknown) => {
+        lines.push(String(message));
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
+        codes.push(Number(code));
+        throw new ProcessExit();
+    });
+    try {
+        await program.parseAsync(["node", "pdf-rfc3161", "verify", "input.pdf", ...options], {
+            from: "node",
+        });
+    } catch (thrown) {
+        if (!(thrown instanceof ProcessExit)) throw thrown;
+    } finally {
+        log.mockRestore();
+        error.mockRestore();
+        exit.mockRestore();
+    }
+    // The action's own catch block sees the thrown marker and exits again.
+    return { exit: codes.slice(0, 1), output: lines.join("\n") };
+}
 
 function stubProcessExit() {
     // Record the code without terminating the runner: the exit call is the

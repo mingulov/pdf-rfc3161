@@ -13,6 +13,8 @@ import {
     MAX_SIGNATURE_SIZE,
     assertPdfWithinSize,
     assertValidSignatureSize,
+    markGrownPdf,
+    pdfSizeCeiling,
 } from "./constants.js";
 import { PlaceholderTooSmallError } from "./pdf/embed.js";
 
@@ -87,7 +89,7 @@ function copyRevocationData(data: NonNullable<TimestampOptions["revocationData"]
  */
 function captureOptions(options: TimestampOptions): TimestampOptions {
     const { pdf, tsa, maxSize, signatureSize } = options;
-    assertPdfWithinSize(pdf, maxSize);
+    assertPdfWithinSize(pdf, maxSize, pdfSizeCeiling(options));
     if (tsa.requestCertificate === false) {
         throw new TimestampError(
             TimestampErrorCode.INVALID_ARGUMENT,
@@ -95,11 +97,13 @@ function captureOptions(options: TimestampOptions): TimestampOptions {
         );
     }
     assertValidSignatureSize(signatureSize);
-    return {
+    // The LTV data and the timestamp may exceed the caller's limit.
+    return markGrownPdf({
         ...options,
+        maxSize: undefined,
         pdf: new Uint8Array(pdf),
         tsa: copyTsa(tsa),
-    };
+    });
 }
 
 /** The TSA did not answer; a wrong or rejecting answer is never an outage. */
@@ -371,11 +375,12 @@ export async function timestampPdfMultiple(
     const { pdf, tsaList: callerTsaList, revocationData, ...otherOptions } = options;
     // Copied for the whole run, like captureOptions does for one timestamp.
     const tsaList = callerTsaList.map(copyTsa);
-    const rest = {
+    const rest = markGrownPdf({
         ...otherOptions,
+        maxSize: undefined,
         ...(otherOptions.enableLTV !== false &&
             revocationData && { revocationData: copyRevocationData(revocationData) }),
-    };
+    });
 
     if (tsaList.length === 0) {
         throw new TimestampError(
@@ -383,6 +388,8 @@ export async function timestampPdfMultiple(
             "At least one TSA must be specified"
         );
     }
+    // Checked once, here: later TSAs sign a PDF that this library has grown.
+    assertPdfWithinSize(pdf, otherOptions.maxSize);
 
     let currentPdf = pdf;
     const timestamps: TimestampInfo[] = [];

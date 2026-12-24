@@ -1,5 +1,5 @@
 import { timestampPdf } from "../timestamp-pdf.js";
-import { assertPdfWithinSize, assertValidSignatureSize } from "../constants.js";
+import { assertPdfWithinSize, assertValidSignatureSize, markGrownPdf } from "../constants.js";
 import {
     discoverArchiveTimestamps,
     freezeValidationTime,
@@ -258,7 +258,7 @@ export async function archiveTimestamp(options: ArchiveTimestampOptions): Promis
             "archiveTimestamp: `enableLTV: true` is ignored; archive manages LTV internally."
         );
     }
-    const finalResult = await timestampPdf({
+    const finalOptions = markGrownPdf<TimestampOptions>({
         pdf: currentPdf,
         tsa,
         signatureFieldName: options.signatureFieldName ?? "ArchiveTimestamp",
@@ -268,12 +268,12 @@ export async function archiveTimestamp(options: ArchiveTimestampOptions): Promis
         location: options.location,
         contactInfo: options.contactInfo,
         omitModificationTime: options.omitModificationTime,
-        maxSize: options.maxSize,
         optimizePlaceholder: options.optimizePlaceholder,
         // eslint-disable-next-line @typescript-eslint/no-deprecated -- forwarded for source compatibility
         rejectOnRevocationWarning: options.rejectOnRevocationWarning,
         enableLTV: false, // see note above
     });
+    const finalResult = await timestampPdf(finalOptions);
     // The archive combines its own collection diagnostics with the final
     // timestamp's; the key stays absent when both are clean.
     const ltvErrors = ltvResult.errors.concat(finalResult.ltvErrors ?? []);

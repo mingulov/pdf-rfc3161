@@ -19,6 +19,7 @@ import {
     SIGNATURE_SIZE_OPTIMIZE_ALIGN,
     assertValidSignatureSize,
     assertPdfWithinSize,
+    pdfSizeCeiling,
 } from "./constants.js";
 
 /**
@@ -104,7 +105,7 @@ export class TimestampSession {
      * @param options Session configuration options
      */
     constructor(pdfBytes: Uint8Array, options: TimestampSessionOptions = {}) {
-        assertPdfWithinSize(pdfBytes, options.maxSize);
+        assertPdfWithinSize(pdfBytes, options.maxSize, pdfSizeCeiling(options.prepareOptions));
         assertValidSignatureSize(options.prepareOptions?.signatureSize);
         this.pdfBytes = pdfBytes;
         this.options = options;
@@ -227,7 +228,11 @@ export class TimestampSession {
             }
             // Validate raw setter values before the sizing getter remaps them.
             assertValidSignatureSize(this.currentPrepareOptions.signatureSize);
-            assertPdfWithinSize(this.pdfBytes, this.options.maxSize);
+            assertPdfWithinSize(
+                this.pdfBytes,
+                this.options.maxSize,
+                pdfSizeCeiling(this.currentPrepareOptions)
+            );
             const prepared =
                 this.prepared ??
                 (await preparePdfForTimestamp(this.pdfBytes, {

@@ -43,7 +43,7 @@ async function withTempDirectoryAsync<T>(
 }
 
 describe("CLI async entry (R5)", () => {
-    it("completes a real async verify command with exit 0", async () => {
+    it("completes a real async verify command that finds nothing with exit 1", async () => {
         await withTempDirectoryAsync(async (directory: string) => {
             const file = await writeMinimalPdf(directory);
             const spawned = spawnSync(NODE, [CLI_DIST_PATH, "verify", file], {
@@ -52,9 +52,11 @@ describe("CLI async entry (R5)", () => {
             });
 
             expect(spawned.error).toBeUndefined();
-            expect(spawned.status).toBe(0);
+            // The message proves the async action ran to its end; exit 1 alone
+            // could also be a crash, which would write to stderr.
             expect(spawned.stdout).toContain("No RFC 3161 timestamps found in this PDF.");
-            expect(spawned.stderr).not.toMatch(UNHANDLED_MARKER);
+            expect(spawned.stderr).toBe("");
+            expect(spawned.status).toBe(1);
         });
     });
 

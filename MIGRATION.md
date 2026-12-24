@@ -2,6 +2,25 @@
 
 This document covers breaking changes between major releases of `pdf-rfc3161`.
 
+## 0.4.3 -> 0.4.4
+
+Check scripts that call the CLI. `pdf-rfc3161 verify` now fails in cases that used to pass:
+
+- It exits **1** when the PDF has no RFC 3161 timestamp. It used to exit 0.
+- It exits **1** when a timestamp cannot be read. It used to log a warning, report success for the
+  other timestamps, and exit 0 if there were none.
+- `--timeout` and `--retry` accept only whole numbers. `--timeout 10abc` used to mean 10.
+- A new warning says when the PDF was extended after its newest timestamp. The exit code stays the
+  same, because files signed by 0.2.0 to 0.4.2 have their LTV data there.
+
+In the library:
+
+- `extractTimestamps` and `verifyPdfTimestamps` still return only timestamps that can be read.
+  `inspectPdfTimestamps` from `pdf-rfc3161/internals` also names the others.
+- Signed files now end with a line break after `%%EOF`.
+- `maxSize` limits only the PDF that you pass in, not the larger result. Without `maxSize`,
+  verification accepts files up to 314 MiB, so every file that can be signed can be verified.
+
 ## 0.4.2 -> 0.4.3
 
 In our checks, Adobe Acrobat reports the newest document timestamp as invalid ("document

@@ -7,14 +7,14 @@ const TEST_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const REPOSITORY_ROOT = resolve(TEST_DIRECTORY, "../../../..");
 
 describe("core bundle size policy", () => {
-    it("keeps the documented 274 KiB ESM ceiling and its rationale", () => {
+    it("keeps the documented 279 KiB ESM ceiling and its rationale", () => {
         const workflow = readFileSync(
             resolve(REPOSITORY_ROOT, ".github/workflows/ci.yml"),
             "utf8"
         );
 
-        expect(workflow).toContain("Enforce ESM bundle size budget (<= 274 KiB)");
-        expect(workflow).toMatch(/\bMAX=280576\b/);
-        expect(workflow).toContain("ESM bundle exceeds 274 KiB (280576 bytes) budget");
+        expect(workflow).toContain("Enforce ESM bundle size budget (<= 279 KiB)");
+        expect(workflow).toMatch(/\bMAX=285696\b/);
+        expect(workflow).toContain("ESM bundle exceeds 279 KiB (285696 bytes) budget");
     });
 });

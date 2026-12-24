@@ -16,6 +16,7 @@ import {
     applyLastRevisionXrefFormat,
     assertIncrementalWriterHeadroom,
     checkedRegister,
+    concatUpdate,
     restoreLargestObjectNumber,
 } from "./internals.js";
 import { collectAcroFormFields } from "./field-traversal.js";
@@ -691,10 +692,7 @@ export async function updateValidationStore(
         applyLastRevisionXrefFormat(pdfBytes, context);
         assertIncrementalWriterHeadroom(context);
         const incrementalBytes = await pdfDoc.saveIncremental(snapshot);
-        const finalBytes = new Uint8Array(pdfBytes.length + incrementalBytes.length);
-        finalBytes.set(pdfBytes, 0);
-        finalBytes.set(incrementalBytes, pdfBytes.length);
-        return finalBytes;
+        return concatUpdate(pdfBytes, incrementalBytes);
     } catch (error) {
         if (error instanceof TimestampError) {
             throw error;
