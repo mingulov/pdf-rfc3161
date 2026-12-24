@@ -7,8 +7,9 @@ This document covers breaking changes between major releases of `pdf-rfc3161`.
 Check scripts that call the CLI. `pdf-rfc3161 verify` now fails in cases that used to pass:
 
 - It exits **1** when the PDF has no RFC 3161 timestamp. It used to exit 0.
-- It exits **1** when a timestamp cannot be read. It used to log a warning, report success for the
-  other timestamps, and exit 0 if there were none.
+- It exits **1** when a timestamp cannot be read, or when the form has too many fields to read
+  all of them. It used to log a warning, report success for the other timestamps, and exit 0 if
+  there were none.
 - `--timeout` and `--retry` accept only whole numbers. `--timeout 10abc` used to mean 10.
 - A new warning says when the PDF was extended after its newest timestamp. The exit code stays the
   same, because files signed by 0.2.0 to 0.4.2 have their LTV data there.

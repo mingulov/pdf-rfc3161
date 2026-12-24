@@ -135,7 +135,7 @@ export interface ExtractInputOptions extends ExtractOptions {
 export interface ArchiveTimestampDiscovery {
     timestamps: ExtractedTimestamp[];
     malformedFieldNames: string[];
-    /** Fields that claim an RFC 3161 timestamp which could not be read. */
+    /** Fields that hold, or in a form that is too large may hold, an unread timestamp. */
     unreadableFieldNames: string[];
     dss: DSSInfo | null;
     /** @internal Shared bounded scanner retained for archive verification. */
@@ -642,9 +642,15 @@ async function discoverTimestamps(
         malformedFieldNames.push(name);
         if (!archiveDetailed) getLogger().warn(message);
     };
-    const recordMalformedField = (fieldName: string | undefined): void => {
+    const recordMalformedField = (fieldName: string | undefined, limitExceeded = false): void => {
         const name = fieldName ?? "<AcroForm>";
-        recordMalformed(name, `Skipping malformed form field '${name}'.`);
+        if (!limitExceeded) {
+            recordMalformed(name, `Skipping malformed form field '${name}'.`);
+            return;
+        }
+        // A timestamp may be among the fields that were not read.
+        recordMalformed(name, `The form is too large; fields in '${name}' were not read.`);
+        if (!unreadableFieldNames.includes(name)) unreadableFieldNames.push(name);
     };
     const recordUnreadableTimestamp = (name: string): void => {
         recordMalformed(name, `Skipping malformed RFC 3161 document timestamp '${name}'.`);
@@ -1245,7 +1251,11 @@ export async function verifyPdfTimestamps(
 export interface PdfTimestampInspection {
     /** The same verified results as `verifyPdfTimestamps`. */
     timestamps: ExtractedTimestamp[];
-    /** Names of fields with an RFC 3161 timestamp that could not be read. */
+    /**
+     * Names of fields with an RFC 3161 timestamp that could not be read. Also
+     * names the place where a form exceeds the supported number or depth of
+     * fields, because a timestamp may follow there.
+     */
     unreadableFieldNames: string[];
     /** Number of LTV entries, or null without a Document Security Store. */
     dss: DSSInfo | null;

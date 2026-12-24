@@ -145,8 +145,8 @@ jobs:
       # 276505 bytes (+99); gzip level 9 is 60588 -> 60606 (+18).
       # Writing LTV data before the timestamp increases raw size 277041 ->
       # 279801 bytes (+2760); gzip level 9 is 60714 -> 61517 (+803).
-      # v0.4.4 fixes increase raw size 279801 -> 283702 bytes (+3901); gzip
-      # level 9 is 61517 -> 62453 (+936).
+      # v0.4.4 fixes increase raw size 279801 -> 284041 bytes (+4240); gzip
+      # level 9 is 61517 -> 62532 (+1015).
       # Keep a hard 279 KiB ceiling; see docs/maintenance-audit-2026-10.md.
       # Raise only deliberately with measured bundle-diff attribution.
       - name: Enforce ESM bundle size budget (<= 279 KiB)
