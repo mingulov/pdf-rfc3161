@@ -125,8 +125,18 @@ const verified = await verifyTimestamp(ts, {
 Every failure carries both a human-readable `verificationError` and a
 machine-readable `verificationErrorCode` (`VERIFICATION_FAILED` for token,
 trust, profile, and document-hash failures; `INVALID_ARGUMENT` for
-unsatisfiable `chainValidationTime` requests; `PDF_ERROR` when the shared
-signature index cannot be built).
+unsatisfiable `chainValidationTime` requests; `UNSUPPORTED_ALGORITHM` for
+elliptic curves that Web Crypto does not offer, such as brainpool).
+
+`status` says in one word what is known about a timestamp:
+
+| `status`      | `verified` | Meaning                                                                    |
+| ------------- | ---------- | -------------------------------------------------------------------------- |
+| `"trusted"`   | `true`     | Every check passed, and your trust store trusts the TSA                    |
+| `"valid"`     | `true`     | Every check passed, but without a trust store anybody can be the TSA       |
+| `"untrusted"` | `false`    | Only the trust is missing; every other check passed                        |
+| `"invalid"`   | `false`    | A check failed, for example because the document was changed               |
+| `"unchecked"` | `false`    | Not checked yet, as after `extractTimestamps`, or a check could not be run |
 
 ### Flag reference
 
@@ -255,7 +265,29 @@ const result = await timestampPdfMultiple({
 });
 
 console.log(`Added ${result.timestamps.length} timestamps`);
+for (const { url, error } of result.tsaErrors ?? []) {
+    console.warn(`No timestamp from ${url}: ${error.message}`);
+}
 ```
+
+A TSA that fails is left out and listed in `tsaErrors`. The call fails only if no TSA works. To get
+one timestamp from the first TSA that works, use `timestampPdf` with `fallbackTsas` instead.
+
+### Time limits, cancelling and proxies
+
+```typescript
+const result = await timestampPdf({
+    pdf: pdfBytes,
+    tsa: { url: KNOWN_TSA_URLS.DIGICERT },
+    fallbackTsas: [{ url: KNOWN_TSA_URLS.SECTIGO }],
+    totalTimeout: 30_000, // for everything, with all requests and retries
+    signal: controller.signal, // from your AbortController
+    fetch: (url, init) => fetch(url, { ...init, dispatcher: proxyAgent }), // for example undici
+});
+```
+
+`archiveTimestamp` takes the same options, and so does `timestampPdfMultiple`, except
+`fallbackTsas`.
 
 ### RFC 3161 Document-Timestamp Renewal
 
@@ -290,7 +322,7 @@ for (const ts of timestamps) {
     console.log(`Policy: ${ts.info.policy}`);
 
     const verified = await verifyTimestamp(ts, { pdf: pdfBytes });
-    console.log(`Cryptographic/PDF verification: ${verified.verified}`);
+    console.log(`Verification: ${verified.status}`); // "valid" or "invalid"
 }
 ```
 
@@ -306,10 +338,9 @@ export default {
     async fetch(request: Request): Promise<Response> {
         const formData = await request.formData();
         const file = formData.get("pdf") as File;
-        const pdfBytes = new Uint8Array(await file.arrayBuffer());
 
         const result = await timestampPdf({
-            pdf: pdfBytes,
+            pdf: await file.arrayBuffer(),
             tsa: { url: KNOWN_TSA_URLS.FREETSA },
             enableLTV: true,
         });
@@ -334,12 +365,16 @@ Options:
 
 | Name                        | Type         | Required | Description                                                                                                                         |
 | --------------------------- | ------------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `pdf`                       | `Uint8Array` | Yes      | PDF document bytes                                                                                                                  |
+| `pdf`                       | `Uint8Array` | Yes      | PDF document bytes; an `ArrayBuffer` works too                                                                                      |
 | `tsa.url`                   | `string`     | Yes      | TSA server URL                                                                                                                      |
 | `tsa.hashAlgorithm`         | `string`     | No       | SHA-256, SHA-384, or SHA-512 (default: SHA-256)                                                                                     |
 | `tsa.timeout`               | `number`     | No       | Request timeout in ms (default: 30000)                                                                                              |
 | `tsa.retry`                 | `number`     | No       | Retry attempts (default: 3)                                                                                                         |
 | `tsa.retryDelay`            | `number`     | No       | Base retry delay in ms (default: 1000)                                                                                              |
+| `fallbackTsas`              | `TSAConfig[]` | No      | TSAs to try in order when `tsa` fails; the result lists the failed ones in `tsaErrors`                                              |
+| `totalTimeout`              | `number`     | No       | Time limit in ms for the whole call, with all requests and retries                                                                  |
+| `signal`                    | `AbortSignal` | No      | Cancels the call                                                                                                                    |
+| `fetch`                     | `function`   | No       | Used instead of the global `fetch`, for example for a proxy                                                                         |
 | `enableLTV`                 | `boolean`    | No       | Embed candidate DSS material (default: `true`); takes two TSA requests; not a trust or validity guarantee                            |
 | `maxSize`                   | `number`     | No       | Maximum size of the PDF you pass in, in bytes (default: 250 MiB); the signed result may be larger                                   |
 | `signatureSize`             | `number`     | No       | Initial token space: 8KB for `timestampPdf()`; 16KB for a `TimestampSession`, except with `enableLTV: false`. `0` means the default. |
@@ -537,16 +572,18 @@ const session = new TimestampSession(pdfBytes);
 
 // Optional: LTV data. It has to be in the PDF before the timestamp, and only a
 // response tells which certificates it is about, so this takes one more request.
-const firstResponse = await myCustomTSAFetch(await session.createTimestampRequest());
-const { errors } = await session.addLTVData(firstResponse);
+const first = await session.createTimestampRequest();
+const { errors } = await session.addLTVData(await myCustomTSAFetch(first.request));
 
-const request = await session.createTimestampRequest();
+const { request } = await session.createTimestampRequest();
 const response = await myCustomTSAFetch(request);
 const finalPdf = await session.embedTimestampToken(response);
 ```
 
-`addLTVData` downloads certificates and revocation data. It takes the same `fetchers` and
-`budget` settings as `completeLTVData`. Without it, the session contacts nobody.
+The session takes `reason`, `signatureSize` and the other PDF options of `timestampPdf`.
+
+`addLTVData` downloads certificates and revocation data. It takes the same `signal`, `fetch`,
+`fetchers` and `budget` settings as `completeLTVData`. Without it, the session contacts nobody.
 
 The session rejects a malformed, ambiguous, unbound, or cryptographically
 invalid response before writing the PDF. A `certReq=false` manual response
@@ -581,7 +618,7 @@ The library implements or aims to support the following standards:
 | **RFC 3161**                 | Time-Stamp Protocol (Core implementation)                                                            |
 | **RFC 5816**                 | ESSCertIDv2 (Supported via dependencies)                                                             |
 | **RFC 6960**                 | OCSP (Implemented for LTV)                                                                           |
-| **RFC 5544**                 | TimeStampedData envelope (own encoding, not readable by other tools; see `pdf-rfc3161/rfcs/rfc5544`) |
+| **RFC 5544**                 | TimeStampedData envelope (deprecated: own encoding that no other tool reads)                         |
 | **RFC 8933**                 | CMS Algorithm Identifier Protection (Implemented; see `pdf-rfc3161/rfcs/rfc8933`)                    |
 | **ETSI EN 319 142-1 V1.2.1** | DocTimeStamp and DSS/VRI structural interoperability baseline; not a general PAdES conformance claim |
 
@@ -599,10 +636,12 @@ list is empty; it does not provide an implicit TSA trust anchor or full
 chain-validation policy:
 
 ```typescript
+import { readFile } from "node:fs/promises";
 import { verifyTimestamp, SimpleTrustStore } from "pdf-rfc3161";
 
 const trustStore = new SimpleTrustStore();
-trustStore.addCertificate(rootCaCert);
+// PEM, DER or PKCS #7. All certificates of the file are trusted.
+trustStore.addCertificate(await readFile("roots.pem"));
 
 const verified = await verifyTimestamp(ts, {
     trustStore,
