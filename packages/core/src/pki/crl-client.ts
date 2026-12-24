@@ -1,7 +1,6 @@
 import * as asn1js from "asn1js";
 import { CircuitBreakerMap, CircuitState } from "../utils/circuit-breaker.js";
-import { fetchBytesWithRetry, type FetchWithRetryOptions } from "../utils/fetch-with-retry.js";
-import { getLogger } from "../utils/logger.js";
+import { fetchBytesWithRetry, type RequestLimits } from "../utils/fetch-with-retry.js";
 import { DEFAULT_CRL_CONFIG } from "../constants.js";
 import { readCrlStructure } from "./crl-structure.js";
 
@@ -118,12 +117,12 @@ const crlCircuitBreakers = new CircuitBreakerMap({
  * Fetches a CRL (Certificate Revocation List) from a URL.
  *
  * @param url - The CRL URL
- * @param options - Optional delta-CRL support, caller signal, aggregate budget
+ * @param options - Optional signal, own `fetch` and aggregate budget
  * @returns The DER-encoded CRL bytes
  */
 export async function fetchCRL(
     url: string,
-    options?: { fetchDeltaIfAvailable?: boolean } & Pick<FetchWithRetryOptions, "signal" | "budget">
+    options?: RequestLimits
 ): Promise<Uint8Array> {
     return fetchBytesWithRetry({
         url,
@@ -132,20 +131,8 @@ export async function fetchCRL(
         circuitBreakers: crlCircuitBreakers,
         serviceLabel: "CRL server",
         signal: options?.signal,
+        fetch: options?.fetch,
         budget: options?.budget,
-        validateBytes: (bytes) => {
-            if (options?.fetchDeltaIfAvailable) {
-                const crlInfo = parseCRLInfo(bytes);
-                if (crlInfo.isDelta) {
-                    // TODO: Implement full delta-CRL merging with base CRL.
-                    // Currently, we return the Delta CRL as-is. Consumers must handle merging.
-                    getLogger().warn(
-                        `Delta-CRL received (delta number: ${String(crlInfo.crlNumber ?? "unknown")}, base CRL number: ${String(crlInfo.deltaCrlNumber ?? "unknown")}). ` +
-                            "Full delta-CRL merging with base CRL is not yet implemented. Returning delta bytes for embedding."
-                    );
-                }
-            }
-        },
     });
 }
 

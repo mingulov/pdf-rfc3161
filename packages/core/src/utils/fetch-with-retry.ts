@@ -7,15 +7,8 @@ import {
     sanitizeTransportMessage,
 } from "./url.js";
 import { readResponseBounded, assertResponseCap } from "./bounded-fetch.js";
-import { monotonicNow, type MonotonicClock } from "./clock.js";
+import { MAX_TIMER_DELAY_MS, monotonicNow, type MonotonicClock } from "./clock.js";
 import type { OperationBudget } from "./operation-budget.js";
-
-/**
- * Largest delay the platform timer accepts: 2^31 - 1 ms. Larger values
- * warn (Node TimeoutOverflowWarning) and misfire as ~1 ms, so timer
- * inputs above this are rejected and calculated backoffs are capped.
- */
-export const MAX_TIMER_DELAY_MS = 2147483647;
 
 /**
  * Per-call retry / timeout / size-cap configuration.
@@ -71,6 +64,8 @@ export interface FetchWithRetryOptions {
      * per-attempt timeout owned by this helper.
      */
     signal?: AbortSignal;
+    /** Replaces the global `fetch`. */
+    fetch?: typeof fetch;
     /**
      * Optional aggregate operation budget. Every attempt (including
      * retries) claims one attempt and every received chunk counts its
@@ -87,6 +82,9 @@ export interface FetchWithRetryOptions {
      */
     clock?: MonotonicClock;
 }
+
+/** What a caller may set for a single download. */
+export type RequestLimits = Pick<FetchWithRetryOptions, "signal" | "fetch" | "budget">;
 
 /** Rejects invalid numeric retry/timeout/size config before any fetch. */
 function assertValidFetchConfig(config: FetchWithRetryConfig): void {
@@ -165,6 +163,21 @@ function chainAbortSignals(first: AbortSignal, second: AbortSignal): AbortSignal
     return controller.signal;
 }
 
+/**
+ * The innermost text of an error, because it names the problem: `fetch` itself
+ * only says "fetch failed". Node reports a refused connection by its code alone.
+ */
+function reasonOf(error: unknown): string {
+    let reason = "";
+    let current = error;
+    for (let depth = 0; depth < 8 && current instanceof Error; depth++) {
+        const { code } = current as { code?: unknown };
+        reason = current.message || (typeof code === "string" ? code : reason);
+        current = current.cause;
+    }
+    return reason;
+}
+
 /** Backoff sleep that stays cancellable by the caller. */
 function sleepAbortable(ms: number, callerSignal: AbortSignal | undefined): Promise<void> {
     throwIfCallerAborted(callerSignal);
@@ -232,6 +245,8 @@ export async function fetchBytesWithRetry(options: FetchWithRetryOptions): Promi
         }
     }
 
+    // Called without a receiver: browsers refuse a native fetch as a method.
+    const send = options.fetch ?? fetch;
     const totalAttempts = config.retry + 1;
     const clock: MonotonicClock = options.clock ?? monotonicNow;
 
@@ -269,18 +284,20 @@ export async function fetchBytesWithRetry(options: FetchWithRetryOptions): Promi
         // the attached cause is sanitized like the outer message. Causes
         // without embedded secrets keep their identity.
         const cause = sanitizeTransportCause(error);
+        const attempts = `${String(totalAttempts)} attempt${totalAttempts === 1 ? "" : "s"}`;
         if (kind === "timeout") {
             throw new TimestampError(
                 TimestampErrorCode.TIMEOUT,
                 `Timed out fetching from ${serviceLabel} (${diagnosticUrl}) ` +
-                    `after ${String(totalAttempts)} attempts`,
+                    `after ${attempts}`,
                 cause
             );
         }
+        const reason = reasonOf(cause);
         throw new TimestampError(
             TimestampErrorCode.NETWORK_ERROR,
             `Failed to fetch from ${serviceLabel} (${diagnosticUrl}) ` +
-                `after ${String(totalAttempts)} attempts`,
+                `after ${attempts}${reason && `: ${reason}`}`,
             cause
         );
     };
@@ -323,7 +340,7 @@ export async function fetchBytesWithRetry(options: FetchWithRetryOptions): Promi
         try {
             let response: Response;
             try {
-                response = await fetch(url, {
+                response = await send(url, {
                     method,
                     headers,
                     body,

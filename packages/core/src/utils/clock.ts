@@ -17,3 +17,9 @@ export function monotonicNow(): number {
     }
     return Date.now();
 }
+
+/**
+ * Largest delay the platform timer accepts: 2^31 - 1 ms. Larger values
+ * warn (Node TimeoutOverflowWarning) and misfire as ~1 ms.
+ */
+export const MAX_TIMER_DELAY_MS = 2147483647;

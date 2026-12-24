@@ -308,18 +308,6 @@ describe("timestampPdfMultiple", () => {
         await expectSealed(result.pdf, 2);
     });
 
-    it("fails without contacting later TSAs when one in the middle fails", async () => {
-        answers = [{}, "http-500"];
-        const thirdTsa = { url: "https://third-timestamp.mock.test", retry: 0 };
-        await expect(
-            timestampPdfMultiple({
-                pdf: await makeInput(true),
-                tsaList: [tsa, otherTsa, thirdTsa],
-            })
-        ).rejects.toMatchObject({ code: "NETWORK_ERROR" });
-        expect(requestedUrls).toHaveLength(2);
-    });
-
     it("reports LTV data that could not be embedded", async () => {
         answers = [{}, {}, "http-500"];
         const result = await timestampPdfMultiple({

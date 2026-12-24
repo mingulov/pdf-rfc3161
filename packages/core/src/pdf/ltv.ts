@@ -56,6 +56,10 @@ export interface LTVSettings {
      * to the time the completion runs. Must be a finite date.
      */
     checkDate?: Date;
+    /** Cancels the collection, which then rejects with the reason of the signal. */
+    signal?: AbortSignal;
+    /** Replaces the global `fetch` for the downloads without a fetcher of their own. */
+    fetch?: typeof fetch;
 }
 
 /**

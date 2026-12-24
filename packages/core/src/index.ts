@@ -31,6 +31,8 @@ import {
     type TimestampOptions,
     type TimestampResult,
     type TimestampInfo,
+    type NetworkOptions,
+    type TSAFailure,
     type ExtractOptions,
     type VerificationOptions,
     type HashAlgorithm,
@@ -88,6 +90,8 @@ export type {
     TimestampResponseValidationOptions,
     HashAlgorithm,
     TimestampInfo,
+    NetworkOptions,
+    TSAFailure,
 };
 
 // Re-export lower-level APIs for advanced usage

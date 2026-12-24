@@ -1,5 +1,5 @@
 import { CircuitBreakerMap, CircuitState } from "../utils/circuit-breaker.js";
-import { fetchBytesWithRetry, type FetchWithRetryOptions } from "../utils/fetch-with-retry.js";
+import { fetchBytesWithRetry, type RequestLimits } from "../utils/fetch-with-retry.js";
 import { DEFAULT_CERT_CONFIG } from "../constants.js";
 
 /**
@@ -14,12 +14,12 @@ const certCircuitBreakers = new CircuitBreakerMap({
  * Fetches a Certificate from a URL (AIA).
  *
  * @param url - The Certificate URL (usually .cer or .crt, DER or PEM)
- * @param options - Optional caller signal and aggregate budget
+ * @param options - Optional signal, own `fetch` and aggregate budget
  * @returns The certificate bytes
  */
 export async function fetchCertificate(
     url: string,
-    options?: Pick<FetchWithRetryOptions, "signal" | "budget">
+    options?: RequestLimits
 ): Promise<Uint8Array> {
     return fetchBytesWithRetry({
         url,
@@ -28,6 +28,7 @@ export async function fetchCertificate(
         circuitBreakers: certCircuitBreakers,
         serviceLabel: "Cert server",
         signal: options?.signal,
+        fetch: options?.fetch,
         budget: options?.budget,
     });
 }

@@ -23,6 +23,8 @@ import { sendTimestampRequest, parseTimestampResponse } from "./tsa/index.js";
 import { assertTimestampReadable } from "./pdf/extract.js";
 import { extractLTVData, completeLTVData, addDSS } from "./pdf/ltv.js";
 import { bytesToHex } from "./utils.js";
+import { withinLimits } from "./utils/limits.js";
+import { assertTsaUrl, formatDiagnosticUrl } from "./utils/url.js";
 
 import { TimestampSession } from "./session.js";
 
@@ -31,6 +33,7 @@ import {
     type TimestampResult,
     type TimestampInfo,
     type TSAConfig,
+    type TSAFailure,
     type ParsedTimestampResponse,
     TimestampError,
     TimestampErrorCode,
@@ -54,6 +57,21 @@ interface SignedRevision {
     timestamp: TimestampInfo;
     /** Reservation that held the token; 0 is the session default. */
     signatureSize: number;
+}
+
+/** A timestamped PDF, and what the result says about its LTV data. */
+interface Signing {
+    signed: SignedRevision;
+    ltvData?: LTVMaterial;
+    errors: string[];
+    /** Why the LTV data is not in the PDF, although the timestamp is. */
+    failure?: TimestampError;
+}
+
+/** A timestamp whose LTV data still has to get into the PDF, below another timestamp. */
+interface OpenSigning extends Signing {
+    options: TimestampOptions;
+    ltvData: LTVMaterial;
 }
 
 const copyAll = (items: Uint8Array[] = []): Uint8Array[] =>
@@ -83,19 +101,24 @@ function copyRevocationData(data: NonNullable<TimestampOptions["revocationData"]
     };
 }
 
+type CapturedOptions = TimestampOptions & Required<Pick<TimestampOptions, "fallbackTsas">>;
+
 /**
  * Validates the options before anything is parsed or sent, and copies what the
- * caller could change while a request is pending: both signings have to see
- * the same document and TSA.
+ * caller could change while a request is pending: every signing has to see the
+ * same document and TSAs.
  */
-function captureOptions(options: TimestampOptions): TimestampOptions {
-    const { pdf, tsa, maxSize, signatureSize } = options;
+function captureOptions(options: TimestampOptions): CapturedOptions {
+    const { pdf, tsa, fallbackTsas = [], maxSize, signatureSize, revocationData } = options;
     assertPdfWithinSize(pdf, maxSize, pdfSizeCeiling(options));
-    if (tsa.requestCertificate === false) {
-        throw new TimestampError(
-            TimestampErrorCode.INVALID_ARGUMENT,
-            "timestampPdf requires tsa.requestCertificate=true; use TimestampSession.embedTimestampToken(..., { signerCertificates }) for certReq=false responses"
-        );
+    for (const candidate of [tsa, ...fallbackTsas]) {
+        if (candidate.requestCertificate === false) {
+            throw new TimestampError(
+                TimestampErrorCode.INVALID_ARGUMENT,
+                "timestampPdf requires tsa.requestCertificate=true; use TimestampSession.embedTimestampToken(..., { signerCertificates }) for certReq=false responses"
+            );
+        }
+        assertTsaUrl(candidate);
     }
     assertValidSignatureSize(signatureSize);
     // The LTV data and the timestamp may exceed the caller's limit.
@@ -104,6 +127,9 @@ function captureOptions(options: TimestampOptions): TimestampOptions {
         maxSize: undefined,
         pdf: new Uint8Array(pdf),
         tsa: copyTsa(tsa),
+        fallbackTsas: fallbackTsas.map(copyTsa),
+        ...(options.enableLTV !== false &&
+            revocationData && { revocationData: copyRevocationData(revocationData) }),
     });
 }
 
@@ -117,9 +143,42 @@ function isOutage(error: unknown): error is TimestampError {
     );
 }
 
+/** Another TSA could do better. An error in the PDF or the options would only come again. */
+function isTsaFailure(error: unknown): error is TimestampError {
+    return (
+        isOutage(error) ||
+        error instanceof PlaceholderTooSmallError ||
+        (error instanceof TimestampError &&
+            (error.code === TimestampErrorCode.TSA_ERROR ||
+                error.code === TimestampErrorCode.INVALID_RESPONSE ||
+                error.code === TimestampErrorCode.MALFORMED_RESPONSE ||
+                error.code === TimestampErrorCode.VERIFICATION_FAILED ||
+                error.code === TimestampErrorCode.UNSUPPORTED_ALGORITHM))
+    );
+}
+
+const failureOf = (tsa: TSAConfig, error: TimestampError): TSAFailure => ({
+    url: formatDiagnosticUrl(tsa.url),
+    error,
+});
+
+/** The error for a call that got no timestamp at all. */
+function noTimestamp(failures: TSAFailure[]): TimestampError {
+    const errors = failures.map(({ error }) => error);
+    const [first] = errors;
+    if (first !== undefined && errors.length === 1) return first;
+    const reasons = failures.map(({ url, error }) => `${url}: ${error.message}`);
+    return new TimestampError(
+        first?.code ?? TimestampErrorCode.TSA_ERROR,
+        `No TSA returned a timestamp: ${reasons.join("; ")}`,
+        new AggregateError(errors)
+    );
+}
+
 /** Appends one document timestamp and nothing after it. */
 async function appendTimestamp(options: TimestampOptions): Promise<SignedRevision> {
-    const { pdf, tsa, signatureSize, optimizePlaceholder } = options;
+    const { pdf, tsa, signatureSize, optimizePlaceholder, signal, fetch } = options;
+    signal?.throwIfAborted();
 
     // Config for retries
     let currentSignatureSize = signatureSize ?? 0; // 0 will use default in Session
@@ -144,12 +203,14 @@ async function appendTimestamp(options: TimestampOptions): Promise<SignedRevisio
         try {
             const { request } = await startSession();
             // We need to fetch a real token to know its size
-            const token = parseTimestampResponse(await sendTimestampRequest(request, tsa)).token;
+            const response = await sendTimestampRequest(request, tsa, { signal, fetch });
+            const { token } = parseTimestampResponse(response);
             currentSignatureSize = TimestampSession.calculateOptimalSize(token);
             if (token.length > MAX_SIGNATURE_SIZE) throw capError(token.length);
         } catch (e) {
             // Terminal cap exhaustion escapes the optimization fallback.
             if (e instanceof PlaceholderTooSmallError) throw e;
+            signal?.throwIfAborted();
             // If optimization probe fails, proceed with standard logic
         }
     }
@@ -158,7 +219,7 @@ async function appendTimestamp(options: TimestampOptions): Promise<SignedRevisio
         let tsResponse: ParsedTimestampResponse | undefined;
         try {
             const { session, request } = await startSession();
-            const responseBytes = await sendTimestampRequest(request, tsa);
+            const responseBytes = await sendTimestampRequest(request, tsa, { signal, fetch });
             tsResponse = parseTimestampResponse(responseBytes);
 
             // Preserve the complete response for the session's mandatory
@@ -203,14 +264,106 @@ async function appendTimestamp(options: TimestampOptions): Promise<SignedRevisio
     throw new TimestampError(TimestampErrorCode.PDF_ERROR, "Failed to timestamp after retries");
 }
 
-/** Collects LTV data for the certificates of a validated token. */
-async function collectLTVData(
-    token: Uint8Array
-): Promise<{ ltvData: LTVMaterial; errors: string[] }> {
-    const { data, errors } = await completeLTVData(extractLTVData(token));
-    const { certificates, crls, ocspResponses } = data;
-    return { ltvData: { certificates, crls, ocspResponses }, errors: [...errors] };
+/**
+ * Appends a timestamp and collects the LTV data for its certificates. The data
+ * is not in the PDF yet, because nothing may follow the newest timestamp.
+ * @param measures Whether `optimizePlaceholder` may cost a request of its own.
+ *   It need not if `finishSigning` follows, because this token has the size.
+ */
+async function startSigning(options: TimestampOptions, measures = false): Promise<OpenSigning> {
+    const { signal, fetch, optimizePlaceholder } = options;
+    const signed = await appendTimestamp({
+        ...options,
+        optimizePlaceholder: measures && optimizePlaceholder,
+    });
+    const found = extractLTVData(signed.token);
+    const signing = {
+        // The input is the start of the result; a second copy is not needed.
+        options: { ...options, pdf: signed.pdf.subarray(0, options.pdf.length) },
+        signed,
+    };
+    try {
+        const { data, errors } = await completeLTVData(found, { signal, fetch });
+        const { certificates, crls, ocspResponses } = data;
+        return {
+            ...signing,
+            ltvData: { certificates, crls, ocspResponses },
+            errors: [...errors],
+        };
+    } catch (error) {
+        // The time limit must not cost the timestamp.
+        if (!isOutage(error)) throw error;
+        return { ...signing, ltvData: found, errors: [error.message] };
+    }
 }
+
+/** Appends the LTV data behind the timestamp, so another timestamp has to follow. */
+async function appendLTVData({ options, signed, ltvData }: OpenSigning): Promise<Uint8Array> {
+    const { ignoreEncryption } = options;
+    const pdf = await addDSS(signed.pdf, ltvData, { ignoreEncryption });
+    // Both are the start of the new PDF, so the old one can be freed.
+    signed.pdf = pdf.subarray(0, signed.pdf.length);
+    options.pdf = pdf.subarray(0, options.pdf.length);
+    return pdf;
+}
+
+/**
+ * Timestamps the document again, now with the LTV data in it. If that fails in
+ * a way that `isTolerable` accepts, the first timestamp is the result.
+ */
+async function finishSigning(
+    { options, signed, ltvData, errors }: OpenSigning,
+    isTolerable: (error: unknown) => error is TimestampError
+): Promise<Signing> {
+    const { ignoreEncryption } = options;
+    let final: SignedRevision;
+    try {
+        final = await appendTimestamp({
+            ...options,
+            pdf: await addDSS(options.pdf, ltvData, { ignoreEncryption }),
+            // The first token shows the size.
+            optimizePlaceholder: false,
+            signatureSize: options.optimizePlaceholder
+                ? TimestampSession.calculateOptimalSize(signed.token)
+                : signed.signatureSize,
+        });
+    } catch (error) {
+        if (!isTolerable(error)) throw error;
+        // The first timestamp is complete and validated; only LTV data is lost.
+        return {
+            signed,
+            errors: [...errors, `LTV data was not embedded: ${error.message}`],
+            failure: error,
+        };
+    }
+
+    const embedded = new Set(ltvData.certificates.map(bytesToHex));
+    if (extractLTVData(final.token).certificates.some((cert) => !embedded.has(bytesToHex(cert)))) {
+        errors.push(
+            "The TSA sent other certificates with the final timestamp than those the LTV data was collected for"
+        );
+    }
+    return { signed: final, ltvData, errors };
+}
+
+/** Timestamps with a single request: without LTV data, or with the caller's. */
+async function signOnce(options: TimestampOptions): Promise<Signing> {
+    const { enableLTV = true, revocationData, ignoreEncryption } = options;
+    if (!enableLTV) return { signed: await appendTimestamp(options), errors: [] };
+
+    const ltvData = copyRevocationData(revocationData ?? {});
+    if (Object.values(ltvData).every((items) => items.length === 0)) {
+        return {
+            signed: await appendTimestamp(options),
+            errors: ["LTV data was not embedded: revocationData is empty"],
+        };
+    }
+    const pdf = await addDSS(options.pdf, ltvData, { ignoreEncryption });
+    return { signed: await appendTimestamp({ ...options, pdf }), ltvData, errors: [] };
+}
+
+const collectsLTV = ({ enableLTV, revocationData }: TimestampOptions): boolean =>
+    enableLTV !== false && !revocationData;
 
 /**
  * Adds an RFC 3161 document timestamp to a PDF.
@@ -242,18 +395,22 @@ async function collectLTVData(
  *     (`PlaceholderTooSmallError`), or if the finished timestamp cannot be
  *     read back.
  *   - `INVALID_ARGUMENT` if `requestCertificate` is false (use
- *     `TimestampSession` for that shape), or a `maxSize`,
- *     `signatureSize`, `retry`, `retryDelay`, or `timeout` option is
- *     out of range.
+ *     `TimestampSession` for that shape), if the address of a TSA cannot
+ *     work, or if a `maxSize`, `signatureSize`, `retry`, `retryDelay`,
+ *     `timeout` or `totalTimeout` option is out of range.
  *   - `TSA_ERROR` if the TSA returns any non-granted status.
- *   - `NETWORK_ERROR` if the TSA URL fails {@link validateUrl} (SSRF),
- *     exceeds the response size cap, or all retries are exhausted.
- *   - `TIMEOUT` if the per-attempt deadline is exhausted.
+ *   - `NETWORK_ERROR` if the response exceeds the size cap, or all retries
+ *     are exhausted.
+ *   - `TIMEOUT` if the per-attempt deadline or `totalTimeout` is exhausted.
  *   - `CIRCUIT_OPEN` if the per-URL circuit breaker is open.
  *   - `INVALID_RESPONSE` / `MALFORMED_RESPONSE` if the TSA response
  *     cannot be parsed.
  *   - `VERIFICATION_FAILED` if the TSA response fails pre-embed request
  *     binding or CMS profile verification (for example, nonce or digest mismatch).
+ *
+ * With `fallbackTsas`, an error of a TSA is thrown only if none of them
+ * returned a timestamp; it then names all reasons. A cancelled call rejects with
+ * the reason of `signal`.
  *
  * LTV collection failures never throw: they are returned in
  * `TimestampResult.ltvErrors` alongside the signed bytes. If the TSA cannot be
@@ -286,71 +443,44 @@ async function collectLTVData(
  */
 export async function timestampPdf(options: TimestampOptions): Promise<TimestampResult> {
     const captured = captureOptions(options);
-    const { signed, ...ltv } = await signCaptured(captured);
-    await assertTimestampReadable(signed.pdf, signed.token, captured.ignoreEncryption);
-    return { pdf: signed.pdf, timestamp: signed.timestamp, ...ltv };
-}
-
-async function signCaptured(
-    captured: TimestampOptions
-): Promise<{ signed: SignedRevision } & Pick<TimestampResult, "ltvData" | "ltvErrors">> {
-    const { enableLTV = true, revocationData, ignoreEncryption } = captured;
-
-    if (!enableLTV) {
-        return { signed: await appendTimestamp(captured) };
-    }
-
-    if (revocationData) {
-        const ltvData = copyRevocationData(revocationData);
-        const isEmpty = Object.values(ltvData).every((items) => items.length === 0);
-        const sealed = await appendTimestamp({
-            ...captured,
-            pdf: isEmpty
-                ? captured.pdf
-                : await addDSS(captured.pdf, ltvData, { ignoreEncryption }),
-        });
-        return {
-            signed: sealed,
-            ...(isEmpty
-                ? { ltvErrors: ["LTV data was not embedded: revocationData is empty"] }
-                : { ltvData }),
+    return withinLimits(captured, async (signal) => {
+        const sign = async (tsa: TSAConfig): Promise<Signing> => {
+            if (!collectsLTV(captured)) return signOnce({ ...captured, tsa, signal });
+            const open = await startSigning({ ...captured, tsa, signal });
+            // Frees the copy of the input; the result starts with the same bytes.
+            captured.pdf = open.options.pdf;
+            return finishSigning(open, isOutage);
         };
-    }
 
-    // The first token supplies the certificates and the placeholder size.
-    const first = await appendTimestamp({ ...captured, optimizePlaceholder: false });
-    // The input is the start of the first result; a second copy is not needed.
-    captured.pdf = first.pdf.subarray(0, captured.pdf.length);
-    const { ltvData, errors } = await collectLTVData(first.token);
-    captured.pdf = await addDSS(captured.pdf, ltvData, { ignoreEncryption });
+        const failures: TSAFailure[] = [];
+        let result: Signing | undefined;
+        for (const tsa of [captured.tsa, ...captured.fallbackTsas]) {
+            try {
+                const signing = await sign(tsa);
+                if (signing.failure === undefined) {
+                    result = signing;
+                    break;
+                }
+                // Another TSA may complete it.
+                result ??= signing;
+                failures.push(failureOf(tsa, signing.failure));
+            } catch (error) {
+                if (!isTsaFailure(error)) throw error;
+                failures.push(failureOf(tsa, error));
+            }
+        }
+        if (result === undefined) throw noTimestamp(failures);
 
-    let final: SignedRevision;
-    try {
-        final = await appendTimestamp({
-            ...captured,
-            optimizePlaceholder: false,
-            signatureSize: captured.optimizePlaceholder
-                ? TimestampSession.calculateOptimalSize(first.token)
-                : first.signatureSize,
-        });
-    } catch (error) {
-        if (!isOutage(error)) throw error;
-        // The first timestamp is complete and validated; only LTV data is lost.
-        errors.push(`LTV data was not embedded: ${error.message}`);
-        return { signed: first, ltvErrors: errors };
-    }
-
-    const embedded = new Set(ltvData.certificates.map(bytesToHex));
-    if (extractLTVData(final.token).certificates.some((cert) => !embedded.has(bytesToHex(cert)))) {
-        errors.push(
-            "The TSA sent other certificates with the final timestamp than those the LTV data was collected for"
-        );
-    }
-    return {
-        signed: final,
-        ltvData,
-        ...(errors.length > 0 && { ltvErrors: errors }),
-    };
+        const { signed, ltvData, errors } = result;
+        await assertTimestampReadable(signed.pdf, signed.token, captured.ignoreEncryption);
+        return {
+            pdf: signed.pdf,
+            timestamp: signed.timestamp,
+            ...(ltvData && { ltvData }),
+            ...(errors.length > 0 && { ltvErrors: errors }),
+            ...(failures.length > 0 && { tsaErrors: failures }),
+        };
+    });
 }
 
 /**
@@ -359,6 +489,9 @@ async function signCaptured(
  *
  * With LTV enabled, each later timestamp covers the LTV data of the earlier
  * ones. Only the last TSA gets two requests; see {@link timestampPdf}.
+ *
+ * A TSA that fails is left out and reported in `tsaErrors`. The call rejects
+ * only if no TSA returned a timestamp.
  *
  * @example
  * ```typescript
@@ -373,69 +506,81 @@ async function signCaptured(
  * ```
  */
 export async function timestampPdfMultiple(
-    options: { pdf: Uint8Array; tsaList: TSAConfig[] } & Omit<TimestampOptions, "pdf" | "tsa">
+    options: { pdf: Uint8Array; tsaList: TSAConfig[] } & Omit<
+        TimestampOptions,
+        "pdf" | "tsa" | "fallbackTsas"
+    >
 ): Promise<{
     pdf: Uint8Array;
     timestamps: TimestampInfo[];
     ltvData?: TimestampResult["ltvData"][];
     /** LTV diagnostics of all TSAs in order; absent when there are none. */
     ltvErrors?: string[];
+    /** The TSAs that failed, in order; absent when there are none. */
+    tsaErrors?: TSAFailure[];
 }> {
-    const { pdf, tsaList: callerTsaList, revocationData, ...otherOptions } = options;
-    // Copied for the whole run, like captureOptions does for one timestamp.
-    const tsaList = callerTsaList.map(copyTsa);
-    const rest = markOwnCall({
-        ...otherOptions,
-        maxSize: undefined,
-        ...(otherOptions.enableLTV !== false &&
-            revocationData && { revocationData: copyRevocationData(revocationData) }),
-    });
-
-    if (tsaList.length === 0) {
+    const { tsaList, ...otherOptions } = options;
+    const [tsa, ...fallbackTsas] = tsaList;
+    if (tsa === undefined) {
         throw new TimestampError(
             TimestampErrorCode.INVALID_ARGUMENT,
             "At least one TSA must be specified"
         );
     }
-    // Checked once, here: later TSAs sign a PDF that this library has grown.
-    assertPdfWithinSize(pdf, otherOptions.maxSize);
+    const captured = captureOptions({ ...otherOptions, tsa, fallbackTsas });
+    const tsas = [captured.tsa, ...captured.fallbackTsas];
+    const { ignoreEncryption } = captured;
 
-    let currentPdf = pdf;
-    const timestamps: TimestampInfo[] = [];
-    const ltvDataList: TimestampResult["ltvData"][] = [];
-    const ltvErrors: string[] = [];
-    const collectsLTV = rest.enableLTV !== false && !revocationData;
-
-    for (const [index, tsa] of tsaList.entries()) {
-        const options = { ...rest, pdf: currentPdf, tsa };
-        let result: TimestampResult;
-        if (collectsLTV && index < tsaList.length - 1) {
-            // The next timestamp covers this DSS, so one request is enough.
-            const signed = await appendTimestamp(captureOptions(options));
-            const { ltvData, errors } = await collectLTVData(signed.token);
-            const { ignoreEncryption } = rest;
-            result = {
-                pdf: await addDSS(signed.pdf, ltvData, { ignoreEncryption }),
-                timestamp: signed.timestamp,
-                ltvData,
-                ltvErrors: errors,
-            };
-        } else {
-            result = await timestampPdf(options);
+    return withinLimits(captured, async (signal) => {
+        // Without the PDFs: each of them is as large as the document.
+        const finished: (Omit<Signing, "signed"> & { timestamp: TimestampInfo })[] = [];
+        const finish = ({ signed, ltvData, errors }: Signing): SignedRevision => {
+            finished.push({ timestamp: signed.timestamp, ltvData, errors });
+            return signed;
+        };
+        let last: SignedRevision | undefined;
+        const failures: TSAFailure[] = [];
+        // The newest timestamp, as long as its LTV data is not below another one.
+        let open: OpenSigning | undefined;
+        for (const [index, tsa] of tsas.entries()) {
+            // captured.pdf grows with every timestamp.
+            const isLast = index === tsas.length - 1;
+            try {
+                if (!collectsLTV(captured)) {
+                    const signing = await signOnce({ ...captured, tsa, signal });
+                    last = finish(signing);
+                    captured.pdf = last.pdf;
+                    continue;
+                }
+                const next = await startSigning({ ...captured, tsa, signal }, !isLast);
+                if (open) finish(open);
+                open = next;
+                if (isLast) continue;
+                // The next timestamp covers this DSS, so one request is enough.
+                captured.pdf = await appendLTVData(open);
+            } catch (error) {
+                if (!isTsaFailure(error)) throw error;
+                failures.push(failureOf(tsa, error));
+            }
+        }
+        if (open) {
+            // Only needed for another TSA.
+            captured.pdf = open.options.pdf;
+            const signing = await finishSigning(open, isTsaFailure);
+            last = finish(signing);
+            if (signing.failure) failures.push(failureOf(open.options.tsa, signing.failure));
         }
 
-        currentPdf = result.pdf;
-        timestamps.push(result.timestamp);
-        if (result.ltvData) {
-            ltvDataList.push(result.ltvData);
-        }
-        ltvErrors.push(...(result.ltvErrors ?? []));
-    }
-
-    return {
-        pdf: currentPdf,
-        timestamps,
-        ltvData: ltvDataList.length > 0 ? ltvDataList : undefined,
-        ...(ltvErrors.length > 0 && { ltvErrors }),
-    };
+        if (last === undefined) throw noTimestamp(failures);
+        await assertTimestampReadable(last.pdf, last.token, ignoreEncryption);
+        const ltvData = finished.flatMap((signing) => signing.ltvData ?? []);
+        const ltvErrors = finished.flatMap(({ errors }) => errors);
+        return {
+            pdf: last.pdf,
+            timestamps: finished.map(({ timestamp }) => timestamp),
+            ltvData: ltvData.length > 0 ? ltvData : undefined,
+            ...(ltvErrors.length > 0 && { ltvErrors }),
+            ...(failures.length > 0 && { tsaErrors: failures }),
+        };
+    });
 }

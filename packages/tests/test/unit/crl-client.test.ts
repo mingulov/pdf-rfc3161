@@ -122,13 +122,6 @@ describe("CRL Client", () => {
             expect(result).toEqual(mockCrl);
         });
 
-        it("should NOT warn if no delta found (default)", async () => {
-            const mockCrl = new Uint8Array([0x30, 0x00]);
-            fetchMock.mockResolvedValueOnce(okResponse(mockCrl));
-            await fetchCRL("http://example.com/crl", { fetchDeltaIfAvailable: true });
-            expect(warnSpy).not.toHaveBeenCalled();
-        });
-
         it("should fail fast with TimestampError on 404 without retrying", async () => {
             fetchMock.mockResolvedValue(
                 new Response("missing", { status: 404, statusText: "Not Found" })

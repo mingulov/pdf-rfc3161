@@ -23,10 +23,13 @@ const INITIAL_BACKOFF_MS = 500;
 export class DefaultFetcher implements RevocationDataFetcher {
     private readonly timeout: number | undefined;
     private readonly maxRetries: number | undefined;
+    private readonly ownFetch: typeof fetch | undefined;
 
-    constructor(options: { timeout?: number; maxRetries?: number } = {}) {
+    /** @param options `fetch` replaces the global one, for example to use a proxy */
+    constructor(options: { timeout?: number; maxRetries?: number; fetch?: typeof fetch } = {}) {
         this.timeout = options.timeout;
         this.maxRetries = options.maxRetries;
+        this.ownFetch = options.fetch;
     }
 
     async fetchOCSP(
@@ -78,7 +81,7 @@ export class DefaultFetcher implements RevocationDataFetcher {
         options: { signal?: AbortSignal; budget?: OperationBudget }
     ): Promise<Uint8Array> {
         if (this.timeout === undefined && this.maxRetries === undefined) {
-            return fetchOCSPResponse(url, request, options);
+            return fetchOCSPResponse(url, request, { ...options, fetch: this.ownFetch });
         }
         return fetchBytesWithRetry({
             url,
@@ -94,6 +97,7 @@ export class DefaultFetcher implements RevocationDataFetcher {
             serviceLabel: "OCSP responder",
             circuitBreakers: getOCSPCircuitBreakers(),
             signal: options.signal,
+            fetch: this.ownFetch,
             budget: options.budget,
         });
     }
@@ -130,7 +134,7 @@ export class DefaultFetcher implements RevocationDataFetcher {
         options: { signal?: AbortSignal; budget?: OperationBudget }
     ): Promise<Uint8Array> {
         if (this.timeout === undefined && this.maxRetries === undefined) {
-            return fetchCRL(url, options);
+            return fetchCRL(url, { ...options, fetch: this.ownFetch });
         }
         return fetchBytesWithRetry({
             url,
@@ -144,6 +148,7 @@ export class DefaultFetcher implements RevocationDataFetcher {
             serviceLabel: "CRL server",
             circuitBreakers: getCRLCircuitBreakers(),
             signal: options.signal,
+            fetch: this.ownFetch,
             budget: options.budget,
         });
     }

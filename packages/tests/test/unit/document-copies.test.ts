@@ -5,6 +5,7 @@ import { PDFDocument, PDFRawStream } from "pdf-lib-incremental-save";
 import {
     extractTimestamps,
     timestampPdf,
+    timestampPdfMultiple,
     TimestampSession,
     verifyPdfTimestamps,
 } from "pdf-rfc3161";
@@ -84,6 +85,18 @@ describe("work on the whole document", () => {
         await timestampPdf({ pdf, tsa: TSA, enableLTV });
 
         expect(copies).toEqual(expected);
+    });
+
+    it("keeps few copies while it waits for several TSAs", async () => {
+        const before = await liveBufferBytes();
+        const copies: number[] = [];
+        mockTsa(async () => {
+            copies.push(Math.round(((await liveBufferBytes()) - before) / pdf.length));
+        });
+
+        await timestampPdfMultiple({ pdf, tsaList: [TSA, TSA, TSA] });
+
+        expect(copies).toEqual([2, 2, 2, 3]);
     });
 
     it("does not copy stream contents when it loads a document", async () => {

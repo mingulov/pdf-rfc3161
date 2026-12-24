@@ -3,63 +3,45 @@ import {
     DEFAULT_TSA_CONFIG,
     DEFAULT_TSA_MAX_RESPONSE_BYTES,
 } from "../constants.js";
-import { type TSAConfig } from "../types.js";
+import { type NetworkOptions, type TSAConfig } from "../types.js";
 import { getLogger } from "../utils/logger.js";
-import { formatDiagnosticUrl, sanitizeTransportMessage } from "../utils/url.js";
+import { assertTsaUrl, formatDiagnosticUrl, sanitizeTransportMessage } from "../utils/url.js";
 import { fetchBytesWithRetry } from "../utils/fetch-with-retry.js";
 
-/**
- * Sends a timestamp request to a TSA server and returns the response.
- *
- * This function uses the Fetch API which is available in:
- * - Modern browsers
- * - Node.js 22.18.0+
- * - Cloudflare Workers
- * - Deno
- * - Vercel Edge Runtime
- *
- * @param request - The DER-encoded TimeStampReq
- * @param config - TSA configuration
- * @returns The DER-encoded TimeStampResp
- * @throws TimestampError on network or protocol errors
- */
 /**
  * Loopback check for the plain-HTTP warning only: loopback traffic never
  * leaves the host, so there is nothing network-visible to warn about.
  * `*.localhost` resolves to loopback (RFC 6761, secure-context
  * treatment); private-network addresses (RFC 1918 etc.) still warn.
- * Unparseable input is not loopback.
  */
 function isLoopbackHttpTarget(urlString: string): boolean {
-    let hostname: string;
-    try {
-        hostname = new URL(urlString).hostname.toLowerCase();
-    } catch {
-        return false;
-    }
+    let hostname = new URL(urlString).hostname.toLowerCase();
     if (hostname.endsWith(".")) hostname = hostname.slice(0, -1);
     if (hostname === "localhost" || hostname.endsWith(".localhost")) return true;
     if (hostname === "::1" || hostname === "[::1]") return true;
     return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
 }
 
-function isPlainHttp(urlString: string): boolean {
-    try {
-        return new URL(urlString).protocol === "http:";
-    } catch {
-        return true;
-    }
-}
-
+/**
+ * Sends a timestamp request to a TSA and returns its response.
+ *
+ * @param request - The DER-encoded TimeStampReq
+ * @param config - TSA configuration
+ * @param options - Signal to cancel the request, and a replacement for `fetch`
+ * @returns The DER-encoded TimeStampResp
+ * @throws TimestampError on network or protocol errors, or if the address cannot work
+ */
 export async function sendTimestampRequest(
     request: Uint8Array,
-    config: TSAConfig
+    config: TSAConfig,
+    options: Pick<NetworkOptions, "signal" | "fetch"> = {}
 ): Promise<Uint8Array> {
+    assertTsaUrl(config);
     // Plain-HTTP requests are readable on the network; warn once per
     // operation (retries do not re-warn), except for loopback targets.
     // This says nothing about token authentication, which verification
     // handles independently.
-    if (isPlainHttp(config.url) && !isLoopbackHttpTarget(config.url)) {
+    if (new URL(config.url).protocol === "http:" && !isLoopbackHttpTarget(config.url)) {
         getLogger().warn(`TSA request uses plain HTTP: ${formatDiagnosticUrl(config.url)}`);
     }
     return fetchBytesWithRetry({
@@ -70,6 +52,8 @@ export async function sendTimestampRequest(
             ...config.headers,
         },
         allowPrivateUrls: config.allowPrivateUrls,
+        signal: options.signal,
+        fetch: options.fetch,
         // Copy into a fresh ArrayBuffer (not SharedArrayBuffer).
         body: new Uint8Array(request).buffer,
         config: {

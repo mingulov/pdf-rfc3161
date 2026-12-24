@@ -1,5 +1,5 @@
 import { CircuitBreakerMap, CircuitState } from "../utils/circuit-breaker.js";
-import { fetchBytesWithRetry, type FetchWithRetryOptions } from "../utils/fetch-with-retry.js";
+import { fetchBytesWithRetry, type RequestLimits } from "../utils/fetch-with-retry.js";
 import { DEFAULT_OCSP_CONFIG } from "../constants.js";
 
 /**
@@ -16,13 +16,13 @@ const ocspCircuitBreakers = new CircuitBreakerMap({
  *
  * @param url - The OCSP Responder URL
  * @param request - The DER-encoded OCSP Request
- * @param options - Optional caller signal and aggregate budget
+ * @param options - Optional signal, own `fetch` and aggregate budget
  * @returns The DER-encoded OCSP Response
  */
 export async function fetchOCSPResponse(
     url: string,
     request: Uint8Array,
-    options?: Pick<FetchWithRetryOptions, "signal" | "budget">
+    options?: RequestLimits
 ): Promise<Uint8Array> {
     return fetchBytesWithRetry({
         url,
@@ -33,6 +33,7 @@ export async function fetchOCSPResponse(
         circuitBreakers: ocspCircuitBreakers,
         serviceLabel: "OCSP responder",
         signal: options?.signal,
+        fetch: options?.fetch,
         budget: options?.budget,
     });
 }

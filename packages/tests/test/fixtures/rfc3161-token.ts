@@ -3,6 +3,7 @@ import * as pkijs from "pkijs";
 import { HASH_ALGORITHM_TO_OID, OID_TO_HASH_ALGORITHM } from "../../../core/src/constants.js";
 import type { HashAlgorithm } from "../../../core/src/types.js";
 import { cryptoEngine, generateRSAKeyPair, importKeyForCertificate } from "../utils/crypto.js";
+import { crlDistributionPointsExtension } from "./signed-revocation-material.js";
 
 const ID_SIGNED_DATA = "1.2.840.113549.1.7.2";
 const ID_DATA = "1.2.840.113549.1.7.1";
@@ -107,6 +108,8 @@ export interface RFC3161TokenFixtureOptions {
     genTime?: string;
     /** Issue the signer from a test root, returned as `rootCertificate`, instead of self-signing it. */
     issuedByRoot?: boolean;
+    /** Where the signer certificate says that its CRL can be downloaded. */
+    crlUrl?: string;
 }
 
 export interface RFC3161TokenFixture {
@@ -426,7 +429,8 @@ async function createCertificate(
     validity: CertificateValidity = "valid",
     validityDates?: { notBefore: string; notAfter: string },
     generalizedTime = false,
-    issuer?: { certificate: pkijs.Certificate; keys: CryptoKeyPair }
+    issuer?: { certificate: pkijs.Certificate; keys: CryptoKeyPair },
+    crlUrl?: string
 ): Promise<pkijs.Certificate> {
     const certificate = new pkijs.Certificate();
     certificate.version = 2;
@@ -457,7 +461,11 @@ async function createCertificate(
         certificate.notAfter.type = pkijs.TimeType.GeneralizedTime;
     }
     certificate.subjectPublicKeyInfo = await importKeyForCertificate(keys.publicKey);
-    certificate.extensions = [makeSkiExtension(ski), ...makeEkuExtension(eku)];
+    certificate.extensions = [
+        makeSkiExtension(ski),
+        ...makeEkuExtension(eku),
+        ...(crlUrl === undefined ? [] : [crlDistributionPointsExtension([crlUrl])]),
+    ];
     await certificate.sign((issuer?.keys ?? keys).privateKey, "SHA-256", cryptoEngine);
     return certificate;
 }
@@ -985,7 +993,8 @@ async function createToken(
         options.certificateValidity ?? "valid",
         options.signerValidityDates,
         options.signerValidityGeneralizedTime ?? false,
-        root && { certificate: root, keys: suite.decoy }
+        root && { certificate: root, keys: suite.decoy },
+        options.crlUrl
     );
     if (options.corruptSignerValidity === true) {
         signerCertificate = corruptCertificateValidity(signerCertificate);
