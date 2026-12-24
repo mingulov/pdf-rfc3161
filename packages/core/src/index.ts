@@ -21,7 +21,7 @@ import {
     type ExtractInputOptions,
 } from "./pdf/extract.js";
 
-import { type LTVData, type LTVSettings } from "./pdf/ltv.js";
+import { type CompletedLTVData, type LTVData, type LTVSettings } from "./pdf/ltv.js";
 
 import { archiveTimestamp, timestampPdfLTA, type ArchiveTimestampOptions } from "./pdf/archive.js";
 
@@ -117,7 +117,14 @@ export type { DSSInfo } from "./pdf/dss-info.js";
 export type { PdfTimestampInspection, UnreadableTimestamp } from "./pdf/extract.js";
 export { getDefaultTrustStore } from "./pki/default-trust-store.js";
 
-export type { LTVData, ArchiveTimestampOptions, TrustStore, LTVSettings, ExtractOptions };
+export type {
+    LTVData,
+    ArchiveTimestampOptions,
+    TrustStore,
+    LTVSettings,
+    CompletedLTVData,
+    ExtractOptions,
+};
 
 // Re-export constants
 export { DEFAULT_TSA_CONFIG, MAX_PDF_SIZE, DEFAULT_SIGNATURE_SIZE, LTV_SIGNATURE_SIZE };

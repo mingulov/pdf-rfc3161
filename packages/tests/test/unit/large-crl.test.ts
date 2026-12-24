@@ -92,7 +92,7 @@ describe("CRLs with many entries", () => {
     function withEntry(index: number, entry: Uint8Array): Uint8Array {
         const [tbs, ...rest] = (asn1js.fromBER(crlOfThree.slice().buffer).result as asn1js.Sequence)
             .valueBlock.value;
-        const fields = (tbs as asn1js.Sequence).valueBlock.value.map(
+        const fields: Uint8Array[] = (tbs as asn1js.Sequence).valueBlock.value.map(
             (field) => new Uint8Array(field.toBER(false))
         );
         const entries = ((tbs as asn1js.Sequence).valueBlock.value[5] as asn1js.Sequence).valueBlock

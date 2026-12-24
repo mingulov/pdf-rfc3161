@@ -20,6 +20,24 @@ For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
   was signed as if it were complete, often without its last pages.
 - The signed PDF is read back before it is returned. If its new timestamp cannot
   be found, signing fails instead of reporting success.
+- **Breaking:** `TimestampSession` no longer writes LTV data behind the timestamp by
+  default, because Acrobat then shows the timestamp as invalid. Use the new
+  `addLTVData` instead, or `enableLTV: true` for the old behavior.
+- Verification with a trust store checks an older timestamp at the time of the next
+  newer valid one. A PDF that was renewed in time stays valid after its older
+  certificates have expired. The new `chainValidationTime: "current"` restores the
+  old rule.
+- `ltvErrors` names only real gaps in the LTV data and revoked certificates. A failed
+  download with a working alternative goes to the log. Gaps that used to be silent
+  are reported: a missing issuer, or a certificate without revocation addresses.
+- `ValidationSession` accepts OCSP answers without a nonce until their `nextUpdate`,
+  as most public CAs send them. The new `requireOCSPNonce` restores the old rule.
+
+### Added
+
+- `TimestampSession.addLTVData` writes the LTV data before the timestamp.
+- OCSP and CRL requests for all certificates run at the same time.
+- Issuer certificates can be downloaded as PEM or PKCS #7 (`.p7c`) files.
 
 ### Fixed
 
@@ -27,6 +45,17 @@ For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
   could find only the newest one, for example in PDFs with text before the header.
 - `archiveTimestamp` copies its input at the start. A buffer that the caller
   changed during the call could damage the older timestamps in the result.
+- Large CRLs no longer lose their LTV data. Lists with more than about 2,000 revoked
+  certificates could not be read; 100,000 entries now take 0.1 seconds.
+  `ValidationSession` had a limit of 2,000 entries, which is gone.
+- `ValidationSession` accepts CRLs that name their own address, and those that are
+  only for CA certificates or only for others.
+- Certificates of the TSA are no longer matched by their name alone. A CA with the same
+  name but another key kept the right issuer from being downloaded. Names that differ
+  only in their text encoding now count as equal.
+- A PDF with unusual LTV data from another program can be signed. A list that is null
+  or missing, or a certificate listed only for one signature, stopped it with
+  `PDF_ERROR` after the first TSA request.
 - The date `m` of a timestamp is read in all forms that the PDF standard allows,
   for example without seconds or with a time zone like `+02` or `+02'00`.
 - The CLI did nothing, without a message, when the environment contained

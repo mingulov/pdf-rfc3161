@@ -3,7 +3,6 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vite
 import * as asn1js from "asn1js";
 import * as pkijs from "pkijs";
 import { ValidationSession } from "../../../core/src/pki/validation-session.js";
-import * as validationSessionModule from "../../../core/src/pki/validation-session.js";
 import { DefaultFetcher } from "../../../core/src/pki/fetchers/default-fetcher.js";
 import { MockFetcher } from "../../../core/src/pki/fetchers/mock-fetcher.js";
 import { InMemoryValidationCache } from "../../../core/src/pki/fetchers/memory-cache.js";

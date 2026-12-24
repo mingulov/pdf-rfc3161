@@ -464,7 +464,10 @@ async function createCertificate(
 
 async function createRootCertificate(keys: CryptoKeyPair): Promise<pkijs.Certificate> {
     const ski = Uint8Array.of(0x52, 0x4f, 0x4f, 0x54);
-    const root = await createCertificate(keys, "RFC3161 Fixture Root", 1, ski, "missing");
+    const root = await createCertificate(keys, "RFC3161 Fixture Root", 1, ski, "missing", "valid", {
+        notBefore: "2025-01-01T00:00:00Z",
+        notAfter: "2049-01-01T00:00:00Z",
+    });
     root.extensions?.push(
         new pkijs.Extension({
             extnID: "2.5.29.19", // basicConstraints

@@ -5,7 +5,13 @@ import { toArrayBuffer } from "./utils.js";
 import { ensureWebCrypto } from "./utils/web-crypto.js";
 import { embedTimestampToken } from "./pdf/embed.js";
 import { assertTimestampReadable } from "./pdf/extract.js";
-import { extractLTVData, addDSS, completeLTVData } from "./pdf/ltv.js";
+import {
+    extractLTVData,
+    addDSS,
+    completeLTVData,
+    type CompletedLTVData,
+    type LTVSettings,
+} from "./pdf/ltv.js";
 import { validateTimestampToken, type HashedRequestContext } from "./tsa/token-validation.js";
 import {
     type HashAlgorithm,
@@ -23,6 +29,7 @@ import {
     assertValidSignatureSize,
     assertPdfWithinSize,
     isOwnCall,
+    markOwnCall,
     pdfSizeCeiling,
 } from "./constants.js";
 
@@ -40,7 +47,12 @@ export interface TimestampSessionOptions {
      * with `PDF_ERROR` in the constructor, before any preparation.
      */
     maxSize?: number;
-    /** Whether to prepare for Long-Term Validation (default: true) */
+    /**
+     * `true` appends LTV data after the timestamp. Adobe Acrobat then shows the
+     * timestamp as invalid until another one covers the data, so use
+     * {@link TimestampSession.addLTVData} instead. `false` reserves less space
+     * for the token. By default nothing is appended.
+     */
     enableLTV?: boolean;
     /**
      * Whether to ignore PDF encryption when loading the document.
@@ -52,42 +64,26 @@ export interface TimestampSessionOptions {
 }
 
 /**
- * TimestampSession vs timestampPdf -- which to use:
- *
- *   - `timestampPdf({ pdf, tsa })` is the one-call API. It does
- *     prepare -> TSQ -> send -> embed for you, and writes LTV data
- *     before the timestamp.
- *     Use this for almost everything. Internally, it constructs a
- *     TimestampSession and drives it.
- *
- *   - `TimestampSession` is the step-by-step API for callers who
- *     must split the TSA round-trip out of the library -- e.g. send
- *     the TSQ from a different process, batch through a custom queue,
- *     or test individual stages. The flow is:
- *         const session = new TimestampSession(pdf, options);
- *         const tsq = await session.createTimestampRequest();
- *         // ...send tsq to TSA somehow, get tsr bytes back...
- *         const out = await session.embedTimestampToken(tsr);
- *
- * Both apply the same security checks (nonce, digest, eContentType,
- * etc.) -- the session is not a "less safe" mode. The flag that
- * differs in behaviour is LTV: `timestampPdf` extracts and returns
- * the LTV bundle to the caller; the session embeds LTV in the PDF
- * but does not return the bundle separately. The session handles one
- * response, so its LTV data follows the timestamp. Adobe Acrobat reports
- * such a timestamp as invalid until a second session with
- * `enableLTV: false` timestamps the result.
- */
-/**
- * Simplified API for handling multi-step (async/manual) timestamping workflows.
- * Useful when the timestamp request (TSQ) needs to be sent externally or out-of-band.
+ * Step-by-step API for callers who send the request to the TSA themselves, for
+ * example from another process or through a queue. For everything else use
+ * `timestampPdf`, which does all steps in one call. Both check the response of
+ * the TSA in the same way.
  *
  * @example
  * ```typescript
  * const session = new TimestampSession(pdfBytes, { hashAlgorithm: "SHA-256" });
- * const tsq = await session.createTimestampRequest();
- * // ... send `tsq` to your TSA out-of-band; receive `tsr` bytes ...
- * const result = await session.embedTimestampToken(tsr);
+ * const response = await send(await session.createTimestampRequest());
+ * const result = await session.embedTimestampToken(response);
+ * ```
+ *
+ * @example
+ * With LTV data, which has to be in the PDF before the timestamp. Its
+ * certificates are known only from a response, so this takes two requests:
+ * ```typescript
+ * const session = new TimestampSession(pdfBytes);
+ * await session.addLTVData(await send(await session.createTimestampRequest()));
+ * const response = await send(await session.createTimestampRequest());
+ * const result = await session.embedTimestampToken(response);
  * ```
  */
 export class TimestampSession {
@@ -99,6 +95,8 @@ export class TimestampSession {
     /** Exact request binding captured for the mandatory pre-embed validator. */
     private currentRequestContext: HashedRequestContext | null = null;
     private ltvErrors: string[] = [];
+    /** The PDF contains LTV data from this session, and may be larger than the input. */
+    private hasLTVData = false;
 
     // Store mutable prepare options directly to allow updates
     private currentPrepareOptions: PrepareOptions;
@@ -129,12 +127,12 @@ export class TimestampSession {
         ) {
             return this.currentPrepareOptions.signatureSize;
         }
-        // Logic interpretation: signatureSize: 0 means default/auto
-        // If LTV is enabled, we need a larger default (usually 16KB)
+        // 0 means automatic. The larger size also has room for tokens that
+        // contain a whole certificate chain.
         return this.options.enableLTV !== false ? LTV_SIGNATURE_SIZE : DEFAULT_SIGNATURE_SIZE;
     }
 
-    /** Copy of the latest admitted embed's diagnostics; reset on admission and dispose. */
+    /** Copy of the messages from the latest collection of LTV data; reset on dispose. */
     getLTVErrors(): readonly string[] {
         return [...this.ltvErrors];
     }
@@ -162,7 +160,7 @@ export class TimestampSession {
      * Call this method when you're done with the session to free memory.
      *
      * After calling dispose(), the session cannot be used for further operations.
-     * Any subsequent calls to createTimestampRequest() or embedTimestampToken()
+     * Any subsequent calls of its asynchronous methods
      * reject with `STATE_ERROR`, as do pending operations when they resume.
      * Repeated disposal is safe; signatureSize remains readable.
      */
@@ -188,12 +186,6 @@ export class TimestampSession {
     }
 
     /**
-     * Calculate the optimal signature size based on an existing token.
-     * Includes a safety margin for LTV data and padding.
-     * @param token The DER-encoded timestamp token
-     * @returns Recommended signature size
-     */
-    /**
      * Calculates an optimized signature size for a given token length.
      * Original precise formula with alignment, capped at
      * `MAX_SIGNATURE_SIZE` so automatic growth never issues an over-cap
@@ -209,7 +201,7 @@ export class TimestampSession {
     }
 
     /**
-     * Step 1: Prepare the PDF and generate the Timestamp Request (TSQ).
+     * Prepares the PDF and generates the Timestamp Request (TSQ).
      * Uses the configuration provided in constructor or updated via setters.
      * Overlapping request/embed calls reject with `STATE_ERROR`.
      * @param reqOptions Optional overrides for specific request parameters
@@ -232,17 +224,22 @@ export class TimestampSession {
             }
             // Validate raw setter values before the sizing getter remaps them.
             assertValidSignatureSize(this.currentPrepareOptions.signatureSize);
-            assertPdfWithinSize(
-                this.pdfBytes,
-                this.options.maxSize,
-                pdfSizeCeiling(this.currentPrepareOptions)
-            );
+            const prepareOptions = {
+                ...this.currentPrepareOptions,
+                signatureSize: this.signatureSize,
+            };
+            if (this.hasLTVData) {
+                // The limit is for the input, which was checked before it grew.
+                markOwnCall(prepareOptions);
+            } else {
+                assertPdfWithinSize(
+                    this.pdfBytes,
+                    this.options.maxSize,
+                    pdfSizeCeiling(prepareOptions)
+                );
+            }
             const prepared =
-                this.prepared ??
-                (await preparePdfForTimestamp(this.pdfBytes, {
-                    ...this.currentPrepareOptions,
-                    signatureSize: this.signatureSize,
-                }));
+                this.prepared ?? (await preparePdfForTimestamp(this.pdfBytes, prepareOptions));
             this.assertOperation(operation);
             const { hashAlgorithm } = requestOptions;
             await ensureWebCrypto();
@@ -274,9 +271,83 @@ export class TimestampSession {
         }
     }
 
+    /** Checks the response against the last request, before anything uses it. */
+    private async readResponse(
+        responseOrToken: Uint8Array,
+        signerCertificates: Uint8Array[] | undefined,
+        operation: object
+    ): Promise<{ prepared: PreparedPDF; token: Uint8Array }> {
+        const { prepared, currentRequestContext: context } = this;
+        if (!prepared || !context) {
+            throw new TimestampError(
+                TimestampErrorCode.STATE_ERROR,
+                "Session not ready: call createTimestampRequest first"
+            );
+        }
+        const { token } = await validateTimestampToken(responseOrToken, context, {
+            signerCertificates,
+        });
+        this.assertOperation(operation);
+        return { prepared, token };
+    }
+
     /**
-     * Step 2: Embed the Timestamp Response (TSR) into the prepared PDF.
-     * Automatically handles LTV if enabled in constructor.
+     * Adds Long-Term Validation data to the PDF: the certificates of the TSA and
+     * their revocation data, as far as they can be downloaded. The document
+     * changes, so call `createTimestampRequest` again afterwards, and embed the
+     * response to that request.
+     * @param responseOrToken The response of the TSA to the last request. Only its certificates are used
+     * @param options Signer certificates for a certReq=false response, and settings for the downloads
+     * @returns The data in the PDF, and a message for each gap in it
+     */
+    async addLTVData(
+        responseOrToken: Uint8Array,
+        options: TimestampResponseValidationOptions & LTVSettings = {}
+    ): Promise<CompletedLTVData> {
+        this.assertOperation(null);
+        const operation = (this.operation = {});
+        try {
+            const { signerCertificates: callerCertificates, ...settings } = options;
+            const signerCertificates = callerCertificates?.map((bytes) => bytes.slice());
+            const { ignoreEncryption } = this.currentPrepareOptions;
+            const { token } = await this.readResponse(
+                responseOrToken,
+                signerCertificates,
+                operation
+            );
+
+            const found = extractLTVData(token);
+            const completed = await completeLTVData(
+                {
+                    ...found,
+                    certificates:
+                        found.certificates.length > 0
+                            ? found.certificates
+                            : (signerCertificates ?? []),
+                },
+                settings
+            );
+            this.assertOperation(operation);
+            const pdf = await addDSS(this.pdfBytes, completed.data, { ignoreEncryption });
+            this.assertOperation(operation);
+
+            this.pdfBytes = pdf;
+            this.hasLTVData = true;
+            this.ltvErrors = [...completed.errors];
+            // The last request was for the document without the data.
+            this.prepared = null;
+            this.currentRequestContext = null;
+            return completed;
+        } catch (error) {
+            this.assertOperation(operation);
+            throw error;
+        } finally {
+            if (this.operation === operation) this.operation = null;
+        }
+    }
+
+    /**
+     * Embeds the response of the TSA into the prepared PDF.
      * @param responseOrToken The DER-encoded Timestamp Response or raw ContentInfo token
      * @param validationOptions External signer candidates for a certReq=false manual response
      * @returns The final timestamped PDF bytes
@@ -288,28 +359,18 @@ export class TimestampSession {
         this.assertOperation(null);
         const operation = (this.operation = {});
         try {
-            // Only an admitted embed attempt owns/reset these diagnostics.
-            this.ltvErrors = [];
-            const prepared = this.prepared;
-            const context = this.currentRequestContext;
-            const shouldEnableLTV = this.options.enableLTV !== false;
-            const ignoreEncryption = this.currentPrepareOptions.ignoreEncryption;
+            const appendsLTV = this.options.enableLTV === true && !this.hasLTVData;
+            if (appendsLTV) this.ltvErrors = [];
+            const { ignoreEncryption } = this.currentPrepareOptions;
             const readsBack = !isOwnCall(this.currentPrepareOptions);
-            const validation = {
-                signerCertificates: validationOptions.signerCertificates?.slice(),
-            };
-            if (!prepared || !context) {
-                throw new TimestampError(
-                    TimestampErrorCode.STATE_ERROR,
-                    "Session not ready: call createTimestampRequest first"
-                );
-            }
 
-            // Mandatory validation remains the immediate gate before embedding.
-            const { token } = await validateTimestampToken(responseOrToken, context, validation);
-            this.assertOperation(operation);
+            const { prepared, token } = await this.readResponse(
+                responseOrToken,
+                validationOptions.signerCertificates?.slice(),
+                operation
+            );
             let finalPdf = embedTimestampToken(prepared, token);
-            if (shouldEnableLTV) {
+            if (appendsLTV) {
                 const completed = await completeLTVData(extractLTVData(token));
                 this.assertOperation(operation);
                 this.ltvErrors = completed.errors;

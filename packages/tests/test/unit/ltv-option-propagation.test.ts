@@ -136,6 +136,7 @@ describe("diagnostic Encrypt-flagged PDFs through signing and DSS loads", () => 
 
     it("honors top-level true over nested false during LTV embedding", async () => {
         const pdf = await signSession(await makeEncryptFlaggedInput(), {
+            enableLTV: true,
             ignoreEncryption: true,
             prepareOptions: { ignoreEncryption: false },
         });

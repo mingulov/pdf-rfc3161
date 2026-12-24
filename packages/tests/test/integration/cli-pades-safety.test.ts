@@ -126,6 +126,10 @@ describe("CLI PAdES safety", { concurrent: false }, () => {
         const { response, rootCertificate } = await createRFC3161TokenFixtureFromRequest(request, {
             form: "response",
             issuedByRoot: true,
+            signerValidityDates: {
+                notBefore: "2025-01-01T00:00:00Z",
+                notAfter: "2049-01-01T00:00:00Z",
+            },
         });
         if (rootCertificate === undefined) throw new Error("Fixture has no root certificate");
         writeFileSync(rootCertificatePath, toPem(rootCertificate));

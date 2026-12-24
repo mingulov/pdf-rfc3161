@@ -242,8 +242,8 @@ describe("validation store updates", () => {
 
         /** The bytes behind every entry of a list; `undefined` for a dead entry. */
         const contents = (list: PDFArray | undefined) =>
-            list?.asArray().map((entry) => {
-                const value = entry instanceof PDFRef ? list.context.lookup(entry) : entry;
+            list?.asArray().map((_entry, index) => {
+                const value = list.lookup(index);
                 return value instanceof PDFRawStream ? value.getContents() : undefined;
             });
 
