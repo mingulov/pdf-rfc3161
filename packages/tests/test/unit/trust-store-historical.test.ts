@@ -7,7 +7,7 @@ import {
     extractTimestamps,
     verifyPdfTimestamps,
     verifyTimestamp,
-    verifyTimestampsWithSharedIndex,
+    verifyTimestampList,
     withOwn,
     type ExtractedTimestamp,
 } from "../../../core/src/pdf/extract.js";
@@ -953,10 +953,9 @@ describe("validation-date snapshot (T09b-F1 extract dispatch)", () => {
         const second: ExtractedTimestamp = {
             ...lapsed.extracted,
             fieldName: "SecondValue",
-            contentsObject: { objectNumber: 999001, generationNumber: 0 },
-            byteRange: [0, 7, 11, 13],
+            contentsValueBytes: lapsed.extracted.contentsValueBytes.slice(),
         };
-        const results = await verifyTimestampsWithSharedIndex([lapsed.extracted, second], {
+        const results = await verifyTimestampList([lapsed.extracted, second], {
             trustStore: store,
         });
         expect(verifyChainCalls).toBe(2);
@@ -1082,9 +1081,9 @@ describe("verification-option lookup semantics (T09b-N1)", () => {
         }
     );
 
-    it("verifyTimestampsWithSharedIndex honors an inherited trustStore with an explicit Date", async () => {
+    it("verifyTimestampList honors an inherited trustStore with an explicit Date", async () => {
         const store = new RejectingStore();
-        const results = await verifyTimestampsWithSharedIndex(
+        const results = await verifyTimestampList(
             [lapsed.extracted],
             new InheritedPolicyOptions(explicitDate(), store)
         );
@@ -1343,11 +1342,11 @@ describe("verification-option override semantics (T09b-N2/N3)", () => {
         expect(options.setterCalls).toBe(0);
     });
 
-    it("verifyTimestampsWithSharedIndex: an inherited setter cannot swallow the frozen instant", async () => {
+    it("verifyTimestampList: an inherited setter cannot swallow the frozen instant", async () => {
         const store = new CarryingWindowStore();
         const checkDate = expiredDate();
         const options = new InheritedDateOptions(store, checkDate, lapsed.pdf);
-        const pending = verifyTimestampsWithSharedIndex([lapsed.extracted], options);
+        const pending = verifyTimestampList([lapsed.extracted], options);
         checkDate.setTime(HISTORICAL_DATE.getTime());
         const results = await pending;
         expect(results).toHaveLength(1);
@@ -1383,9 +1382,9 @@ describe("verification-option override semantics (T09b-N2/N3)", () => {
         expect(expired.verified).toBe(false);
     });
 
-    it("verifyTimestampsWithSharedIndex: a getter-only inherited date yields the frozen value", async () => {
+    it("verifyTimestampList: a getter-only inherited date yields the frozen value", async () => {
         const store = new CarryingWindowStore();
-        const results = await verifyTimestampsWithSharedIndex(
+        const results = await verifyTimestampList(
             [lapsed.extracted],
             new GetterOnlyDateOptions(store, windowDate(), lapsed.pdf)
         );
@@ -1477,9 +1476,9 @@ describe("verification-option override semantics (T09b-N2/N3)", () => {
         expect(store.calls).toBe(1);
     });
 
-    it("verifyTimestampsWithSharedIndex honors a WeakMap-backed trustStore getter", async () => {
+    it("verifyTimestampList honors a WeakMap-backed trustStore getter", async () => {
         const store = new RejectingStore();
-        const results = await verifyTimestampsWithSharedIndex(
+        const results = await verifyTimestampList(
             [lapsed.extracted],
             weakMapPolicyOptions(windowDate(), store)
         );
@@ -1535,9 +1534,9 @@ describe("verification-option override semantics (T09b-N2/N3)", () => {
         expect(store.calls).toBe(1);
     });
 
-    it("verifyTimestampsWithSharedIndex honors a proxy-supplied trust policy", async () => {
+    it("verifyTimestampList honors a proxy-supplied trust policy", async () => {
         const store = new RejectingStore();
-        const results = await verifyTimestampsWithSharedIndex(
+        const results = await verifyTimestampList(
             [lapsed.extracted],
             proxyPolicyOptions(windowDate(), store)
         );
@@ -1639,7 +1638,7 @@ describe("verification-option override semantics (T09b-N2/N3)", () => {
     });
 
     it("shared-index verification maps a throwing trustStore getter to verified:false", async () => {
-        const results = await verifyTimestampsWithSharedIndex(
+        const results = await verifyTimestampList(
             [lapsed.extracted],
             throwingPolicyOptions(windowDate(), "boom-shared")
         );

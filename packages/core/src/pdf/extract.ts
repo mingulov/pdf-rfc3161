@@ -46,11 +46,7 @@ import {
     FieldLimitError,
     type ResolvedAcroFormField,
 } from "./field-traversal.js";
-import {
-    PdfSignatureOccurrenceIndex,
-    type PdfContentsBinding,
-    type PdfObjectIdentity,
-} from "./signature-occurrence-index.js";
+import { assertTimestampByteRange, type ByteRange } from "./signed-revision.js";
 
 /**
  * Information about an extracted timestamp signature from a PDF
@@ -83,9 +79,8 @@ export interface ExtractedTimestamp {
     /**
      * Machine-readable verification failure code. Every verification-failure
      * result sets it: `INVALID_ARGUMENT` for unsatisfiable
-     * chain-validation-time requests, `PDF_ERROR` when the shared
-     * signature index cannot be built, `VERIFICATION_FAILED` for every
-     * other token, trust, profile, and document-hash failure. A
+     * chain-validation-time requests, `VERIFICATION_FAILED` for every
+     * token, trust, profile, and document-hash failure. A
      * `TimestampError` escaping verification keeps its own code.
      * See MIGRATION.md for the per-path table.
      */
@@ -100,10 +95,6 @@ export interface ExtractedTimestamp {
     certificates?: pkijs.Certificate[];
     /** Byte range [offset1, length1, offset2, length2] */
     byteRange: [number, number, number, number];
-    /** @internal Raw indirect object that owns the selected /Contents token. */
-    contentsObject?: PdfObjectIdentity;
-    /** @internal Whether the selected signature dictionary is a direct /V value. */
-    contentsDirectValue?: boolean;
     /** Number of CRLs found in the signature */
     crlCount?: number;
     /** Number of OCSP responses found in the signature */
@@ -152,8 +143,6 @@ export interface ArchiveTimestampDiscovery {
     malformedFieldNames: string[];
     unreadable: UnreadableTimestamp[];
     dss: DSSInfo | null;
-    /** @internal Shared bounded scanner retained for archive verification. */
-    occurrenceIndex?: PdfSignatureOccurrenceIndex;
 }
 
 /**
@@ -229,15 +218,12 @@ function fieldNameForDiscovery(field: PDFDict, index: number): string {
         : `Signature${index.toString()}`;
 }
 
-type ByteRange = [number, number, number, number];
-
 interface ParsedTimestampSignatureValue {
     kind: "timestamp";
     info: TimestampInfo;
     token: Uint8Array;
     contentsBytes: Uint8Array;
     byteRange: ByteRange;
-    contentsBinding: PdfContentsBinding | undefined;
     coversWholeDocument: boolean;
     metadata: TimestampSignatureMetadata;
 }
@@ -260,18 +246,13 @@ type CachedTimestampSignatureValue =
     | { error: unknown };
 
 interface TimestampFieldDescriptor {
-    fieldEntry: ResolvedAcroFormField;
     fieldName: string;
-    sigValueRef: PDFRef | PDFDict;
     sigValue: PDFDict;
 }
 
 /**
- * Classifies AcroForm entries before constructing the raw signature scanner.
- *
- * Only a resolved RFC 3161 value needs lexical /Contents ownership binding.
- * This keeps ordinary approval signatures and arbitrary structured values out
- * of the scanner while preserving archive-mode malformed-field reporting.
+ * Finds the fields that hold RFC 3161 timestamps, so that nothing reports an
+ * ordinary approval signature or an unrelated value as a malformed timestamp.
  */
 function collectTimestampFieldDescriptors(
     pdfDoc: PDFDocument,
@@ -337,7 +318,7 @@ function collectTimestampFieldDescriptors(
             }
             if (!valueMarksRfc3161) continue;
 
-            descriptors.push({ fieldEntry, fieldName, sigValueRef, sigValue });
+            descriptors.push({ fieldName, sigValue });
         } catch {
             // Keep public discovery best-effort. A field cannot be identified
             // as an RFC 3161 candidate unless its marker/value checks above
@@ -347,59 +328,6 @@ function collectTimestampFieldDescriptors(
     }
 
     return descriptors;
-}
-
-function assertTimestampByteRangeGeometry(
-    pdfBytes: Uint8Array,
-    byteRange: ByteRange,
-    contents: Uint8Array,
-    contentsBinding: PdfContentsBinding | undefined,
-    occurrenceIndex: PdfSignatureOccurrenceIndex
-): void {
-    const [offset1, length1, offset2, length2] = byteRange;
-    const values = [offset1, length1, offset2, length2];
-    if (!values.every((value) => Number.isSafeInteger(value) && value >= 0)) {
-        throw new Error("RFC 3161 document timestamp /ByteRange must contain non-negative safe integers");
-    }
-    if (offset1 !== 0) {
-        throw new Error("RFC 3161 document timestamp /ByteRange must begin at offset zero");
-    }
-    const firstEnd = offset1 + length1;
-    const secondEnd = offset2 + length2;
-    if (!Number.isSafeInteger(firstEnd) || !Number.isSafeInteger(secondEnd)) {
-        throw new Error("RFC 3161 document timestamp /ByteRange has an unsafe endpoint");
-    }
-    if (firstEnd >= offset2) {
-        throw new Error(
-            "RFC 3161 document timestamp /ByteRange must be ordered, disjoint, and leave a non-empty gap"
-        );
-    }
-    if (firstEnd > pdfBytes.length || secondEnd > pdfBytes.length) {
-        throw new Error("RFC 3161 document timestamp /ByteRange extends beyond the PDF");
-    }
-    if (
-        !occurrenceIndex.hasSelectedContents(
-            contentsBinding,
-            firstEnd,
-            offset2,
-            contents,
-            byteRange,
-            pdfBytes
-        )
-    ) {
-        throw new Error(
-            "RFC 3161 document timestamp /ByteRange gap must exactly exclude its /Contents hex string"
-        );
-    }
-    // A range up to the last byte leaves nothing out, whatever the structure is.
-    if (
-        secondEnd !== pdfBytes.length &&
-        !occurrenceIndex.isRevisionBoundary(secondEnd, pdfBytes.length)
-    ) {
-        throw new Error(
-            "RFC 3161 document timestamp /ByteRange endpoint must be the current PDF end or an earlier revision boundary"
-        );
-    }
 }
 
 function optionalSignatureText(sigValue: PDFDict, name: string): string | undefined {
@@ -426,8 +354,6 @@ function timestampSignatureMetadata(sigValue: PDFDict): TimestampSignatureMetada
 function parseTimestampSignatureValue(
     pdfBytes: Uint8Array,
     sigValue: PDFDict,
-    contentsBinding: PdfContentsBinding | undefined,
-    occurrenceIndex: PdfSignatureOccurrenceIndex,
     archiveDetailed: boolean
 ): TimestampSignatureValue {
     const contents = sigValue.get(PDFName.of("Contents"));
@@ -472,10 +398,10 @@ function parseTimestampSignatureValue(
         byteRangeSecondStart.asNumber(),
         byteRangeSecondLength.asNumber(),
     ] as ByteRange;
-    assertTimestampByteRangeGeometry(pdfBytes, values, contentsBytes, contentsBinding, occurrenceIndex);
-    // The gap must be the /Contents of this very dictionary. The occurrence
-    // index does not look into object streams, so an update could put a copy
-    // there and show another reason or location next to a valid timestamp.
+    assertTimestampByteRange(pdfBytes, values, contentsBytes);
+    // The gap must be the /Contents of this very dictionary. An update could
+    // otherwise replace the dictionary by a copy and show another reason or
+    // location next to a valid timestamp.
     const [gapStart, gapEnd] = hexStringSpan(contents) ?? [];
     if (gapStart !== values[1] || gapEnd !== values[2]) {
         throw new Error("RFC 3161 document timestamp dictionary was replaced after signing");
@@ -487,7 +413,6 @@ function parseTimestampSignatureValue(
         token,
         contentsBytes,
         byteRange: values,
-        contentsBinding,
         coversWholeDocument: values[2] + values[3] === pdfBytes.length,
         metadata: timestampSignatureMetadata(sigValue),
     };
@@ -706,112 +631,26 @@ async function discoverTimestamps(
         return { timestamps, malformedFieldNames, unreadable, dss };
     }
 
-    // First classify actual RFC 3161 candidates. Do not construct a physical
-    // scanner for ordinary fields, arbitrary structured /V values, or an
-    // AcroForm with no fields at all.
     const descriptors = collectTimestampFieldDescriptors(
         pdfDoc,
         fields,
         archiveDetailed,
         recordUnreadableTimestamp
     );
-    if (descriptors.length === 0) {
-        return { timestamps, malformedFieldNames, unreadable, dss };
-    }
-
-    // Build one physical lexical index for only selected RFC 3161 /V owners.
-    // This deduplicates shared signature values and avoids multiplying a raw
-    // scan by the number of form fields.
-    const wantedContentsOwners: PdfObjectIdentity[] = [];
-    for (const descriptor of descriptors) {
-        const { fieldEntry, sigValueRef } = descriptor;
-        if (sigValueRef instanceof PDFRef) {
-            wantedContentsOwners.push({
-                objectNumber: sigValueRef.objectNumber,
-                generationNumber: sigValueRef.generationNumber,
-            });
-        } else {
-            const owner = fieldEntry.inheritedOwnerRef("V");
-            if (owner !== undefined) {
-                wantedContentsOwners.push({
-                    objectNumber: owner.objectNumber,
-                    generationNumber: owner.generationNumber,
-                });
-            }
-        }
-    }
-
-    let occurrenceIndex: PdfSignatureOccurrenceIndex;
-    try {
-        occurrenceIndex = new PdfSignatureOccurrenceIndex(pdfBytes, wantedContentsOwners);
-    } catch (error) {
-        // Archive renewal reports the whole form, as for a broken field tree.
-        if (archiveDetailed) recordMalformedField(undefined);
-        else for (const { fieldName } of descriptors) recordUnreadableTimestamp(fieldName, error);
-        return { timestamps, malformedFieldNames, unreadable, dss };
-    }
-
-    const signatureValueCache = new Map<string, CachedTimestampSignatureValue>();
-    const directValueIds = new WeakMap<PDFDict, number>();
-    let nextDirectValueId = 0;
-
-    // Bind and parse only the preclassified timestamp signature values.
-    for (const descriptor of descriptors) {
+    // Fields that inherit one /V share its parsed value.
+    const signatureValueCache = new Map<PDFDict, CachedTimestampSignatureValue>();
+    for (const { fieldName, sigValue } of descriptors) {
         try {
-            const { fieldEntry, fieldName, sigValueRef, sigValue } = descriptor;
-
-            const rawContentsBinding: PdfContentsBinding | undefined =
-                sigValueRef instanceof PDFRef
-                    ? {
-                          owner: {
-                              objectNumber: sigValueRef.objectNumber,
-                              generationNumber: sigValueRef.generationNumber,
-                          },
-                          directValue: false,
-                          requireDocumentTimestamp: archiveDetailed,
-                      }
-                    : (() => {
-                          const fieldOwner = fieldEntry.inheritedOwnerRef("V");
-                          return fieldOwner === undefined
-                              ? undefined
-                              : {
-                                    owner: {
-                                        objectNumber: fieldOwner.objectNumber,
-                                        generationNumber: fieldOwner.generationNumber,
-                                    },
-                                    directValue: true,
-                                    requireDocumentTimestamp: archiveDetailed,
-                                };
-                      })();
-            const cacheKey =
-                sigValueRef instanceof PDFRef
-                    ? `indirect:${sigValueRef.objectNumber.toString()}:${sigValueRef.generationNumber.toString()}`
-                    : (() => {
-                          let directValueId = directValueIds.get(sigValue);
-                          if (directValueId === undefined) {
-                              nextDirectValueId += 1;
-                              directValueId = nextDirectValueId;
-                              directValueIds.set(sigValue, directValueId);
-                          }
-                          const owner = rawContentsBinding?.owner;
-                          return `direct:${owner?.objectNumber.toString() ?? "none"}:${owner?.generationNumber.toString() ?? "none"}:${directValueId.toString()}`;
-                      })();
-            let cached = signatureValueCache.get(cacheKey);
+            let cached = signatureValueCache.get(sigValue);
             if (cached === undefined) {
                 try {
                     cached = {
-                        value: parseTimestampSignatureValue(
-                            pdfBytes,
-                            sigValue,
-                            rawContentsBinding,
-                            occurrenceIndex,
-                            archiveDetailed
-                        ),
+                        value: parseTimestampSignatureValue(pdfBytes, sigValue, archiveDetailed),
                     };
                 } catch (error) {
                     cached = { error };
                 }
-                signatureValueCache.set(cacheKey, cached);
+                signatureValueCache.set(sigValue, cached);
             }
             if ("error" in cached) throw cached.error;
             if (cached.value.kind === "placeholder") continue;
@@ -824,8 +663,6 @@ async function discoverTimestamps(
                 fieldName,
                 coversWholeDocument: parsedValue.coversWholeDocument,
                 byteRange: [...parsedValue.byteRange] as ByteRange,
-                contentsObject: parsedValue.contentsBinding?.owner,
-                contentsDirectValue: parsedValue.contentsBinding?.directValue,
                 verified: false, // Not verified until verifyTimestamp is called
                 ...parsedValue.metadata,
                 ...(parsedValue.metadata.m === undefined
@@ -833,12 +670,11 @@ async function discoverTimestamps(
                     : { m: new Date(parsedValue.metadata.m.getTime()) }),
             });
         } catch (error) {
-            recordUnreadableTimestamp(descriptor.fieldName, error);
-            continue;
+            recordUnreadableTimestamp(fieldName, error);
         }
     }
 
-    return { timestamps, malformedFieldNames, unreadable, dss, occurrenceIndex };
+    return { timestamps, malformedFieldNames, unreadable, dss };
 }
 
 function freshVerdict(timestamp: ExtractedTimestamp): ExtractedTimestamp {
@@ -876,10 +712,9 @@ interface VerificationAttempt {
     info?: TimestampInfo;
 }
 
-async function verifyTimestampWithIndex(
+async function verifyOneTimestamp(
     timestamp: ExtractedTimestamp,
     options: VerificationOptions = {},
-    suppliedOccurrenceIndex?: PdfSignatureOccurrenceIndex,
     attempt?: VerificationAttempt
 ): Promise<ExtractedTimestamp> {
     timestamp = freshVerdict(timestamp);
@@ -897,27 +732,10 @@ async function verifyTimestampWithIndex(
         // TSTInfo rather than caller-supplied metadata.
         if (options.pdf) {
             await ensureWebCrypto();
-            const contentsBinding: PdfContentsBinding | undefined =
-                timestamp.contentsObject === undefined
-                    ? undefined
-                    : {
-                          owner: timestamp.contentsObject,
-                          // Older caller-created ExtractedTimestamp values
-                          // represented indirect signature dictionaries only.
-                          directValue: timestamp.contentsDirectValue ?? false,
-                      };
-            const occurrenceIndex =
-                suppliedOccurrenceIndex ??
-                new PdfSignatureOccurrenceIndex(
-                    options.pdf,
-                    contentsBinding === undefined ? [] : [contentsBinding.owner]
-                );
-            assertTimestampByteRangeGeometry(
+            assertTimestampByteRange(
                 options.pdf,
                 timestamp.byteRange,
-                timestamp.contentsValueBytes,
-                contentsBinding,
-                occurrenceIndex
+                timestamp.contentsValueBytes
             );
             const dataToHash = extractBytesFromByteRange(options.pdf, timestamp.byteRange);
             const hashBuffer = await crypto.subtle.digest(
@@ -1056,9 +874,8 @@ async function verifyTimestampWithIndex(
 
 /**
  * Verifies an extracted timestamp's cryptographic signature and trust
- * properties. When PDF bytes are supplied, the selected /ByteRange is bound
- * to the lexical occurrence of that signature's /Contents token before its
- * message imprint is checked.
+ * properties. When PDF bytes are supplied, the /ByteRange must leave out
+ * exactly the timestamp's /Contents before its message imprint is checked.
  *
  * The verification runs in order:
  *   1. The raw CMS token is parsed strictly and its signer is selected by
@@ -1121,21 +938,7 @@ export async function verifyTimestamp(
     options: VerificationOptions = {}
 ): Promise<ExtractedTimestamp> {
     // Freeze the call-time instant before the worker's first await.
-    return verifyTimestampWithIndex(timestamp, freezeValidationTime(options));
-}
-
-function verificationCacheKey(timestamp: ExtractedTimestamp): string | undefined {
-    if (timestamp.contentsObject === undefined) return undefined;
-    const [offset1, length1, offset2, length2] = timestamp.byteRange;
-    return [
-        timestamp.contentsObject.objectNumber,
-        timestamp.contentsObject.generationNumber,
-        timestamp.contentsDirectValue ? "direct" : "indirect",
-        offset1,
-        length1,
-        offset2,
-        length2,
-    ].join(":");
+    return verifyOneTimestamp(timestamp, freezeValidationTime(options));
 }
 
 function coveredByteLength(timestamp: ExtractedTimestamp): number | undefined {
@@ -1188,40 +991,42 @@ function cloneSharedVerification(
 }
 
 /**
- * Verifies extracted timestamp values in input order with one bounded scanner
- * and at most one CMS verification for each selected signature value.
+ * Verifies extracted timestamps in input order, with one CMS verification for
+ * all fields that share a signature value.
  *
  * This is intentionally internal: public callers use {@link verifyTimestamp}
- * for one timestamp or {@link verifyPdfTimestamps} for a PDF. Archive renewal
- * supplies its strict discovery scanner so it cannot fall back to permissive
- * rediscovery. When PDF bytes are supplied, a fixed aggregate 512 MiB covered
+ * for one timestamp or {@link verifyPdfTimestamps} for a PDF.
+ * When PDF bytes are supplied, a fixed aggregate 512 MiB covered
  * byte budget is reserved before any per-value PDF copy or hash. Exhausted
  * values retain their input order and return `verified: false`; archive strict
  * renewal consequently rejects before mutation while default renewal warns.
  *
  * @internal
  */
-export async function verifyTimestampsWithSharedIndex(
+export async function verifyTimestampList(
     timestamps: readonly ExtractedTimestamp[],
-    options: VerificationOptions = {},
-    suppliedOccurrenceIndex?: PdfSignatureOccurrenceIndex
+    options: VerificationOptions = {}
 ): Promise<ExtractedTimestamp[]> {
     // Freeze the call-time instant before the first per-value await.
     const frozen = freezeValidationTime(options);
-    const verifiedValues = new Map<string, VerificationAttempt & { result: ExtractedTimestamp }>();
+    const verifiedValues = new Map<
+        Uint8Array,
+        VerificationAttempt & { result: ExtractedTimestamp }
+    >();
     const results: ExtractedTimestamp[] = [];
     let coveredBytesReserved = 0;
     const maxCoveredBytes = batchVerificationByteLimit(frozen.pdf?.length ?? 0);
     for (const timestamp of timestamps) {
-        const key = verificationCacheKey(timestamp);
-        const shared = key === undefined ? undefined : verifiedValues.get(key);
+        // Discovery gives the fields that share one /V the same buffer.
+        const key = timestamp.contentsValueBytes;
+        const shared = verifiedValues.get(key);
         if (shared !== undefined) {
             results.push(cloneSharedVerification(timestamp, shared.result, shared.info));
             continue;
         }
 
         // Reserve the exact PDF bytes that this distinct signature would copy
-        // and hash before entering verifyTimestampWithIndex. Invalid geometry
+        // and hash before entering verifyOneTimestamp. Invalid geometry
         // keeps its established verifier error; only valid safe lengths are
         // charged to the aggregate work budget.
         const coveredBytes = frozen.pdf === undefined ? undefined : coveredByteLength(timestamp);
@@ -1230,7 +1035,7 @@ export async function verifyTimestampsWithSharedIndex(
             coveredBytes > maxCoveredBytes - coveredBytesReserved
         ) {
             const exhausted = verificationWorkBudgetFailure(timestamp);
-            if (key !== undefined) verifiedValues.set(key, { result: exhausted });
+            verifiedValues.set(key, { result: exhausted });
             results.push(exhausted);
             continue;
         }
@@ -1240,13 +1045,8 @@ export async function verifyTimestampsWithSharedIndex(
         // parse/signature verification. The cache avoids repeating that work
         // when several AcroForm fields inherit the same selected /V value.
         const attempt: VerificationAttempt = {};
-        const verified = await verifyTimestampWithIndex(
-            timestamp,
-            frozen,
-            suppliedOccurrenceIndex,
-            attempt
-        );
-        if (key !== undefined) verifiedValues.set(key, { result: verified, ...attempt });
+        const verified = await verifyOneTimestamp(timestamp, frozen, attempt);
+        verifiedValues.set(key, { result: verified, ...attempt });
         results.push(verified);
     }
     return results;
@@ -1256,9 +1056,9 @@ export async function verifyTimestampsWithSharedIndex(
  * Extracts and verifies every RFC 3161 timestamp in a PDF in one call.
  *
  * Produces the same ordered results as extracting then verifying each value,
- * while sharing one bounded occurrence index and processing unique signature
- * values sequentially. The original PDF bytes are automatically forwarded to
- * `verifyTimestamp` so document-hash checks run by default.
+ * while processing unique signature values sequentially. The original PDF bytes
+ * are automatically forwarded to `verifyTimestamp` so document-hash checks run
+ * by default.
  *
  * @param pdfBytes - The PDF document to inspect.
  * @param options - Combined extract+verify options (all optional).
@@ -1314,40 +1114,10 @@ export async function inspectPdfTimestamps(
     // Freeze the call-time instant before discovery awaits; discovery
     // itself never reads chainValidationTime.
     const frozen = freezeValidationTime(options);
-    const discovery = await discoverTimestamps(pdfBytes, options, false);
+    const { timestamps, unreadable, dss } = await discoverTimestamps(pdfBytes, options, false);
     return {
-        timestamps: await verifyDiscovered(pdfBytes, discovery, frozen),
-        unreadable: discovery.unreadable,
-        dss: discovery.dss,
+        timestamps: await verifyTimestampList(timestamps, withOwn(frozen, "pdf", pdfBytes)),
+        unreadable,
+        dss,
     };
-}
-
-async function verifyDiscovered(
-    pdfBytes: Uint8Array,
-    discovery: ArchiveTimestampDiscovery,
-    frozen: Omit<VerificationOptions, "pdf">
-): Promise<ExtractedTimestamp[]> {
-    const timestamps = discovery.timestamps;
-    if (timestamps.length === 0) return [];
-    let occurrenceIndex: PdfSignatureOccurrenceIndex;
-    try {
-        occurrenceIndex =
-            discovery.occurrenceIndex ??
-            new PdfSignatureOccurrenceIndex(
-                pdfBytes,
-                timestamps.flatMap((timestamp) =>
-                    timestamp.contentsObject === undefined ? [] : [timestamp.contentsObject]
-                )
-            );
-    } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return timestamps.map((timestamp) =>
-            failVerify(timestamp, message, TimestampErrorCode.PDF_ERROR)
-        );
-    }
-    return verifyTimestampsWithSharedIndex(
-        timestamps,
-        withOwn(frozen, "pdf", pdfBytes),
-        occurrenceIndex
-    );
 }

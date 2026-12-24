@@ -9,8 +9,17 @@ For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
 
 ## [Unreleased]
 
+### Changed
+
+- The reader no longer follows the revisions of a PDF. It checks that a timestamp
+  leaves out only its own `/Contents` and covers the file up to its end or an
+  earlier `%%EOF`. A timestamp with stray bytes after it is now verified, with
+  `coversWholeDocument: false`; it used to be unreadable. See MIGRATION.md.
+
 ### Fixed
 
+- Older timestamps are found whatever the structure of the original PDF is. 0.4.4
+  could find only the newest one, for example in PDFs with text before the header.
 - The CLI did nothing, without a message, when the environment contained
   `CLI_TEST_MODE=true`.
 

@@ -228,10 +228,8 @@ hostile PDF was parsed correctly. They do not make the official loader a strict 
 
 The official loader does not expose raw active offsets or revision ownership for the
 objects it returns. Project code therefore cannot turn a post-load context lookup into
-proof that a particular physical object occurrence belongs to the active revision. Where
-the project needs to associate a project-generated signature dictionary with raw bytes,
-an ambiguous project signature occurrence fails closed rather than selecting an
-occurrence heuristically. Targeted ByteRange checks do not harden the loader: they check
+proof that a particular physical object occurrence belongs to the active revision.
+Targeted ByteRange checks do not harden the loader: they check
 only a selected signature's byte geometry after loading and cannot constrain the
 physical object, stream, or allocation decisions made during loading. Parser hardening,
 an authoritative active-revision model, and any replacement-loader work are future work
@@ -265,59 +263,31 @@ overrides depend on private members of the exactly pinned `pdf-lib-incremental-s
 recheck them when changing that pin. `pdf-parser-work-budget.test.ts` and the `extract` and
 `update` fuzz corpora cover the known shapes.
 
-## Project-owned timestamp occurrence boundary
+## How a timestamp is bound to the file
 
-Timestamp extraction adds a separate, deliberately narrow post-load check in
-`signature-occurrence-index.ts`. It is a narrow lexical partial parser, not a full or
-authoritative PDF loader or xref resolver, and does not alter the official
-`pdf-lib-incremental-save@1.17.4` package. The check makes a selected document-timestamp
-`/Contents` occurrence fail closed when the project cannot bind its raw hexadecimal token
-to the selected `/ByteRange` gap and physical signature owner. It lexically skips
-comments, literal strings, hexadecimal strings, and stream payloads before considering a
-physical indirect-object header. It also requires the selected gap to include the complete
-hexadecimal token delimiters.
+After loading, `signed-revision.ts` checks the `/ByteRange` of each timestamp against the
+bytes of the file:
 
-For a current or earlier signed revision, the check records only lexically framed
-append boundaries. A classic target must contain at least one syntactically framed xref
-subsection and horizontally framed entry followed by a trailer dictionary. An XRef-stream
-target must be a complete physical indirect object with exact root `/Type /XRef`. A later
-boundary needs one direct unsigned `/Prev` whose value is the preceding accepted xref
-offset. The bytes between accepted boundaries may contain only whitespace/comments,
-complete physical objects, and the accepted xref framing; no object can follow the chosen
-xref target before its `startxref`. A tightly framed two-xref linearized base is collapsed
-to its `/L` endpoint before ordinary append checks begin; its two sections may be classic
-tables or XRef streams. Sections before the first accepted one may be unusable only when a
-later section without `/Prev` starts over; they are never recorded as boundaries. This rejects a terminal
-`startxref` that merely points back to an old xref or an arbitrary appended token sequence.
+- It starts at offset zero and leaves out exactly one hexadecimal string with its
+  delimiters. That string is the timestamp's `/Contents`.
+- It ends at the end of the file, or directly after an earlier `%%EOF` and white space.
 
-This is lexical append-boundary evidence, not authoritative xref-chain validation. It
-does not resolve xref entries, prove that a physical object is active/reachable, validate
-the loader's interpretation of an indirect stream `/Length`, or establish revision
-ownership from the dependency context. Ambiguous selected signature ownership fails
-closed; it performs no unrelated semantic resolution or normalization. The source
-regressions in `signature-occurrence-index.test.ts`, `byte-range-geometry.test.ts`, and
-`nested-document-timestamp.test.ts` cover lexical spoofing, signed number spellings,
-framed classic/XRef-stream updates, `/Prev` linkage, linearized bases, and valid
-xref-stream source PDFs whose new timestamp revision is classic.
+`load.ts` remembers where the parser read each long hexadecimal string. The gap must be the
+place of the `/Contents` that is current now, so a later update cannot replace the signature
+dictionary by a copy with another reason or location.
 
-The project-owned scanner caps aggregate lexical work at four times the maximum PDF size
-(1,000 MiB), physical-candidate attempts at 1,000,000, timestamp `/Contents` occurrences
-at 1,024 per object, and collected `startxref`/EOF markers at 4,096 per PDF. Each physical
-object and classic-xref trailer parse has a separate 100,000 retained-structure cap: every
-returned parsed value, retained dictionary, and retained dictionary entry counts before it
-is collected. The scanner uses binary boundary membership lookup. Shared selected `/V`
-values are decoded, bound, metadata-parsed, and CMS-verified once per PDF-level operation.
-Extracted fields sharing that value share the raw token and complete `/Contents` buffers and
-a decoded token nonce by read-only convention; callers must copy any of those buffers before
-mutation. Duplicate verification results likewise share their selected certificate array by
-read-only convention. Archive renewal verifies values sequentially and collects shared LTV
-candidate material once. A fixed 512 MiB aggregate covered-byte budget is charged before each
-distinct verification can copy or hash PDF bytes.
-`verifyPdfTimestamps` retains result order and returns `verified: false` for an exhausted
-value; default archive renewal warns and continues, while `strictExistingVerification`
-rejects before mutation. Those bounds reduce repeated work in project code after loading.
-They are separate from the parser work budget above and do not bound the official loader's
-memory use or active-object model; keep the sandbox and resource limits above for hostile inputs.
+The check does not follow cross-reference sections and does not say what an update changed.
+It does not have to: the token contains a hash of all other bytes in the range. Anything
+after the range, whether it is an update or stray text, only means that `coversWholeDocument`
+is `false`. `signed-revision.test.ts`, `byte-range-geometry.test.ts` and
+`timestamp-reader-base-layouts.test.ts` cover these rules.
+
+Fields that share one signature value share its token, `/Contents`, nonce and certificate
+buffers. Treat them as read-only, and copy them before changing them. Such a value is parsed
+and verified once. Verification runs one value after the other, and a budget of 512 MiB, or
+32 times the size of a larger file, limits the bytes that all timestamps of a PDF together can
+make it hash. When it is spent, the remaining values get `verified: false`; `archiveTimestamp`
+warns about them, or refuses with `strictExistingVerification`.
 
 ## Operational mitigations
 

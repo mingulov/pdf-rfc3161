@@ -590,7 +590,6 @@ function writeArchiveCheck(consumerDirectory: string, inputPath: string): string
             "assert.ok(accepted.certificates.length > 0);",
             "assert.equal(accepted.token, denied.token);",
             "assert.equal(accepted.contentsValueBytes, denied.contentsValueBytes);",
-            "assert.equal(accepted.contentsObject, denied.contentsObject);",
             "assert.equal(denied.verified, false);",
             'assert.equal(denied.verificationError, "Certificate chain not trusted");',
             "const malformed = Object.freeze({ ...accepted, token: new Uint8Array([0x30, 0x01]) });",

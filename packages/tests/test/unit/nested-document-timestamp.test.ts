@@ -281,12 +281,11 @@ describe("nested RFC 3161 document timestamp fields", () => {
         ]);
     });
 
-    it("binds a direct nested signature value to its containing field object", async () => {
+    it("reads a direct nested signature value", async () => {
         const pdf = await createSignedNestedTimestampPdf(false, true);
 
         const extracted = await extractTimestamps(pdf);
         expect(extracted).toHaveLength(1);
-        expect(extracted[0]?.contentsObject).toBeDefined();
         await expect(
             verifyTimestamp(extracted[0]!, { pdf, strictESSValidation: true })
         ).resolves.toMatchObject({ verified: true });

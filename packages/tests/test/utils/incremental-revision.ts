@@ -32,10 +32,7 @@ function trailerSize(bytes: Uint8Array): number {
  * The revision is structurally well formed apart from the /Prev format
  * mismatch: the object is separated from the previous `%%EOF` by an EOL, the
  * xref entry records the object's real offset, and startxref records the
- * table's real offset. Without that leading EOL the appended object header
- * would abut `%%EOF`, which the project's own signature occurrence index
- * rejects as an unframed revision -- an unrelated defect that would mask what
- * either suite is trying to observe.
+ * table's real offset.
  */
 export function appendClassicTableRevision(input: Uint8Array): Uint8Array {
     const previous = lastStartxrefOffset(input);
