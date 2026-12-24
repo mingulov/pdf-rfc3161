@@ -78,7 +78,8 @@ be cleaned up by its caller.
 - Acrobat Reader is a manual compatibility observation. Use the reproducible checklist
   in [manual-acrobat-validation.md](manual-acrobat-validation.md), record the exact
   Reader build and environment, and do not turn one build's UI wording into an API
-  contract.
+  contract. An attempt to automate it in CI failed; its
+  [record](acrobat-reader-oracle-attempt.md) explains why.
 
 ## Additional validator policy
 

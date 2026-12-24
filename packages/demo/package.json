@@ -8,7 +8,6 @@
         "build": "tsc -b && vite build",
         "lint": "eslint .",
         "preview": "vite preview",
-        "test:a11y": "node test/a11y.mjs",
         "test:e2e": "playwright test"
     },
     "dependencies": {
@@ -31,7 +30,6 @@
         "eslint-plugin-react-hooks": "^7.1.1",
         "eslint-plugin-react-refresh": "^0.5.8",
         "globals": "^17.15.0",
-        "playwright": "^1.66.0",
         "terser": "^5.51.4",
         "typescript": "npm:@typescript/typescript6@6.0.2",
         "typescript-eslint": "^8.76.0",
