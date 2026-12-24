@@ -32,6 +32,12 @@ const VARIANTS = [
         description: "compatibility metadata variant with /M explicitly enabled",
         options: { enableLTV: false, omitModificationTime: false },
     },
+    {
+        fileName: "final-test-form.pdf",
+        description: "form whose lists contain null and a reference to a missing object",
+        form: true,
+        options: { enableLTV: true },
+    },
 ];
 
 class UsageError extends Error {}
@@ -190,8 +196,30 @@ function writeGeneratedFiles(generated, fileSystem = fs) {
     }
 }
 
+async function createInput(withForm) {
+    const { PDFArray, PDFDocument, PDFName, PDFNull, PDFRef } = require("pdf-lib-incremental-save");
+    const document = await PDFDocument.create();
+    const page = document.addPage([595, 842]);
+    document.setTitle("RFC 3161 manual validation sample");
+    document.setSubject("Manual validation of document timestamps and candidate DSS material");
+    document.setAuthor("pdf-rfc3161");
+    if (withForm) {
+        const form = document.getForm();
+        const field = form.createTextField("name");
+        field.setText("Text field");
+        field.addToPage(page, { x: 50, y: 700, width: 200, height: 30 });
+        for (const list of [
+            form.acroForm.dict.lookup(PDFName.of("Fields"), PDFArray),
+            page.node.lookup(PDFName.of("Annots"), PDFArray),
+        ]) {
+            list.push(PDFNull);
+            list.push(PDFRef.of(9999));
+        }
+    }
+    return document.save({ updateFieldAppearances: false });
+}
+
 async function generateCheckFiles(options) {
-    const { PDFDocument } = require("pdf-lib-incremental-save");
     const { timestampPdf } = loadBuiltPackage();
     if (typeof timestampPdf !== "function") {
         throw new Error("Built pdf-rfc3161 package does not export timestampPdf");
@@ -208,19 +236,15 @@ async function generateCheckFiles(options) {
         }
     }
 
-    const document = await PDFDocument.create();
-    document.addPage([595, 842]);
-    document.setTitle("RFC 3161 manual validation sample");
-    document.setSubject("Manual validation of document timestamps and candidate DSS material");
-    document.setAuthor("pdf-rfc3161");
-    const inputPdf = await document.save();
+    const plainPdf = await createInput(false);
+    const formPdf = await createInput(true);
 
     process.stdout.write(`Generating check files in ${outputDirectory}\n`);
     const generated = [];
     for (const variant of paths) {
         process.stdout.write(`Generating ${variant.fileName}: ${variant.description}\n`);
         const result = await timestampPdf({
-            pdf: inputPdf,
+            pdf: variant.form ? formPdf : plainPdf,
             tsa: { url: options.tsaUrl },
             ...variant.options,
         });
@@ -252,7 +276,7 @@ function reportFailure(error) {
     process.exitCode = 1;
 }
 
-module.exports = { writeGeneratedFiles };
+module.exports = { createInput, writeGeneratedFiles };
 
 if (require.main === module) {
     main().catch(reportFailure);
