@@ -22,7 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24, 26]
+        # The other jobs run on Node 26.
+        node: [22, 24]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,12 +47,15 @@ jobs:
         run: pnpm --filter pdf-rfc3161-tests test:package
 
       - name: Install ghostscript (strict PDF oracle)
+        if: matrix.node == '24'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ghostscript
 
       # Node 24 runs the same suite once, with coverage.
       - name: Run tests
         if: matrix.node != '24'
         run: pnpm test
+        env:
+          GHOSTSCRIPT_RUNS_ELSEWHERE: 'true'
 
       - name: Run tests with coverage
         if: matrix.node == '24'
@@ -129,26 +133,8 @@ jobs:
             fi
           done
 
-      # Main ESM entry-point budget. October 2026 CMS algorithm/parameter
-      # validation and PDF metadata encoding increase raw size 263983 ->
-      # 267933 bytes (+3950); gzip level 9 is 57931 -> 58734 (+803).
-      # November 2026 audit hardening (SHA-1 CMS rejection, *.localhost SSRF
-      # block, verified-issuer LTV OCSP, RFC 8933 contradiction detection,
-      # RFC 5544 trailing-byte rejection, shared-breaker accessors,
-      # allowPrivateUrls plumbing) increases raw size 267933 -> 269523
-      # bytes (+1590); gzip level 9 is 58445 -> 58769 (+324, `gzip -9 -n`).
-      # v0.4.1 fixes increase raw size 269564 -> 276406 bytes (+6842); gzip
-      # level 9 is 58781 -> 60588 (+1807, `gzip -9 -n`): parser work budget
-      # +5063, session operation ownership +1009, fresh verification verdicts
-      # +538, ignoreEncryption propagation +232.
-      # Reading shared page-tree arrays once increases raw size 276406 ->
-      # 276505 bytes (+99); gzip level 9 is 60588 -> 60606 (+18).
-      # Writing LTV data before the timestamp increases raw size 277041 ->
-      # 279801 bytes (+2760); gzip level 9 is 60714 -> 61517 (+803).
-      # v0.4.4 fixes increase raw size 279801 -> 289432 bytes (+9631); gzip
-      # level 9 is 61517 -> 64271 (+2754).
-      # Keep a hard 283 KiB ceiling; see docs/maintenance-audit-2026-10.md.
-      # Raise only deliberately with measured bundle-diff attribution.
+      # Raise the limit only on purpose, and say in the commit what it buys.
+      # The reasons for earlier increases are in the history of this file.
       - name: Enforce ESM bundle size budget (<= 283 KiB)
         run: |
           SIZE=$(stat -c%s packages/core/dist/index.js)
@@ -175,6 +161,9 @@ jobs:
           echo "CORE_TARBALL=${CORE_TARBALLS[0]}" >> "$GITHUB_ENV"
           echo "CLI_TARBALL=${CLI_TARBALLS[0]}" >> "$GITHUB_ENV"
           sha256sum "${CORE_TARBALLS[0]}" "${CLI_TARBALLS[0]}" | tee "$RUNNER_TEMP/receipts/SHA256SUMS"
+
+      - name: Audit packed package contents
+        run: node packages/tests/scripts/audit-packages.ts "$CORE_TARBALL" "$CLI_TARBALL"
 
       - name: Check core types with attw (node16 profile)
         # attw reads the tarball directly; never attw --pack here (it
@@ -365,7 +354,7 @@ jobs:
 
       - name: Run browser signing gate on all engines
         timeout-minutes: 25
-        run: pnpm --filter pdf-rfc3161-tests test:browser:package -- --engine all --receipt /tmp/browser-matrix-receipt.json --trace-dir /tmp/browser-matrix-traces --pdf-export-dir /tmp/browser-matrix-pdfs
+        run: pnpm --filter pdf-rfc3161-tests test:browser:package -- --engine all --receipt /tmp/browser-matrix-receipt.json --trace-dir /tmp/browser-matrix-traces
 
       - name: Run deterministic demo E2E on all engines
         # Only the offline specs: automatic-flow, timestamp-manual and
@@ -392,24 +381,6 @@ jobs:
         with:
           name: signing-gate-traces
           path: /tmp/browser-matrix-traces/
-          if-no-files-found: warn
-
-      # Native-reader handoff (gate side; T10 owns consumption). The
-      # browser-matrix-pdfs artifact carries the exact candidate-produced
-      # PDFs for native qualification: one <engine>-<case>.pdf per gate
-      # case (10 cases x chromium/firefox/webkit) plus manifest.json.
-      # Manifest format (JSON): { gate: "T18", hashAlgorithm: "SHA-256",
-      # candidate: { tarballSha256, distSha256, version }, files: [{
-      # engine, case, file, sha256, bytes }] }. The T10 native job
-      # should download this artifact, verify every file against its
-      # SHA-256 manifest entry, feed the PDFs to the native readers,
-      # and retain their results alongside the gate receipt.
-      - name: Upload candidate PDFs for native readers
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: browser-matrix-pdfs
-          path: /tmp/browser-matrix-pdfs/
           if-no-files-found: warn
 
       - name: Upload demo E2E failure traces

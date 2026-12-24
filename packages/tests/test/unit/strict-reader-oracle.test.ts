@@ -35,18 +35,19 @@ function ghostscriptAvailable(): boolean {
 
 const GHOSTSCRIPT_AVAILABLE = ghostscriptAvailable();
 
-// Silence is the failure mode this suite exists to prevent, so it must never
-// self-skip on a machine that is supposed to run it. Every CI job that runs
-// `pnpm test` installs ghostscript (ci.yml and release.yml alike); if one ever
-// stops, this throws at collection instead of reporting a quiet "skipped",
-// mirroring the corpus-robustness convention that an all-skipped run fails.
+// This suite must never be skipped unnoticed in CI. One job installs
+// ghostscript; every other job that runs the tests says so explicitly.
+// Without either, this throws at collection instead of a quiet "skipped".
 // Developer machines without gs keep the skip.
-if (!GHOSTSCRIPT_AVAILABLE && (process.env.CI ?? "") !== "") {
+if (
+    !GHOSTSCRIPT_AVAILABLE &&
+    (process.env.CI ?? "") !== "" &&
+    process.env.GHOSTSCRIPT_RUNS_ELSEWHERE !== "true"
+) {
     throw new Error(
-        "ghostscript is required in CI: the strict-reader oracle is the only job that parses " +
-            "our output with a non-repairing PDF reader, and skipping it silently would hide " +
-            "the PR#63 class of regression. Install it (apt-get install -y ghostscript) or " +
-            "remove the CI environment variable to run without the oracle."
+        "ghostscript is required in CI: the strict-reader oracle is the only suite that parses " +
+            "our output with a non-repairing PDF reader. Install it, or set " +
+            "GHOSTSCRIPT_RUNS_ELSEWHERE=true when another job of the same workflow runs it."
     );
 }
 

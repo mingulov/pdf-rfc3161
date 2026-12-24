@@ -28,6 +28,7 @@ jobs:
             EXPECTED_VERSION: ${{ inputs.version }}
             RELEASE_RUN_ID: ${{ inputs.release_run_id }}
         outputs:
+            release_commit: ${{ steps.release.outputs.commit }}
             release_notes: ${{ steps.metadata.outputs.release_notes }}
         steps:
             - name: Require main branch
@@ -48,17 +49,9 @@ jobs:
                   node-version: 26
                   package-manager-cache: false
 
-            - name: Prepare finalized release metadata
-              id: metadata
-              shell: bash
-              run: |
-                  notes_path="$RUNNER_TEMP/release-notes.md"
-                  node packages/tests/scripts/release-metadata.ts prepare \
-                    "$EXPECTED_VERSION" "$notes_path"
-                  release_notes=$(base64 -w 0 "$notes_path")
-                  echo "release_notes=$release_notes" >> "$GITHUB_OUTPUT"
-
+            # Tag what was published, even if main has moved on since then.
             - name: Verify successful staging run
+              id: release
               shell: bash
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -70,10 +63,28 @@ jobs:
                   workflow_id=$(gh api \
                     "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml" \
                     --jq '.id')
-                  gh run view "$RELEASE_RUN_ID" \
-                    --json conclusion,event,headBranch,headSha,jobs,workflowDatabaseId |
-                    node packages/tests/scripts/release-metadata.ts verify-run \
-                      "$EXPECTED_VERSION" "$GITHUB_SHA" "$workflow_id"
+                  run=$(gh run view "$RELEASE_RUN_ID" \
+                    --json conclusion,event,headBranch,headSha,jobs,workflowDatabaseId)
+                  commit=$(jq -r '.headSha' <<< "$run")
+                  if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]] ||
+                    ! git merge-base --is-ancestor "$commit" "$GITHUB_SHA"; then
+                    echo "The released commit is not part of main: $commit" >&2
+                    exit 1
+                  fi
+                  node packages/tests/scripts/release-metadata.ts verify-run \
+                    "$EXPECTED_VERSION" "$commit" "$workflow_id" <<< "$run"
+                  git checkout --quiet --detach "$commit"
+                  echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+            - name: Prepare finalized release metadata
+              id: metadata
+              shell: bash
+              run: |
+                  notes_path="$RUNNER_TEMP/release-notes.md"
+                  node packages/tests/scripts/release-metadata.ts prepare \
+                    "$EXPECTED_VERSION" "$notes_path"
+                  release_notes=$(base64 -w 0 "$notes_path")
+                  echo "release_notes=$release_notes" >> "$GITHUB_OUTPUT"
 
             - name: Verify packages are public on npm
               shell: bash
@@ -108,6 +119,7 @@ jobs:
             contents: write
         env:
             EXPECTED_VERSION: ${{ inputs.version }}
+            RELEASE_COMMIT: ${{ needs.validate.outputs.release_commit }}
             RELEASE_NOTES: ${{ needs.validate.outputs.release_notes }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,7 +144,7 @@ jobs:
                   notes_path="$RUNNER_TEMP/release-notes.md"
                   printf '%s' "$RELEASE_NOTES" | base64 --decode > "$notes_path"
                   gh release create "$tag" \
-                    --target "$GITHUB_SHA" \
+                    --target "$RELEASE_COMMIT" \
                     --title "pdf-rfc3161 $tag" \
                     --notes-file "$notes_path"
 
@@ -144,8 +156,8 @@ jobs:
                   tag="v$EXPECTED_VERSION"
                   git fetch --force origin "refs/tags/$tag:refs/tags/$tag"
                   tag_commit=$(git rev-list -n 1 "$tag")
-                  if [[ "$tag_commit" != "$GITHUB_SHA" ]]; then
-                    echo "Published tag $tag points to $tag_commit, expected $GITHUB_SHA" >&2
+                  if [[ "$tag_commit" != "$RELEASE_COMMIT" ]]; then
+                    echo "Published tag $tag points to $tag_commit, expected $RELEASE_COMMIT" >&2
                     exit 1
                   fi
                   gh release view "$tag" --json isDraft,isPrerelease,url
