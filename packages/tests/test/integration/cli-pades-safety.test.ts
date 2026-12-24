@@ -6,13 +6,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef } from "pdf-lib-incremental-save";
-import {
-    CLI_PADES_INPUT_PDF,
-    CLI_PADES_ROOT_CERTIFICATE,
-    CLI_PADES_TIMESTAMP_GEN_TIME,
-    CLI_PADES_TIMESTAMP_RESPONSE,
-} from "../fixtures/cli-pades/cli-pades-response-fixture.js";
 import { extractTimestamps } from "pdf-rfc3161";
+import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";
 import { assertCliDistIsFresh, CLI_DIST_PATH } from "../utils/cli-dist.js";
 
 const TEST_DIRECTORY = dirname(fileURLToPath(import.meta.url));
@@ -20,10 +15,6 @@ const REPOSITORY_ROOT = resolve(TEST_DIRECTORY, "../../../..");
 const CLI_PATH = CLI_DIST_PATH;
 // These cases run the built bundle, so a stale dist would test old code.
 assertCliDistIsFresh();
-const DETERMINISTIC_WEBCRYPTO_PRELOAD = join(
-    TEST_DIRECTORY,
-    "../fixtures/cli-pades/deterministic-webcrypto.cjs"
-);
 const OMIT_M_CASES: [string, string[]][] = [
     ["default", []],
     ["--omit-m", ["--omit-m"]],
@@ -45,13 +36,6 @@ function runCli(args: string[]): Promise<CliResult> {
                 // starts an ambient `openssl` executable fails immediately.
                 PATH: dirname(process.execPath),
                 OPENSSL: "/nonexistent/pdf-rfc3161-openssl",
-                NODE_OPTIONS: [
-                    process.env.NODE_OPTIONS,
-                    "--require",
-                    DETERMINISTIC_WEBCRYPTO_PRELOAD,
-                ]
-                    .filter((value): value is string => value !== undefined)
-                    .join(" "),
             },
             stdio: ["ignore", "pipe", "pipe"],
         });
@@ -72,8 +56,9 @@ function runCli(args: string[]): Promise<CliResult> {
     });
 }
 
-function writeInputPdf(path: string): void {
-    writeFileSync(path, CLI_PADES_INPUT_PDF);
+function toPem(certificate: Uint8Array): string {
+    const base64 = Buffer.from(certificate).toString("base64");
+    return `-----BEGIN CERTIFICATE-----\n${base64}\n-----END CERTIFICATE-----\n`;
 }
 
 async function signatureDictionary(path: string): Promise<PDFDict> {
@@ -93,18 +78,34 @@ describe("CLI PAdES safety", { concurrent: false }, () => {
     let tsaUrl: string;
     let directory: string;
     let rootCertificatePath: string;
+    let inputPdf: Uint8Array;
+
+    const writeInputPdf = (path: string): void => {
+        writeFileSync(path, inputPdf);
+    };
 
     beforeAll(async () => {
         directory = mkdtempSync(join(tmpdir(), "pdf-rfc3161-cli-pades-"));
         rootCertificatePath = join(directory, "root.pem");
-        writeFileSync(rootCertificatePath, CLI_PADES_ROOT_CERTIFICATE);
+        const document = await PDFDocument.create();
+        document.addPage();
+        inputPdf = await document.save();
         server = createServer((request, response) => {
             if (request.method !== "POST") {
                 response.writeHead(405).end();
                 return;
             }
-            response.writeHead(200, { "content-type": "application/timestamp-reply" });
-            response.end(CLI_PADES_TIMESTAMP_RESPONSE);
+            const chunks: Buffer[] = [];
+            request.on("data", (chunk: Buffer) => chunks.push(chunk));
+            request.on("end", () => {
+                void answer(new Uint8Array(Buffer.concat(chunks))).then(
+                    (body) => {
+                        response.writeHead(200, { "content-type": "application/timestamp-reply" });
+                        response.end(body);
+                    },
+                    (error: unknown) => response.writeHead(500).end(String(error))
+                );
+            });
         });
         await new Promise<void>((resolveServer, rejectServer) => {
             server.once("error", rejectServer);
@@ -119,6 +120,17 @@ describe("CLI PAdES safety", { concurrent: false }, () => {
         // --allow-private-urls opt-out, like an on-premise TSA.
         tsaUrl = `http://tsa.localhost:${String(address.port)}/tsr`;
     });
+
+    /** Signs any request, so the test does not depend on exact PDF bytes. */
+    async function answer(request: Uint8Array): Promise<Uint8Array> {
+        const { response, rootCertificate } = await createRFC3161TokenFixtureFromRequest(request, {
+            form: "response",
+            issuedByRoot: true,
+        });
+        if (rootCertificate === undefined) throw new Error("Fixture has no root certificate");
+        writeFileSync(rootCertificatePath, toPem(rootCertificate));
+        return response;
+    }
 
     afterAll(async () => {
         await new Promise<void>((resolveServer) => server.close(() => resolveServer()));
@@ -142,11 +154,10 @@ describe("CLI PAdES safety", { concurrent: false }, () => {
 
         expect(result).toMatchObject({ code: 0, stderr: "" });
         expect(result.stdout).toContain("SUCCESS: Timestamp added successfully!");
-        expect(result.stdout).toContain(CLI_PADES_TIMESTAMP_GEN_TIME);
         expect((await signatureDictionary(output)).get(PDFName.of("M"))).toBeUndefined();
         const timestamps = await extractTimestamps(readFileSync(output));
         expect(timestamps).toHaveLength(1);
-        expect(timestamps[0]?.info.genTime.toISOString()).toBe(CLI_PADES_TIMESTAMP_GEN_TIME);
+        expect(result.stdout).toContain(timestamps[0]?.info.genTime.toISOString());
     });
 
     it("states the trust boundary accurately and does not mislabel certificate order", async () => {

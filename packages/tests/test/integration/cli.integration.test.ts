@@ -267,6 +267,30 @@ describe.concurrent("CLI Integration Tests", () => {
             // Command structure should be valid
             expect(result.stderr).not.toContain("Invalid retry");
         });
+
+        it.each([
+            ["timestamp", "--timeout", "10abc"],
+            ["timestamp", "--timeout", "0"],
+            ["timestamp", "--timeout", "-5"],
+            ["timestamp", "--retry", "2x"],
+            ["timestamp", "--retry", "1.5"],
+            ["archive", "--timeout", "1e3"],
+            ["archive", "--retry", ""],
+        ])("%s rejects %s '%s'", async (command, option, value) => {
+            const { inputPdf } = createTestFiles();
+            const result = await runCli([command, "not-a-url", inputPdf, option, value]);
+            expect(result.code).toBe(1);
+            expect(result.stderr).toContain(`argument '${value}' is invalid`);
+        });
+
+        it.each([
+            ["--timeout", "5000"],
+            ["--retry", "0"],
+        ])("accepts %s %s", async (option, value) => {
+            const { inputPdf } = createTestFiles();
+            const result = await runCli(["timestamp", "not-a-url", inputPdf, option, value]);
+            expect(result.stderr).not.toContain("is invalid");
+        });
     });
 
     describe("CLI Output Formatting", () => {
@@ -308,7 +332,7 @@ describe.concurrent("CLI Integration Tests", () => {
         it("should verify PDF without timestamps", async () => {
             const { inputPdf } = createTestFiles();
             const result = await runCli(["verify", inputPdf]);
-            expect(result.code).toBe(0);
+            expect(result.code).toBe(1);
             expect(result.stdout).toContain("No RFC 3161 timestamps found");
         });
 
@@ -321,13 +345,15 @@ describe.concurrent("CLI Integration Tests", () => {
         it("should accept verbose flag for verify", async () => {
             const { inputPdf } = createTestFiles();
             const result = await runCli(["verify", inputPdf, "--verbose"]);
-            expect(result.code).toBe(0);
+            expect(result.stdout).toContain("No RFC 3161 timestamps found");
+            expect(result.code).toBe(1);
         });
 
         it("should accept RFC 8933 flag for verify", async () => {
             const { inputPdf } = createTestFiles();
             const result = await runCli(["verify", inputPdf, "--rfc8933"]);
-            expect(result.code).toBe(0);
+            expect(result.stdout).toContain("No RFC 3161 timestamps found");
+            expect(result.code).toBe(1);
         });
 
         // Audit C2 regression: --no-require-eku and --no-require-validity

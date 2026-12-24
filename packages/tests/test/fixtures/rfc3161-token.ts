@@ -103,6 +103,8 @@ export interface RFC3161TokenFixtureOptions {
     imprint?: "valid" | "mismatch" | "wrongAlgorithm" | "wrongLength";
     signerCount?: 1 | 2;
     corruptSignature?: boolean;
+    /** Issue the signer from a test root, returned as `rootCertificate`, instead of self-signing it. */
+    issuedByRoot?: boolean;
 }
 
 export interface RFC3161TokenFixture {
@@ -112,6 +114,8 @@ export interface RFC3161TokenFixture {
     input: Uint8Array;
     signerCertificate: Uint8Array;
     decoyCertificate: Uint8Array;
+    /** Only with `issuedByRoot`. */
+    rootCertificate?: Uint8Array;
 }
 
 interface TokenSource {
@@ -419,7 +423,8 @@ async function createCertificate(
     eku: EKUMode,
     validity: CertificateValidity = "valid",
     validityDates?: { notBefore: string; notAfter: string },
-    generalizedTime = false
+    generalizedTime = false,
+    issuer?: { certificate: pkijs.Certificate; keys: CryptoKeyPair }
 ): Promise<pkijs.Certificate> {
     const certificate = new pkijs.Certificate();
     certificate.version = 2;
@@ -430,7 +435,7 @@ async function createCertificate(
             value: new asn1js.PrintableString({ value: commonName }),
         })
     );
-    certificate.issuer = certificate.subject;
+    certificate.issuer = issuer?.certificate.subject ?? certificate.subject;
     if (validity === "expired") {
         certificate.notBefore.value = new Date("2020-01-01T00:00:00Z");
         certificate.notAfter.value = new Date("2025-01-01T00:00:00Z");
@@ -451,8 +456,22 @@ async function createCertificate(
     }
     certificate.subjectPublicKeyInfo = await importKeyForCertificate(keys.publicKey);
     certificate.extensions = [makeSkiExtension(ski), ...makeEkuExtension(eku)];
-    await certificate.sign(keys.privateKey, "SHA-256", cryptoEngine);
+    await certificate.sign((issuer?.keys ?? keys).privateKey, "SHA-256", cryptoEngine);
     return certificate;
+}
+
+async function createRootCertificate(keys: CryptoKeyPair): Promise<pkijs.Certificate> {
+    const ski = Uint8Array.of(0x52, 0x4f, 0x4f, 0x54);
+    const root = await createCertificate(keys, "RFC3161 Fixture Root", 1, ski, "missing");
+    root.extensions?.push(
+        new pkijs.Extension({
+            extnID: "2.5.29.19", // basicConstraints
+            critical: true,
+            extnValue: new pkijs.BasicConstraints({ cA: true }).toSchema().toBER(false),
+        })
+    );
+    await root.sign(keys.privateKey, "SHA-256", cryptoEngine);
+    return root;
 }
 
 function certificateBytes(certificate: pkijs.Certificate): Uint8Array {
@@ -951,6 +970,7 @@ async function createToken(
     const eku = options.eku ?? "strict";
     const signerSki = new Uint8Array([0x42, 0x19, 0x75, 0x3c, 0x11, 0x2a, 0x8d, 0xfe]);
     const decoySki = new Uint8Array([0x73, 0x11, 0x04, 0xb2, 0x99, 0x7d, 0x22, 0x4f]);
+    const root = options.issuedByRoot ? await createRootCertificate(suite.decoy) : undefined;
     let signerCertificate = await createCertificate(
         suite.signer,
         "RFC3161 Fixture Signer",
@@ -959,7 +979,8 @@ async function createToken(
         eku,
         options.certificateValidity ?? "valid",
         options.signerValidityDates,
-        options.signerValidityGeneralizedTime ?? false
+        options.signerValidityGeneralizedTime ?? false,
+        root && { certificate: root, keys: suite.decoy }
     );
     if (options.corruptSignerValidity === true) {
         signerCertificate = corruptCertificateValidity(signerCertificate);
@@ -1137,6 +1158,7 @@ async function createToken(
         response: responseBytes,
         input: options.form === "response" ? responseBytes : rawToken,
         signerCertificate: signerCertificateDer,
+        ...(root && { rootCertificate: certificateBytes(root) }),
         decoyCertificate: certificateBytes(decoyCertificate),
     };
 }

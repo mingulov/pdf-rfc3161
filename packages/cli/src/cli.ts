@@ -1,11 +1,10 @@
-import { Command, Option } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 import { realpathSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import {
     timestampPdf,
     archiveTimestamp,
-    verifyPdfTimestamps,
     validateTimestampTokenRFC8933Compliance,
     KNOWN_TSA_URLS,
     TimestampError,
@@ -15,7 +14,7 @@ import {
     type TrustStore,
     setLogger,
 } from "pdf-rfc3161";
-import { formatDiagnosticUrl, getDSSInfo } from "pdf-rfc3161/internals";
+import { formatDiagnosticUrl, inspectPdfTimestamps } from "pdf-rfc3161/internals";
 import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
 
@@ -30,8 +29,8 @@ interface CliOptions {
     location?: string;
     contactInfo?: string;
     name: string;
-    timeout: string;
-    retry: string;
+    timeout: number;
+    retry: number;
     verbose: boolean;
     optimize: boolean;
     omitM: boolean;
@@ -39,6 +38,18 @@ interface CliOptions {
 }
 
 const program = new Command();
+
+/** parseInt() would read "10abc" as 10. */
+function wholeNumber(minimum: number): (value: string) => number {
+    return (value) => {
+        if (!/^\d{1,9}$/.test(value) || Number(value) < minimum) {
+            throw new InvalidArgumentError(
+                `It must be a whole number of at least ${minimum.toString()}.`
+            );
+        }
+        return Number(value);
+    };
+}
 
 // Injected by tsup at build time
 declare const VERSION: string;
@@ -83,8 +94,8 @@ program
     .option("--location <text>", "Location where the timestamp occurs")
     .option("--contact-info <text>", "Contact info for the signer")
     .option("--name <text>", "Name of the signature field", "Timestamp")
-    .option("--timeout <ms>", "Request timeout in milliseconds", "30000")
-    .option("--retry <n>", "Number of retry attempts", "3")
+    .option("--timeout <ms>", "Request timeout in milliseconds", wholeNumber(1), 30000)
+    .option("--retry <n>", "Number of retry attempts", wholeNumber(0), 3)
     .option(
         "--allow-private-urls",
         "Allow loopback/private TSA URLs (on-premise TSAs; off by default)",
@@ -154,8 +165,8 @@ program
                     tsa: {
                         url: tsaUrl,
                         hashAlgorithm: options.algorithm,
-                        timeout: parseInt(options.timeout, 10),
-                        retry: parseInt(options.retry, 10),
+                        timeout: options.timeout,
+                        retry: options.retry,
                         allowPrivateUrls: options.allowPrivateUrls,
                     },
                     reason: options.reason,
@@ -244,8 +255,8 @@ program
         "Skip embedded OCSP/CRL candidates from verified document timestamps (their certificates remain; fresh candidates may still be fetched)"
     )
     .option("--name <text>", "Name of the signature field", "ArchiveTimestamp")
-    .option("--timeout <ms>", "Request timeout in milliseconds", "30000")
-    .option("--retry <n>", "Number of retry attempts", "3")
+    .option("--timeout <ms>", "Request timeout in milliseconds", wholeNumber(1), 30000)
+    .option("--retry <n>", "Number of retry attempts", wholeNumber(0), 3)
     .option(
         "--allow-private-urls",
         "Allow loopback/private TSA URLs (on-premise TSAs; off by default)",
@@ -300,8 +311,8 @@ program
                     tsa: {
                         url: tsaUrl,
                         hashAlgorithm: cmdOptions.algorithm,
-                        timeout: parseInt(cmdOptions.timeout, 10),
-                        retry: parseInt(cmdOptions.retry, 10),
+                        timeout: cmdOptions.timeout,
+                        retry: cmdOptions.retry,
                         allowPrivateUrls: cmdOptions.allowPrivateUrls,
                     },
                     signatureFieldName: cmdOptions.name,
@@ -386,10 +397,19 @@ program
                 const pdfBytes = await readFile(inputFile);
                 const pdfData = new Uint8Array(pdfBytes);
 
-                // Check for Document Security Store (LTV)
-                const dssInfo = await getDSSInfo(pdfData, {
+                // One pass finds and verifies all timestamps and counts the LTV data.
+                const {
+                    timestamps,
+                    unreadableFieldNames,
+                    dss: dssInfo,
+                } = await inspectPdfTimestamps(pdfData, {
+                    trustStore,
+                    requireTimestampingEKU: options.requireEku,
+                    requireCertValidAtGenTime: options.requireValidity,
+                    strictESSValidation: options.strictEss,
                     ignoreEncryption: options.ignoreEncryption,
                 });
+
                 if (dssInfo && (dssInfo.certs > 0 || dssInfo.crls > 0 || dssInfo.ocsps > 0)) {
                     console.log(`Document Security Store (LTV):`);
                     console.log(`  Certificates:   ${String(dssInfo.certs)}`);
@@ -398,20 +418,18 @@ program
                     console.log();
                 }
 
-                // Discover and verify all values through one PDF-level batch.
-                // This shares the bounded lexical signature index instead of
-                // rebuilding it for every displayed timestamp.
-                const timestamps = await verifyPdfTimestamps(pdfData, {
-                    trustStore,
-                    requireTimestampingEKU: options.requireEku,
-                    requireCertValidAtGenTime: options.requireValidity,
-                    strictESSValidation: options.strictEss,
-                    ignoreEncryption: options.ignoreEncryption,
-                });
+                if (unreadableFieldNames.length > 0) {
+                    const names = unreadableFieldNames.map((name) => `'${name}'`).join(", ");
+                    console.log(
+                        `WARN: ${unreadableFieldNames.length.toString()} timestamp(s) could not be read: ${names}`
+                    );
+                }
 
                 if (timestamps.length === 0) {
-                    console.log("No RFC 3161 timestamps found in this PDF.");
-                    return;
+                    if (unreadableFieldNames.length === 0) {
+                        console.log("No RFC 3161 timestamps found in this PDF.");
+                    }
+                    process.exit(1);
                 }
 
                 console.log(`Found ${timestamps.length.toString()} timestamp(s):\n`);
@@ -503,11 +521,19 @@ program
                     console.log();
                 }
 
+                if (!timestamps.some((ts) => ts.coversWholeDocument)) {
+                    console.log(
+                        "WARN: This PDF was extended after its newest timestamp, which does not cover that part. " +
+                            "It can be LTV data, which versions before 0.4.3 added there, or a change to the document."
+                    );
+                }
+
                 // Summary
                 const verifiedCount = timestamps.filter(
                     (ts: { verified: boolean }) => ts.verified
                 ).length;
-                if (verifiedCount === timestamps.length) {
+                const total = timestamps.length + unreadableFieldNames.length;
+                if (verifiedCount === total) {
                     if (trustStore) {
                         console.log(
                             `SUCCESS: All ${String(timestamps.length)} timestamp(s) are cryptographically consistent and trusted under supplied policy.`
@@ -522,7 +548,7 @@ program
                     }
                 } else {
                     console.log(
-                        `WARN: ${String(verifiedCount)}/${String(timestamps.length)} timestamp(s) verified.`
+                        `WARN: ${String(verifiedCount)}/${String(total)} timestamp(s) verified.`
                     );
                     process.exit(1);
                 }

@@ -309,6 +309,8 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
         vi.mocked(discoverArchiveTimestamps).mockResolvedValueOnce({
             timestamps: [first, second],
             malformedFieldNames: [],
+            unreadableFieldNames: [],
+            dss: null,
             occurrenceIndex,
         });
         vi.mocked(verifyTimestampsWithSharedIndex).mockResolvedValueOnce([
@@ -594,7 +596,7 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
             );
         });
 
-        it("forwards omitModificationTime / maxSize / optimizePlaceholder", async () => {
+        it("forwards omitModificationTime and optimizePlaceholder, but not the input size limit", async () => {
             await archiveTimestamp({
                 pdf: mockPdf,
                 tsa: mockTsaConfig,
@@ -606,10 +608,11 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
             expect(vi.mocked(timestampPdf)).toHaveBeenCalledWith(
                 expect.objectContaining({
                     omitModificationTime: true,
-                    maxSize: 1024 * 1024,
                     optimizePlaceholder: true,
                 })
             );
+            // The LTV data has already made the PDF larger than the input.
+            expect(vi.mocked(timestampPdf).mock.calls[0]?.[0]).not.toHaveProperty("maxSize");
         });
 
         it("forwards rejectOnRevocationWarning", async () => {

@@ -3,6 +3,7 @@ import {
     PDFDict,
     PDFInvalidObject,
     PDFName,
+    PDFNull,
     PDFHexString,
     PDFArray,
     PDFNumber,
@@ -16,6 +17,7 @@ import {
 import {
     DEFAULT_SIGNATURE_SIZE,
     assertPdfWithinSize,
+    pdfSizeCeiling,
     assertValidSignatureSize,
 } from "../constants.js";
 import { TimestampError, TimestampErrorCode } from "../types.js";
@@ -25,6 +27,7 @@ import {
     applyLastRevisionXrefFormat,
     assertIncrementalWriterHeadroom,
     checkedRegister,
+    concatUpdate,
     restoreLargestObjectNumber,
 } from "./internals.js";
 
@@ -136,7 +139,9 @@ function resolvePdfValue<T extends PDFObject>(
 
     const ref = rawValue instanceof PDFRef ? rawValue : undefined;
     const value = ref === undefined ? rawValue : context.lookup(ref);
-    if (value === undefined || !isExpectedType(value)) {
+    // ISO 32000-1, 7.3.9 and 7.3.10: null and a missing object mean "absent".
+    if (value === undefined || value === PDFNull) return undefined;
+    if (!isExpectedType(value)) {
         throw pdfError(`${description} must be a ${expectedType}`);
     }
 
@@ -180,6 +185,7 @@ function resolveFieldName(
     }
 
     const value = rawValue instanceof PDFRef ? context.lookup(rawValue) : rawValue;
+    if (value === undefined || value === PDFNull) return undefined;
     if (!(value instanceof PDFString) && !(value instanceof PDFHexString)) {
         throw pdfError("Field /T must be a PDF string");
     }
@@ -239,9 +245,7 @@ function collectFieldNames(context: PDFDict["context"], fields: PDFArray): Set<s
             throw pdfError("Field hierarchy exceeds the supported node count");
         }
         const field = resolvePdfDict(context, rawField, "Field");
-        if (field === undefined) {
-            throw pdfError("Field must be a PDF dictionary");
-        }
+        if (field === undefined) return;
 
         const identity = field.ref ?? field.value;
         if (ancestors.has(identity)) {
@@ -406,7 +410,7 @@ export async function preparePdfForTimestamp(
     pdfBytes: Uint8Array,
     options: PrepareOptions = {}
 ): Promise<PreparedPDF> {
-    assertPdfWithinSize(pdfBytes, undefined);
+    assertPdfWithinSize(pdfBytes, undefined, pdfSizeCeiling(options));
     assertValidSignatureSize(options.signatureSize);
     const signatureSize =
         options.signatureSize === undefined || options.signatureSize === 0
@@ -580,9 +584,7 @@ export async function preparePdfForTimestamp(
     assertIncrementalWriterHeadroom(sigContext);
     const incrementalBytes = await sigPdfDoc.saveIncremental(snapshot);
 
-    const finalBytes = new Uint8Array(pdfBytes.length + incrementalBytes.length);
-    finalBytes.set(pdfBytes, 0);
-    finalBytes.set(incrementalBytes, pdfBytes.length);
+    const finalBytes = concatUpdate(pdfBytes, incrementalBytes);
 
     const prepared = calculateByteRanges(finalBytes, placeholderHexLength, pdfBytes.length);
     return prepared;

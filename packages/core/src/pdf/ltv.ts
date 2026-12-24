@@ -1,6 +1,7 @@
 import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
-import { PDFName, PDFArray, PDFRef, PDFDict } from "pdf-lib-incremental-save";
+import { PDFRef } from "pdf-lib-incremental-save";
+import { type DSSInfo, readDSSInfo } from "./dss-info.js";
 import { TimestampError, TimestampErrorCode, type ExtractOptions } from "../types.js";
 import {
     getOCSPURI,
@@ -524,33 +525,24 @@ export async function completeLTVData(
 export async function getDSSInfo(
     pdfBytes: Uint8Array,
     options?: ExtractOptions
-): Promise<{ certs: number; crls: number; ocsps: number } | null> {
+): Promise<DSSInfo | null> {
     try {
-        const pdfDoc = await loadPdfDocument(pdfBytes, {
-            ignoreEncryption: options?.ignoreEncryption ?? false,
-        });
-        const catalog = pdfDoc.catalog;
-
-        const dss = catalog.lookup(PDFName.of("DSS"));
-        if (!dss || !(dss instanceof PDFDict)) {
-            return null;
-        }
-
-        const countArray = (key: string): number => {
-            const arr = dss.lookup(PDFName.of(key));
-            if (arr instanceof PDFArray) {
-                return arr.size();
-            }
-            return 0;
-        };
-
-        return {
-            certs: countArray("Certs"),
-            crls: countArray("CRLs"),
-            ocsps: countArray("OCSPs"),
-        };
+        return readDSSInfo(
+            await loadPdfDocument(pdfBytes, {
+                ignoreEncryption: options?.ignoreEncryption ?? false,
+            })
+        );
     } catch {
         return null;
+    }
+}
+
+function parseDerCertificate(bytes: Uint8Array): pkijs.Certificate | undefined {
+    try {
+        const asn1 = asn1js.fromBER(toArrayBuffer(bytes));
+        return asn1.offset === -1 ? undefined : new pkijs.Certificate({ schema: asn1.result });
+    } catch {
+        return undefined;
     }
 }
 
@@ -642,11 +634,15 @@ async function buildChainViaAIA(
                     }
 
                     // Parse to verify it's a cert and get details
-                    const asn1 = asn1js.fromBER(toArrayBuffer(certBytes));
-                    if (asn1.offset === -1) {
+                    const newCert = parseDerCertificate(certBytes);
+                    if (newCert === undefined) {
+                        const msg =
+                            `AIA issuer from ${formatDiagnosticUrl(url)} is not a DER ` +
+                            "certificate; trying next URL";
+                        logger.warn(msg);
+                        errors.push(msg);
                         continue;
                     }
-                    const newCert = new pkijs.Certificate({ schema: asn1.result });
 
                     // Gate issuer fetching on actual issuance: only a cert
                     // that really issued this target joins the chain. T08

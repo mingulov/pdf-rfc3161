@@ -372,8 +372,8 @@ describe("LTV operation budget (T08)", () => {
                 (_unused, index) => `http://aia.t08-budget.example.com/${index.toString()}.cer`
             );
             mockGetCaIssuers.mockReturnValue(urls);
-            // Garbage parses as nothing (silent continue), spending the
-            // single attempt; every later URL is refused identically.
+            // Garbage is reported once and spends the single attempt; every
+            // later URL is refused identically.
             const certFetcher = vi.fn(async (_url: string) => garbageBytes(10));
 
             const result = await completeLTVData(
@@ -382,8 +382,10 @@ describe("LTV operation budget (T08)", () => {
             );
 
             expect(certFetcher).toHaveBeenCalledTimes(1);
-            expect(result.errors).toHaveLength(1);
-            expect(result.errors.join("\n")).toMatch(/operation budget exhausted/);
+            expect(result.errors).toEqual([
+                expect.stringContaining("is not a DER certificate"),
+                expect.stringContaining("operation budget exhausted"),
+            ]);
         });
 
         it("stops the per-certificate OCSP loop once the budget is spent", async () => {

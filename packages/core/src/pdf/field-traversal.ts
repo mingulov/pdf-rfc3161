@@ -4,6 +4,7 @@ import {
     PDFDocument,
     PDFHexString,
     PDFName,
+    PDFNull,
     type PDFObject,
     PDFRef,
     PDFString,
@@ -60,7 +61,9 @@ function resolvePdfValue<T extends PDFObject>(
     if (rawValue === undefined) return undefined;
     const ref = rawValue instanceof PDFRef ? rawValue : undefined;
     const value = ref === undefined ? rawValue : context.lookup(ref);
-    if (value === undefined || !isExpectedType(value)) {
+    // ISO 32000-1, 7.3.9 and 7.3.10: null and a missing object mean "absent".
+    if (value === undefined || value === PDFNull) return undefined;
+    if (!isExpectedType(value)) {
         throw new Error(`${description} must be a ${expectedType}`);
     }
     return ref === undefined ? { value } : { value, ref };
@@ -72,6 +75,7 @@ function resolveFieldName(
 ): string | undefined {
     if (rawValue === undefined) return undefined;
     const value = rawValue instanceof PDFRef ? context.lookup(rawValue) : rawValue;
+    if (value === undefined || value === PDFNull) return undefined;
     if (!(value instanceof PDFString) && !(value instanceof PDFHexString)) {
         throw new Error("Field /T must be a PDF string");
     }
@@ -143,7 +147,7 @@ export function collectAcroFormFields(
                 "Field",
                 "PDF dictionary"
             );
-            if (resolved === undefined) throw new Error("Field must be a PDF dictionary");
+            if (resolved === undefined) return;
 
             identity = resolved.ref ?? resolved.value;
             if (ancestors.has(identity)) throw new Error("Field hierarchy contains a cycle");

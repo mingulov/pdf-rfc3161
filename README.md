@@ -340,7 +340,7 @@ Options:
 | `tsa.retry`                 | `number`     | No       | Retry attempts (default: 3)                                                                                                         |
 | `tsa.retryDelay`            | `number`     | No       | Base retry delay in ms (default: 1000)                                                                                              |
 | `enableLTV`                 | `boolean`    | No       | Embed candidate DSS material (default: `true`); takes two TSA requests; not a trust or validity guarantee                            |
-| `maxSize`                   | `number`     | No       | Maximum PDF size in bytes (default: 250MB)                                                                                          |
+| `maxSize`                   | `number`     | No       | Maximum size of the PDF you pass in, in bytes (default: 250 MiB); the signed result may be larger                                   |
 | `signatureSize`             | `number`     | No       | Initial token space: 8KB for `timestampPdf()`; 16KB for an LTV-enabled `TimestampSession`. Omit or set `0` for that path's default. |
 | `signatureFieldName`        | `string`     | No       | Requested field-name base; deterministic suffixes avoid collisions (default: "Timestamp")                                           |
 | `reason`                    | `string`     | No       | Reason for timestamping                                                                                                             |

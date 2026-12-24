@@ -115,12 +115,43 @@ export const TSA_CONTENT_TYPE = {
 export const MAX_PDF_SIZE = 250 * 1024 * 1024;
 
 /**
- * Fixed aggregate covered-byte budget for one PDF-level timestamp
+ * Largest PDF that is read back, and that is processed again after this
+ * library has grown it. It leaves room for timestamps and LTV data, so a file
+ * signed at the input limit can still be verified.
+ */
+export const MAX_GROWN_PDF_SIZE = MAX_PDF_SIZE + 64 * 1024 * 1024;
+
+const GROWN_PDF = Symbol("pdf-rfc3161: size of the caller's PDF already checked");
+
+/**
+ * Marks options whose PDF is the caller's checked input plus our own updates.
+ * The mark survives a spread and never appears in the public types.
+ */
+export function markGrownPdf<T extends object>(options: T): T {
+    return Object.assign(options, { [GROWN_PDF]: true });
+}
+
+/** Default size limit for the PDF that belongs to these options. */
+export function pdfSizeCeiling(options: object | undefined): number {
+    return options !== undefined && GROWN_PDF in options ? MAX_GROWN_PDF_SIZE : MAX_PDF_SIZE;
+}
+
+/**
+ * Minimum aggregate covered-byte budget for one PDF-level timestamp
  * verification batch. It is intentionally internal: callers cannot raise it
  * per request, which keeps repeated /ByteRange extraction and hashing bounded
- * for untrusted PDFs while still allowing realistic timestamp chains.
+ * for untrusted PDFs.
  */
 export const MAX_BATCH_TIMESTAMP_VERIFICATION_BYTES = 512 * 1024 * 1024;
+
+/**
+ * Covered-byte budget for a PDF of this size. Every timestamp hashes almost
+ * the whole file, so a fixed budget would reject realistic timestamp chains
+ * on large files.
+ */
+export function batchVerificationByteLimit(pdfLength: number): number {
+    return Math.max(MAX_BATCH_TIMESTAMP_VERIFICATION_BYTES, 32 * pdfLength);
+}
 
 /**
  * Default reserved size for the timestamp signature placeholder.
@@ -162,8 +193,8 @@ export const MAX_DER_NODES = 1000000;
  * Validates a caller-supplied `maxSize` override and returns the effective
  * input PDF ceiling. Rejects before any PDF parsing or network use.
  */
-export function resolveMaxPdfSize(maxSize: number | undefined): number {
-    if (maxSize === undefined) return MAX_PDF_SIZE;
+export function resolveMaxPdfSize(maxSize: number | undefined, ceiling = MAX_PDF_SIZE): number {
+    if (maxSize === undefined) return ceiling;
     if (!Number.isSafeInteger(maxSize) || maxSize <= 0 || maxSize > MAX_PDF_SIZE) {
         throw new TimestampError(
             TimestampErrorCode.INVALID_ARGUMENT,
@@ -181,8 +212,12 @@ export function resolveMaxPdfSize(maxSize: number | undefined): number {
  * Single home of the ceiling throw so the message bytes stay identical at
  * every entry point.
  */
-export function assertPdfWithinSize(pdfBytes: Uint8Array, maxSize: number | undefined): void {
-    const maxPdfSize = resolveMaxPdfSize(maxSize);
+export function assertPdfWithinSize(
+    pdfBytes: Uint8Array,
+    maxSize: number | undefined,
+    ceiling = MAX_PDF_SIZE
+): void {
+    const maxPdfSize = resolveMaxPdfSize(maxSize, ceiling);
     if (pdfBytes.length > maxPdfSize) {
         throw new TimestampError(
             TimestampErrorCode.PDF_ERROR,

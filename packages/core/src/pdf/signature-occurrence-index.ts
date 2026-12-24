@@ -1,4 +1,4 @@
-import { MAX_PDF_SIZE } from "../constants.js";
+import { MAX_GROWN_PDF_SIZE } from "../constants.js";
 
 /** A physical indirect-object identity used only for raw signature binding. */
 export interface PdfObjectIdentity {
@@ -106,7 +106,7 @@ const PDF_WHITESPACE = new Set([0x00, 0x09, 0x0a, 0x0c, 0x0d, 0x20]);
 const MAX_LEXICAL_NESTING = 512;
 const MAX_SIGNATURE_OCCURRENCES_PER_OBJECT = 1024;
 const MAX_PHYSICAL_OBJECT_ATTEMPTS = 1_000_000;
-const MAX_SIGNATURE_LEXICAL_WORK = MAX_PDF_SIZE * 4;
+const MAX_SIGNATURE_LEXICAL_WORK = MAX_GROWN_PDF_SIZE * 4;
 const MAX_RETAINED_PARSE_STRUCTURES_PER_FRAME = 100_000;
 const MAX_REVISION_BOUNDARIES = 4_096;
 
@@ -708,8 +708,12 @@ function skipStream(
     if (length.kind === "direct") {
         if (length.value > limit - dataStart) return undefined;
         const endstreamStart = skipPdfWhitespace(bytes, dataStart + length.value, limit);
-        if (!matchesKeyword(bytes, endstreamStart, "endstream", limit)) return undefined;
-        return endstreamStart + "endstream".length;
+        const end = endstreamStart + "endstream".length;
+        // ISO 32000-1, 7.3.8.1 only recommends a line ending before
+        // `endstream`, so the keyword may touch the last data byte.
+        if (end > limit || !matchesAscii(bytes, endstreamStart, "endstream")) return undefined;
+        if (end < limit && !isPdfDelimiter(bytes[end])) return undefined;
+        return end;
     }
 
     // An exactly-one indirect /Length cannot be resolved without duplicating
@@ -730,12 +734,14 @@ function skipStream(
     return undefined;
 }
 
+/** `afterEof` is where the last `%%EOF` ended; an appended object may touch it. */
 function parseIndirectObjectHeader(
     bytes: Uint8Array,
     index: number,
-    limit: number
+    limit: number,
+    afterEof?: number
 ): IndirectObjectHeader | undefined {
-    if (!isPdfDelimiter(bytes[index - 1])) return undefined;
+    if (index !== afterEof && !isPdfDelimiter(bytes[index - 1])) return undefined;
     const object = readUnsignedSafeInteger(bytes, index, limit);
     if (object === undefined) return undefined;
     const generationStart = skipPdfWhitespaceAndComments(bytes, object.end, limit);
@@ -932,7 +938,8 @@ function parseClassicXrefSection(
         if (first?.integer === undefined) return undefined;
         position = skipXrefControlWhitespace(bytes, first.end, limit);
         const count = readUnsignedSafeInteger(bytes, position, limit);
-        if (count?.integer === undefined || count.integer <= 0) return undefined;
+        // Microsoft Word ends its files with an empty "0 0" subsection.
+        if (count?.integer === undefined) return undefined;
         const firstEntry = readXrefLineTerminator(bytes, count.end, limit);
         if (firstEntry === undefined) return undefined;
         position = firstEntry;
@@ -1172,9 +1179,9 @@ export class PdfSignatureOccurrenceIndex {
     }
 
     constructor(pdfBytes: Uint8Array, wantedOwners: Iterable<PdfObjectIdentity>) {
-        if (pdfBytes.length > MAX_PDF_SIZE) {
+        if (pdfBytes.length > MAX_GROWN_PDF_SIZE) {
             throw new Error(
-                `PDF signature occurrence scan exceeds the ${MAX_PDF_SIZE.toString()} byte limit`
+                `PDF signature occurrence scan exceeds the ${MAX_GROWN_PDF_SIZE.toString()} byte limit`
             );
         }
 
@@ -1204,7 +1211,12 @@ export class PdfSignatureOccurrenceIndex {
                 continue;
             }
 
-            const header = parseIndirectObjectHeader(pdfBytes, position, pdfBytes.length);
+            const header = parseIndirectObjectHeader(
+                pdfBytes,
+                position,
+                pdfBytes.length,
+                revisions.at(-1)?.eofEnd
+            );
             if (header !== undefined) {
                 this.physicalObjectAttempts += 1;
                 if (this.physicalObjectAttempts > MAX_PHYSICAL_OBJECT_ATTEMPTS) {

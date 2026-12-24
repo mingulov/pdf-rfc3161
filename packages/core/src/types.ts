@@ -75,7 +75,7 @@ export interface TimestampOptions {
      * avoid an existing fully qualified field name.
      */
     signatureFieldName?: string;
-    /** Maximum allowed PDF size in bytes (default: 250MB) */
+    /** Maximum size in bytes of the PDF you pass in (default: 250 MiB); the signed result may be larger */
     maxSize?: number;
     /**
      * Initial size reserved for the timestamp token in bytes (default: 8192).

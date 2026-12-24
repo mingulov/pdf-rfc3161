@@ -790,6 +790,33 @@ describe("issuer-gated AIA chain building and serial-twin handling (T05)", () =>
         expect(certFetcher).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+        ["a PEM certificate", "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"],
+        ["an HTML page", "<!DOCTYPE html><title>Moved</title>"],
+        ["nothing", ""],
+    ])("reports an AIA address that returns %s", async (_name, body) => {
+        vi.mocked(getOCSPURI).mockReturnValue(null);
+        vi.mocked(getCRLDistributionPoints).mockReturnValue([]);
+        const leaf = await chainCertificateBytes({
+            subject: "Gated Leaf",
+            issuerName: "Gated CA",
+            serial: 603,
+            keys: await generateRSAKeyPair(),
+            signerKeys: await generateRSAKeyPair(),
+            caIssuersUrl: "https://user:secret@aia.example.test/gated?token=1",
+        });
+
+        const result = await completeLTVData(
+            { certificates: [leaf], crls: [], ocspResponses: [] },
+            { fetchers: { certFetcher: async () => new TextEncoder().encode(body) } }
+        );
+
+        expect(result.data.certificates).toHaveLength(1);
+        expect(result.errors).toEqual([
+            "AIA issuer from https://aia.example.test/gated is not a DER certificate; trying next URL",
+        ]);
+    });
+
     it("rejects an AIA certificate with a non-matching subject name", async () => {
         vi.mocked(getOCSPURI).mockReturnValue(null);
         vi.mocked(getCRLDistributionPoints).mockReturnValue([]);

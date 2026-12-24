@@ -427,17 +427,9 @@ describe("offline PAdES validation-tool policy", () => {
             "utf8"
         );
         expect(cliPadesTest).not.toContain("local-tsa-fixture");
-        expect(cliPadesTest).toContain("cli-pades-response-fixture");
-        expect(cliPadesTest).toContain("deterministic-webcrypto.cjs");
+        expect(cliPadesTest).toContain("createRFC3161TokenFixtureFromRequest");
+        expect(cliPadesTest).toContain('OPENSSL: "/nonexistent/pdf-rfc3161-openssl"');
         expect(cliPadesTest).toContain("PATH: dirname(process.execPath)");
-
-        const fixtureReadme = readFileSync(
-            resolve(REPOSITORY_ROOT, "packages/tests/test/fixtures/cli-pades/README.md"),
-            "utf8"
-        );
-        expect(fixtureReadme).toContain("project-generated");
-        expect(fixtureReadme).toContain("OpenSSL is not required to run this fixture");
-        expect(fixtureReadme).toContain("approximately 100-year");
 
         const limitations = readFileSync(
             resolve(REPOSITORY_ROOT, "docs/pdf-lib-incremental-save-limitations.md"),

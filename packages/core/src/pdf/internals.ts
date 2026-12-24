@@ -1,7 +1,7 @@
 // Internal helpers for working around pdf-lib-incremental-save quirks.
 // Not part of the public API.
 
-import { PDFRef, type PDFObject } from "pdf-lib-incremental-save";
+import { PDFArray, PDFDict, PDFRef, PDFStream, type PDFObject } from "pdf-lib-incremental-save";
 import { TimestampError, TimestampErrorCode } from "../types.js";
 
 interface ObjectNumberContext {
@@ -15,6 +15,12 @@ interface ObjectNumberContext {
  * exactly representable JavaScript integers.
  */
 export const MAX_SUPPORTED_OBJECT_NUMBER = Number.MAX_SAFE_INTEGER - 1;
+
+/**
+ * References above this number are not reserved. It stays below the PDF 1.7
+ * implementation limit of 8,388,607 objects, so new objects still fit.
+ */
+const MAX_RESERVED_REFERENCE = 8_000_000;
 
 const MAX_OBJECT_HEADER_SEPARATOR_BYTES = 100;
 const HEADER_SCAN_WORK_MULTIPLIER = 8;
@@ -206,6 +212,31 @@ function largestPhysicalHeaderObjectNumber(pdfBytes: Uint8Array): number {
 }
 
 /**
+ * Largest object number that any parsed object refers to. A reference to a
+ * missing object means null; giving its number to a new object would silently
+ * attach that object to the old reference.
+ */
+function largestReferencedObjectNumber(objects: readonly [PDFRef, unknown][]): number {
+    let largest = 0;
+    const pending: unknown[] = objects.map(([, object]) => object);
+    while (pending.length > 0) {
+        const object = pending.pop();
+        if (object instanceof PDFRef) {
+            if (object.objectNumber <= MAX_RESERVED_REFERENCE) {
+                largest = Math.max(largest, object.objectNumber);
+            }
+        } else if (object instanceof PDFArray) {
+            for (let index = 0; index < object.size(); index++) pending.push(object.get(index));
+        } else if (object instanceof PDFDict) {
+            for (const [, value] of object.entries()) pending.push(value);
+        } else if (object instanceof PDFStream) {
+            pending.push(object.dict);
+        }
+    }
+    return largest;
+}
+
+/**
  * Restores the largest object number after `PDFDocument.load` has populated
  * its context. pdf-lib-incremental-save can omit physical ObjStm and XRef
  * container references from that context. The bounded raw-header scan closes
@@ -219,12 +250,17 @@ export function restoreLargestObjectNumber(
     assertSupportedObjectNumber(context.largestObjectNumber, "PDF context object number");
 
     let largest = context.largestObjectNumber;
-    for (const [ref] of context.enumerateIndirectObjects()) {
+    const objects = context.enumerateIndirectObjects();
+    for (const [ref] of objects) {
         assertSupportedObjectNumber(ref.objectNumber, "Parsed PDF object number");
         largest = Math.max(largest, ref.objectNumber);
     }
 
-    largest = Math.max(largest, largestPhysicalHeaderObjectNumber(pdfBytes));
+    largest = Math.max(
+        largest,
+        largestReferencedObjectNumber(objects),
+        largestPhysicalHeaderObjectNumber(pdfBytes)
+    );
     assertSupportedObjectNumber(largest, "Computed PDF object number");
     context.largestObjectNumber = largest;
 }
@@ -273,6 +309,19 @@ export function assertIncrementalWriterHeadroom(
         context.largestObjectNumber + containers + 2,
         "PDF incremental save object allocation"
     );
+}
+
+/**
+ * Returns the PDF followed by an incremental update and a line break. The
+ * writer stops right after `%%EOF`; a tool that appends its own update
+ * without a line break would then produce `%%EOF900 0 obj`.
+ */
+export function concatUpdate(pdfBytes: Uint8Array, update: Uint8Array): Uint8Array {
+    const result = new Uint8Array(pdfBytes.length + update.length + 1);
+    result.set(pdfBytes, 0);
+    result.set(update, pdfBytes.length);
+    result[result.length - 1] = 0x0a;
+    return result;
 }
 
 /**
