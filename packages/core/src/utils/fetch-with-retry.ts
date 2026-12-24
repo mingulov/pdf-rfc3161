@@ -1,4 +1,4 @@
-import { TimestampError, TimestampErrorCode } from "../types.js";
+import { type Bytes, TimestampError, TimestampErrorCode } from "../types.js";
 import { CircuitState, type CircuitBreakerMap } from "./circuit-breaker.js";
 import {
     validateUrl,
@@ -206,7 +206,7 @@ function sleepAbortable(ms: number, callerSignal: AbortSignal | undefined): Prom
  * optional aggregate budget counts every attempt and every returned
  * body, and refuses further attempts once spent.
  */
-export async function fetchBytesWithRetry(options: FetchWithRetryOptions): Promise<Uint8Array> {
+export async function fetchBytesWithRetry(options: FetchWithRetryOptions): Promise<Bytes> {
     const { url, method, headers, body, config, circuitBreakers, validateBytes } = options;
     const serviceLabel = options.serviceLabel ?? "service";
     const callerSignal = options.signal;
@@ -288,8 +288,7 @@ export async function fetchBytesWithRetry(options: FetchWithRetryOptions): Promi
         if (kind === "timeout") {
             throw new TimestampError(
                 TimestampErrorCode.TIMEOUT,
-                `Timed out fetching from ${serviceLabel} (${diagnosticUrl}) ` +
-                    `after ${attempts}`,
+                `Timed out fetching from ${serviceLabel} (${diagnosticUrl}) ` + `after ${attempts}`,
                 cause
             );
         }
@@ -407,7 +406,7 @@ export async function fetchBytesWithRetry(options: FetchWithRetryOptions): Promi
             // a stalled body trips the same timeout as hung headers. The
             // absolute deadline travels with it for elapsed enforcement
             // when the timer callback cannot run in time.
-            let responseBytes: Uint8Array;
+            let responseBytes: Bytes;
             try {
                 responseBytes = await readResponseBounded(response, config.maxResponseBytes, {
                     signal: controller.signal,

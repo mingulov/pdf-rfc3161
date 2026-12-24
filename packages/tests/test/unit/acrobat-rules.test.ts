@@ -24,7 +24,7 @@ afterEach(() => {
 
 async function stampWithSession(pdf: Uint8Array, enableLTV: boolean): Promise<Uint8Array> {
     const session = new TimestampSession(pdf, { enableLTV });
-    const request = await session.createTimestampRequest();
+    const request = (await session.createTimestampRequest()).request;
     const fixture = await createRFC3161TokenFixtureFromRequest(request, { form: "response" });
     return session.embedTimestampToken(fixture.response);
 }

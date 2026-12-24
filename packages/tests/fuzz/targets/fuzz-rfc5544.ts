@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-deprecated -- old envelopes must stay readable. */
 import { parseTimeStampedData } from "../../../core/src/rfcs/rfc5544.js";
 import { inputBytes, installNetworkDeny, runSyncParse } from "./fuzz-common.js";
 

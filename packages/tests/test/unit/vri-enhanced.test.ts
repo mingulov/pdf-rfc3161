@@ -12,7 +12,7 @@ import {
     PDFRef,
     PDFString,
 } from "pdf-lib-incremental-save";
-import { addVRIEnhanced, type AddVRIEnhancedOptions } from "../../../core/src/pdf/ltv.js";
+import { addVRIEnhanced } from "../../../core/src/pdf/ltv.js";
 import { TimestampErrorCode } from "../../../core/src/types.js";
 import { cryptoEngine, generateRSAKeyPair, importKeyForCertificate } from "../utils/crypto.js";
 
@@ -54,11 +54,6 @@ async function createCertificate(): Promise<pkijs.Certificate> {
         return certificate;
     })();
     return certificatePromise;
-}
-
-async function createForeignReference(): Promise<PDFRef> {
-    const document = await PDFDocument.create();
-    return document.context.register(document.context.obj({ Foreign: PDFName.of("Reference") }));
 }
 
 function requireDict(value: unknown, message: string): PDFDict {
@@ -165,24 +160,13 @@ describe("deprecated addVRIEnhanced compatibility", () => {
         });
     });
 
-    const unsafeOptions: [string, () => Promise<AddVRIEnhancedOptions>][] = [
-        ["timestamp references", async () => ({ timestampRef: await createForeignReference() })],
-        ["certificate references", async () => ({ dssCertRefs: [await createForeignReference()] })],
-        ["CRL references", async () => ({ dssCrlRefs: [await createForeignReference()] })],
-        ["OCSP references", async () => ({ dssOcspRefs: [await createForeignReference()] })],
-        ["SHA-256 selection", async () => ({ hashAlgorithm: "SHA-256" as const })],
-    ];
-
-    it.each(unsafeOptions)(
-        "rejects %s",
-        async (_label: string, optionsForTest: () => Promise<AddVRIEnhancedOptions>) => {
-            await expect(
-                addVRIEnhanced(await createSignedPdf(), await createCertificate(), {
-                    signatureFieldName: "Timestamp",
-                    ...(await optionsForTest()),
-                })
-            ).rejects.toMatchObject({ code: TimestampErrorCode.INVALID_ARGUMENT });
-        }
-    );
+    it("rejects SHA-256 selection", async () => {
+        await expect(
+            addVRIEnhanced(await createSignedPdf(), await createCertificate(), {
+                signatureFieldName: "Timestamp",
+                hashAlgorithm: "SHA-256",
+            })
+        ).rejects.toMatchObject({ code: TimestampErrorCode.INVALID_ARGUMENT });
+    });
 });
 /* eslint-enable @typescript-eslint/no-deprecated */

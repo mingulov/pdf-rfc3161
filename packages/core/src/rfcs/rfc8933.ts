@@ -33,7 +33,7 @@ export function validateRFC8933Compliance(
     options: {
         /** Require CMSAlgorithmProtection attribute (RFC 6211) */
         requireAlgorithmProtection?: boolean;
-        /** Strict mode - reject non-compliant structures */
+        /** Require everything that RFC 8933 recommends, which is the same attribute */
         strict?: boolean;
     } = {}
 ): RFC8933ValidationResult {
@@ -58,22 +58,16 @@ export function validateRFC8933Compliance(
             result.issues.push(
                 "Digest algorithm mismatch between SignerInfo and CMSAlgorithmProtection attribute"
             );
-            if (options.strict) {
-                result.compliant = false;
-            }
         }
 
         // Check 2: Presence of CMSAlgorithmProtection attribute (recommended)
         const hasProtection = hasAlgorithmProtectionAttribute(signerInfo);
         if (hasProtection) {
             result.hasAlgorithmProtection = true;
-        } else if (options.requireAlgorithmProtection) {
+        } else if (options.requireAlgorithmProtection || options.strict) {
             result.issues.push(
                 "CMSAlgorithmProtection attribute not found (recommended by RFC 8933)"
             );
-            if (options.strict) {
-                result.compliant = false;
-            }
         }
     }
 
@@ -109,9 +103,7 @@ function validateDigestAlgorithmConsistency(signerInfo: pkijs.SignerInfo): boole
             return true; // No signed attributes, nothing to compare
         }
 
-        const signedAttrs =
-            (signerInfo.signedAttrs as unknown as { attributes?: pkijs.Attribute[] }).attributes ??
-            signerInfo.signedAttrs;
+        const signedAttrs = signerInfo.signedAttrs.attributes;
         if (!Array.isArray(signedAttrs)) {
             return true;
         }
@@ -152,18 +144,15 @@ function hasAlgorithmProtectionAttribute(signerInfo: pkijs.SignerInfo): boolean 
             return false;
         }
 
-        // RFC 6211 OID for cmsAlgorithmProtect
-        const CMS_ALGORITHM_PROTECT_OID = "1.2.840.113549.1.9.52";
-
         // Type-safe attribute access
-        const signedAttrs =
-            (signerInfo.signedAttrs as unknown as { attributes?: pkijs.Attribute[] }).attributes ??
-            signerInfo.signedAttrs;
+        const signedAttrs = signerInfo.signedAttrs.attributes;
         if (!Array.isArray(signedAttrs)) {
             return false;
         }
 
-        return signedAttrs.some((attr) => attr.type === CMS_ALGORITHM_PROTECT_OID);
+        return signedAttrs.some(
+            (attr) => attr.type === RFC8933_CONSTANTS.CMS_ALGORITHM_PROTECT_OID
+        );
     } catch {
         return false;
     }

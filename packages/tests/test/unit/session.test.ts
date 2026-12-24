@@ -198,7 +198,7 @@ describe("TimestampSession", () => {
         it("should allow manual signature size override", () => {
             const session = new TimestampSession(pdfBytes, {
                 enableLTV: true,
-                prepareOptions: { signatureSize: 32768 },
+                signatureSize: 32768,
             });
 
             expect(session.signatureSize).toBe(32768);
@@ -207,7 +207,7 @@ describe("TimestampSession", () => {
         it("should respect explicit signatureSize: 0 (auto)", () => {
             const session = new TimestampSession(pdfBytes, {
                 enableLTV: false,
-                prepareOptions: { signatureSize: 0 },
+                signatureSize: 0,
             });
 
             // signatureSize: 0 means auto/default, which should return DEFAULT_SIGNATURE_SIZE
@@ -217,7 +217,7 @@ describe("TimestampSession", () => {
         it("should respect explicit signatureSize: 0 with LTV enabled", () => {
             const session = new TimestampSession(pdfBytes, {
                 enableLTV: true,
-                prepareOptions: { signatureSize: 0 },
+                signatureSize: 0,
             });
 
             // signatureSize: 0 with LTV should return LTV_SIGNATURE_SIZE
@@ -312,7 +312,7 @@ describe("TimestampSession", () => {
             expect(session2.signatureSize).toBe(16384);
 
             // Should work fine
-            const tsq = await session2.createTimestampRequest();
+            const tsq = (await session2.createTimestampRequest()).request;
             expect(tsq.length).toBeGreaterThan(0);
         });
     });
@@ -343,7 +343,7 @@ describe("TimestampSession", () => {
         it("should create a non-empty timestamp request", async () => {
             const session = new TimestampSession(pdfBytes);
 
-            const tsq = await session.createTimestampRequest();
+            const tsq = (await session.createTimestampRequest()).request;
 
             expect(tsq.length).toBeGreaterThan(0);
             // TSQ should be DER-encoded, first byte is usually 0x30 (SEQUENCE)
@@ -357,13 +357,13 @@ describe("TimestampSession", () => {
             ["negative", -100],
             ["fractional", 100.5],
         ])(
-            "rejects %s prepareOptions.signatureSize with INVALID_ARGUMENT",
+            "rejects %s signatureSize with INVALID_ARGUMENT",
             async (_label: string, signatureSize: number) => {
                 await expect(
                     (async () => {
                         const session = new TimestampSession(pdfBytes, {
                             enableLTV: false,
-                            prepareOptions: { signatureSize },
+                            signatureSize,
                         });
                         return session.createTimestampRequest();
                     })()
@@ -411,7 +411,7 @@ describe("TimestampSession", () => {
                 hashAlgorithm: "SHA-384",
             });
 
-            const fallbackRequest = await session.createTimestampRequest();
+            const fallbackRequest = (await session.createTimestampRequest()).request;
             const fallbackAsn1 = asn1js.fromBER(fallbackRequest);
             expect(fallbackAsn1.offset).toBe(fallbackRequest.length);
             const fallback = new pkijs.TimeStampReq({ schema: fallbackAsn1.result });
@@ -419,9 +419,9 @@ describe("TimestampSession", () => {
                 HASH_ALGORITHM_TO_OID["SHA-384"]
             );
 
-            const overrideRequest = await session.createTimestampRequest({
+            const overrideRequest = (await session.createTimestampRequest({
                 hashAlgorithm: "SHA-512",
-            });
+            })).request;
             const overrideAsn1 = asn1js.fromBER(overrideRequest);
             expect(overrideAsn1.offset).toBe(overrideRequest.length);
             const override = new pkijs.TimeStampReq({ schema: overrideAsn1.result });
@@ -677,7 +677,7 @@ describe("TimestampSession", () => {
                     );
                 } else {
                     const tsq = await sessions[i]?.createTimestampRequest();
-                    expect(tsq?.length).toBeGreaterThan(0);
+                    expect(tsq?.request.length).toBeGreaterThan(0);
                 }
             }
         });
@@ -690,7 +690,7 @@ describe("TimestampSession", () => {
             }
 
             const finalSession = new TimestampSession(pdfBytes);
-            const tsq = await finalSession.createTimestampRequest();
+            const tsq = (await finalSession.createTimestampRequest()).request;
             expect(tsq.length).toBeGreaterThan(0);
 
             finalSession.dispose();
@@ -709,7 +709,7 @@ describe("TimestampSession", () => {
             await expect(session1.createTimestampRequest()).rejects.toThrow(TimestampError);
 
             // session2 should still work
-            const tsq = await session2.createTimestampRequest();
+            const tsq = (await session2.createTimestampRequest()).request;
             expect(tsq.length).toBeGreaterThan(0);
 
             session2.dispose();

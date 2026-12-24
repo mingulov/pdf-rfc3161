@@ -229,7 +229,9 @@ describe("stream content work budget", () => {
 
 describe("first page lookup", () => {
     const sign = (pdf: Uint8Array): Promise<Uint8Array> =>
-        new TimestampSession(pdf, { enableLTV: false }).createTimestampRequest();
+        new TimestampSession(pdf, { enableLTV: false })
+            .createTimestampRequest()
+            .then(({ request }) => request);
     const catalog = "1 0 obj\n<</Type/Catalog/Pages 10 0 R>>\nendobj\n";
 
     it("visits a shared page-tree node once", async () => {

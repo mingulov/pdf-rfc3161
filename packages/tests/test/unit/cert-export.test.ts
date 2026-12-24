@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import * as pkijs from "pkijs";
-import { verifyTimestamp, type ExtractedTimestamp } from "../../../core/src/pdf/extract.js";
+import { verifyTimestamp, type VerifiableTimestamp } from "../../../core/src/pdf/extract.js";
 import type { TimestampInfo } from "../../../core/src/types.js";
 import { createRFC3161TokenFixture } from "../fixtures/rfc3161-token.js";
 
@@ -8,7 +8,7 @@ describe("Certificate Export", () => {
     it("should return certificates in validation result", async () => {
         const fixture = await createRFC3161TokenFixture();
 
-        const timestamp: ExtractedTimestamp = {
+        const timestamp: VerifiableTimestamp = {
             token: fixture.rawToken,
             contentsValueBytes: fixture.rawToken.slice(),
             info: {} as TimestampInfo,

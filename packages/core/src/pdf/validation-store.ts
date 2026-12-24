@@ -9,7 +9,7 @@ import {
     PDFRawStream,
     PDFRef,
 } from "pdf-lib-incremental-save";
-import { TimestampError, TimestampErrorCode, type ExtractOptions } from "../types.js";
+import { type Bytes, TimestampError, TimestampErrorCode, type ExtractOptions } from "../types.js";
 import { bytesToHex, toArrayBuffer } from "../utils.js";
 import { toBytes } from "../utils/input.js";
 import { subtleCrypto } from "../utils/web-crypto.js";
@@ -579,7 +579,7 @@ export async function updateValidationStore(
     pdf: Uint8Array | ArrayBuffer,
     update: ValidationStoreUpdate,
     options?: ExtractOptions
-): Promise<Uint8Array> {
+): Promise<Bytes> {
     const pdfBytes = toBytes(pdf, "pdf");
     try {
         assertPdfNotCutOff(pdfBytes);

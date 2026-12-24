@@ -14,7 +14,7 @@
 // 30-day root, 2-day signer validity; signatureSize 16384; enableLTV):
 //   createLocalTsa(tsaDir, { rootDays: 30 }); sleep 2.5 s for genTime margin
 //   session = new TimestampSession(onePagePdf, { enableLTV: true,
-//       prepareOptions: { signatureSize: 16384 } })
+//       signatureSize: 16384 })
 //   request = session.createTimestampRequest({ hashAlgorithm: "SHA-256",
 //       policy: TSA_POLICY, requestCertificate: true })
 //   openssl ts -reply -queryfile request.tsq -config tsa.cnf -out response.tsr

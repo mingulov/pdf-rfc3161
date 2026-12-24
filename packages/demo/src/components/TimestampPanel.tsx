@@ -89,15 +89,13 @@ export default function TimestampPanel() {
             // New: Pass configuration to the constructor
             const session = new TimestampSession(pdfBytes, {
                 enableLTV: false, // Explicitly disable LTV to avoid CORS/Fetch for revocation data
-                prepareOptions: {
-                    signatureSize: 0, // 0 = Auto/Default (16KB for LTV)
-                },
+                signatureSize: 0, // 0 = Auto/Default (16KB for LTV)
                 hashAlgorithm: "SHA-256",
             });
             sessionRef.current = session;
 
             // New: createTimestampRequest takes fewer args now
-            const req = await session.createTimestampRequest();
+            const { request: req } = await session.createTimestampRequest();
 
             setTsq(req);
             setStep(2);

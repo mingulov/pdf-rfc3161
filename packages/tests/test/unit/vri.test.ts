@@ -504,11 +504,6 @@ function assertValidationBytesShareRefs(
     }
 }
 
-async function createForeignReference(): Promise<PDFRef> {
-    const document = await PDFDocument.create();
-    return document.context.register(document.context.obj({ Foreign: PDFName.of("Reference") }));
-}
-
 let certificatePromise: Promise<pkijs.Certificate> | undefined;
 
 async function createCertificate(): Promise<pkijs.Certificate> {
@@ -1092,10 +1087,9 @@ describe("deprecated addVRI compatibility", () => {
         });
     });
 
-    it("rejects SHA-256 and foreign-reference legacy options", async () => {
+    it("rejects SHA-256 as legacy option", async () => {
         const pdf = await createPdfWithFields([{ name: "Timestamp" }]);
         const certificate = await createCertificate();
-        const foreignRef = await createForeignReference();
 
         await expect(
             addVRI(
@@ -1103,14 +1097,6 @@ describe("deprecated addVRI compatibility", () => {
                 certificate,
                 {},
                 { signatureFieldName: "Timestamp", hashAlgorithm: "SHA-256" }
-            )
-        ).rejects.toMatchObject({ code: TimestampErrorCode.INVALID_ARGUMENT });
-        await expect(
-            addVRI(
-                pdf,
-                certificate,
-                {},
-                { signatureFieldName: "Timestamp", dssCertRefs: [foreignRef] }
             )
         ).rejects.toMatchObject({ code: TimestampErrorCode.INVALID_ARGUMENT });
     });

@@ -221,18 +221,12 @@ importers:
 
   packages/cli:
     dependencies:
-      asn1js:
-        specifier: ^4.1.0
-        version: 4.1.0
       commander:
         specifier: ^15.1.0
         version: 15.1.0
       pdf-rfc3161:
         specifier: workspace:*
         version: link:../core
-      pkijs:
-        specifier: ^4.0.1
-        version: 4.0.1(asn1js@4.1.0)
     devDependencies:
       '@types/node':
         specifier: ^26.6.12
@@ -243,6 +237,9 @@ importers:
       eslint:
         specifier: ^10.17.0
         version: 10.17.0(supports-color@7.2.0)
+      pkijs:
+        specifier: ^4.0.1
+        version: 4.0.1(asn1js@4.1.0)
       tsup:
         specifier: ^9.0.0
         version: 9.0.0(@typescript/typescript6@6.0.2)(postcss@8.5.35)(tsx@4.23.16)(yaml@2.9.1)

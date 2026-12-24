@@ -1,3 +1,4 @@
+import type { Bytes } from "../types.js";
 import * as asn1js from "asn1js";
 import { CircuitBreakerMap, CircuitState } from "../utils/circuit-breaker.js";
 import { fetchBytesWithRetry, type RequestLimits } from "../utils/fetch-with-retry.js";
@@ -120,10 +121,7 @@ const crlCircuitBreakers = new CircuitBreakerMap({
  * @param options - Optional signal, own `fetch` and aggregate budget
  * @returns The DER-encoded CRL bytes
  */
-export async function fetchCRL(
-    url: string,
-    options?: RequestLimits
-): Promise<Uint8Array> {
+export async function fetchCRL(url: string, options?: RequestLimits): Promise<Bytes> {
     return fetchBytesWithRetry({
         url,
         method: "GET",

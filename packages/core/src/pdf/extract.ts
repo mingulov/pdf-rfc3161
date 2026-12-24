@@ -10,6 +10,7 @@ import {
     PDFString,
 } from "pdf-lib-incremental-save";
 import {
+    type Bytes,
     TimestampError,
     TimestampErrorCode,
     type TimestampInfo,
@@ -72,7 +73,7 @@ export interface ExtractedTimestamp {
      * Fields that inherit one selected PDF /V may share this buffer. Treat it
      * as read-only and copy it before mutation.
      */
-    token: Uint8Array;
+    token: Bytes;
     /**
      * Complete decoded /Contents value bytes, including reserved zero padding.
      *
@@ -127,6 +128,14 @@ export interface ExtractedTimestamp {
 }
 
 /**
+ * What {@link verifyTimestamp} reads: a result of {@link extractTimestamps},
+ * also one that was stored or that comes from an older version.
+ */
+export type VerifiableTimestamp = Omit<ExtractedTimestamp, "status" | "token"> & {
+    token: Uint8Array;
+};
+
+/**
  * Input options for the timestamp extraction/verification entries.
  * Extends `ExtractOptions` with the enforced input ceiling. DSS helpers accept
  * plain `ExtractOptions` and do not enforce `maxSize`; pass it only where it
@@ -143,7 +152,6 @@ export interface ExtractInputOptions extends ExtractOptions {
     maxSize?: number;
 }
 
-/** @internal Detailed timestamp discovery used by archive renewal only. */
 /** An RFC 3161 timestamp that could not be read. */
 export interface UnreadableTimestamp {
     /**
@@ -155,6 +163,7 @@ export interface UnreadableTimestamp {
     reason: string;
 }
 
+/** @internal Detailed timestamp discovery used by archive renewal only. */
 export interface ArchiveTimestampDiscovery {
     timestamps: ExtractedTimestamp[];
     malformedFieldNames: string[];
@@ -204,7 +213,7 @@ function derTlvLength(bytes: Uint8Array): number {
     return total;
 }
 
-function tokenWithoutPdfContentsPadding(contents: Uint8Array): Uint8Array {
+function tokenWithoutPdfContentsPadding(contents: Uint8Array): Bytes {
     const tokenLength = derTlvLength(contents);
     const suffix = contents.subarray(tokenLength);
     if (!suffix.every((byte) => byte === 0)) {
@@ -235,7 +244,7 @@ function fieldNameForDiscovery(field: PDFDict, index: number): string {
 interface ParsedTimestampSignatureValue {
     kind: "timestamp";
     info: TimestampInfo;
-    token: Uint8Array;
+    token: Bytes;
     contentsBytes: Uint8Array;
     byteRange: ByteRange;
     coversWholeDocument: boolean;
@@ -723,8 +732,13 @@ async function discoverTimestamps(
     return { timestamps, malformedFieldNames, unreadable, dss };
 }
 
-function freshVerdict(timestamp: ExtractedTimestamp): ExtractedTimestamp {
-    const result: ExtractedTimestamp = { ...timestamp, status: "unchecked", verified: false };
+function freshVerdict(timestamp: VerifiableTimestamp): ExtractedTimestamp {
+    const result: ExtractedTimestamp = {
+        ...timestamp,
+        token: timestamp.token as Bytes,
+        status: "unchecked",
+        verified: false,
+    };
     delete result.verificationError;
     delete result.verificationErrorCode;
     delete result.certificates;
@@ -767,11 +781,11 @@ interface VerificationAttempt {
 }
 
 async function verifyOneTimestamp(
-    timestamp: ExtractedTimestamp,
+    input: VerifiableTimestamp,
     options: VerificationOptions = {},
     attempt?: VerificationAttempt
 ): Promise<ExtractedTimestamp> {
-    timestamp = freshVerdict(timestamp);
+    const timestamp = freshVerdict(input);
     // Throws: without it, a good document would be reported as failing.
     subtleCrypto();
     try {
@@ -781,8 +795,7 @@ async function verifyOneTimestamp(
         const certificates = getEmbeddedCertificates(parsed.signedData);
         const signingCertificate = selectSignerCertificate(parsed.signerInfo, certificates);
         const crlCount = parsed.signedData.crls?.length ?? 0;
-        const ocspCount =
-            (parsed.signedData as unknown as { ocsps?: unknown[] }).ocsps?.length ?? 0;
+        const ocspCount = parsed.signedData.ocsps?.length ?? 0;
 
         // Step 1: Verify document hash if PDF is provided. Use the parsed
         // TSTInfo rather than caller-supplied metadata.
@@ -989,7 +1002,7 @@ async function verifyOneTimestamp(
  * ```
  */
 export async function verifyTimestamp(
-    timestamp: ExtractedTimestamp,
+    timestamp: VerifiableTimestamp,
     options: VerificationOptions = {}
 ): Promise<ExtractedTimestamp> {
     // Freeze the call-time instant before the worker's first await.

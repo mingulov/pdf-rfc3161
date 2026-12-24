@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { verifyTimestamp, type ExtractedTimestamp } from "../../../core/src/pdf/extract.js";
+import { verifyTimestamp, type VerifiableTimestamp } from "../../../core/src/pdf/extract.js";
 import { TimestampError, TimestampErrorCode, type TimestampInfo } from "../../../core/src/types.js";
 import type { TrustStore } from "../../../core/src/pki/trust-store.js";
 import type { ParsedTimestampToken } from "../../../core/src/tsa/token-validation.js";
@@ -25,7 +25,7 @@ vi.mock(
     }
 );
 
-function extracted(token: Uint8Array): ExtractedTimestamp {
+function extracted(token: Uint8Array): VerifiableTimestamp {
     return {
         token,
         contentsValueBytes: token.slice(),
@@ -37,7 +37,7 @@ function extracted(token: Uint8Array): ExtractedTimestamp {
     };
 }
 
-function expectCurrentSuccess(result: ExtractedTimestamp): void {
+function expectCurrentSuccess(result: VerifiableTimestamp): void {
     expect(result.verified).toBe(true);
     expect(Object.hasOwn(result, "verificationError")).toBe(false);
     expect(Object.hasOwn(result, "verificationErrorCode")).toBe(false);
@@ -192,7 +192,7 @@ describe("verifyTimestamp legacy opt-outs", () => {
             eku: "noncritical",
         });
         const input = await verifyTimestamp(extracted(firstFixture.rawToken));
-        input.token = currentFixture.rawToken;
+        input.token = currentFixture.rawToken.slice();
         Object.freeze(input.info);
         Object.freeze(input);
 
@@ -217,7 +217,7 @@ describe("verifyTimestamp legacy opt-outs", () => {
             ess: "missing",
         });
         const input = await verifyTimestamp(extracted(firstFixture.rawToken));
-        input.token = currentFixture.rawToken;
+        input.token = currentFixture.rawToken.slice();
         Object.freeze(input);
 
         const failed = await verifyTimestamp(input, { strictESSValidation: true });

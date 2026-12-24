@@ -1,50 +1,16 @@
 import { TimestampError, TimestampErrorCode } from "./types.js";
 import { toBytes } from "./utils/input.js";
 
-/**
- * OID constants for hash algorithms and other cryptographic identifiers
- */
-export const OID = {
-    // Hash algorithms
-    SHA256: "2.16.840.1.101.3.4.2.1",
-    SHA384: "2.16.840.1.101.3.4.2.2",
-    SHA512: "2.16.840.1.101.3.4.2.3",
-
-    // Content types
-    DATA: "1.2.840.113549.1.7.1",
-    SIGNED_DATA: "1.2.840.113549.1.7.2",
-    TST_INFO: "1.2.840.113549.1.9.16.1.4",
-
-    // Signature algorithms
-    RSA_ENCRYPTION: "1.2.840.113549.1.1.1",
-    SHA256_WITH_RSA: "1.2.840.113549.1.1.11",
-    SHA384_WITH_RSA: "1.2.840.113549.1.1.12",
-    SHA512_WITH_RSA: "1.2.840.113549.1.1.13",
-
-    // Attributes
-    CONTENT_TYPE: "1.2.840.113549.1.9.3",
-    MESSAGE_DIGEST: "1.2.840.113549.1.9.4",
-    SIGNING_TIME: "1.2.840.113549.1.9.5",
-    SIGNING_CERTIFICATE_V2: "1.2.840.113549.1.9.16.2.47",
-} as const;
-
-/**
- * Map from algorithm name to OID
- */
+/** The hash algorithms for document hashes, with their object identifiers. */
 export const HASH_ALGORITHM_TO_OID: Record<string, string> = {
-    "SHA-256": OID.SHA256,
-    "SHA-384": OID.SHA384,
-    "SHA-512": OID.SHA512,
+    "SHA-256": "2.16.840.1.101.3.4.2.1",
+    "SHA-384": "2.16.840.1.101.3.4.2.2",
+    "SHA-512": "2.16.840.1.101.3.4.2.3",
 };
 
-/**
- * Map from OID to algorithm name
- */
-export const OID_TO_HASH_ALGORITHM: Record<string, string> = {
-    [OID.SHA256]: "SHA-256",
-    [OID.SHA384]: "SHA-384",
-    [OID.SHA512]: "SHA-512",
-};
+export const OID_TO_HASH_ALGORITHM: Record<string, string> = Object.fromEntries(
+    Object.entries(HASH_ALGORITHM_TO_OID).map(([name, oid]) => [oid, name])
+);
 
 /**
  * Default TSA configuration values
@@ -200,7 +166,7 @@ export const MAX_DER_NODES = 1000000;
  * Validates a caller-supplied `maxSize` override and returns the effective
  * input PDF ceiling. Rejects before any PDF parsing or network use.
  */
-export function resolveMaxPdfSize(maxSize: number | undefined, ceiling = MAX_PDF_SIZE): number {
+function resolveMaxPdfSize(maxSize: number | undefined, ceiling = MAX_PDF_SIZE): number {
     if (maxSize === undefined) return ceiling;
     if (!Number.isSafeInteger(maxSize) || maxSize <= 0 || maxSize > MAX_PDF_SIZE) {
         throw new TimestampError(

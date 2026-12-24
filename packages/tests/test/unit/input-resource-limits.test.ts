@@ -178,10 +178,10 @@ describe("input resource limits (S3)", () => {
         });
 
         it.each(INVALID_SIZES)(
-            "rejects %s prepareOptions.signatureSize in the constructor",
+            "rejects %s signatureSize in the constructor",
             (_label: string, signatureSize: number) => {
                 expectSyncCode(
-                    () => new TimestampSession(minimalPdf(), { prepareOptions: { signatureSize } }),
+                    () => new TimestampSession(minimalPdf(), { signatureSize }),
                     TimestampErrorCode.INVALID_ARGUMENT
                 );
             }
@@ -194,7 +194,7 @@ describe("input resource limits (S3)", () => {
             expect(
                 new TimestampSession(minimalPdf(), {
                     enableLTV: false,
-                    prepareOptions: { signatureSize: 0 },
+                    signatureSize: 0,
                 }).signatureSize
             ).toBe(8192);
         });

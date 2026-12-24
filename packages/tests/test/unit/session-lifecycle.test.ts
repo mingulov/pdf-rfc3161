@@ -31,7 +31,7 @@ async function expectValidPdf(pdf: Uint8Array): Promise<void> {
 }
 
 async function tokenFor(session: TimestampSession): Promise<Uint8Array> {
-    const request = await session.createTimestampRequest();
+    const request = (await session.createTimestampRequest()).request;
     return (await createRFC3161TokenFixtureFromRequest(request)).input;
 }
 
@@ -184,7 +184,7 @@ describe("TimestampSession same-instance lifecycle ownership", () => {
         await hashing.entered;
         options.policy = "1.2.3.4.6";
         hashing.resume.resolve(undefined);
-        const request = await pending;
+        const { request } = await pending;
         const parsed = new pkijs.TimeStampReq({
             schema: asn1js.fromBER(request.slice().buffer).result,
         });

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { verifyTimestamp, type ExtractedTimestamp } from "../../../core/src/pdf/extract.js";
+import { verifyTimestamp, type VerifiableTimestamp } from "../../../core/src/pdf/extract.js";
 import type { TimestampInfo } from "../../../core/src/types.js";
 import { createRFC3161TokenFixture } from "../fixtures/rfc3161-token.js";
 
-function extracted(token: Uint8Array): ExtractedTimestamp {
+function extracted(token: Uint8Array): VerifiableTimestamp {
     return {
         token,
         contentsValueBytes: token.slice(),

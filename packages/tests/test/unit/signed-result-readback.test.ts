@@ -70,7 +70,7 @@ describe("a signed result", () => {
             damageResults();
             const session = new TimestampSession(await onePage(), { enableLTV });
             const { response } = await createRFC3161TokenFixtureFromRequest(
-                await session.createTimestampRequest(),
+                (await session.createTimestampRequest()).request,
                 { form: "response" }
             );
             await expect(session.embedTimestampToken(response)).rejects.toMatchObject({

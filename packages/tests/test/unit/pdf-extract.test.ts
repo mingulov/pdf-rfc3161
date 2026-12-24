@@ -210,7 +210,7 @@ describe("PDF Timestamp Extraction", () => {
             token: new Uint8Array([0x30, 0x10, 0x20, 0x30]),
             contentsValueBytes: new Uint8Array([0x30, 0x10, 0x20, 0x30]),
             coversWholeDocument: true,
-            verified: true,
+            status: "valid" as const, verified: true,
             byteRange: [0, 100, 200, 50] as [number, number, number, number],
         };
 

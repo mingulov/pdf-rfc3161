@@ -15,7 +15,7 @@ import {
     extractTimestamps,
     verifyPdfTimestamps,
     verifyTimestamp,
-    type ExtractedTimestamp,
+    type VerifiableTimestamp,
     type HashAlgorithm,
     type TimestampInfo,
 } from "pdf-rfc3161";
@@ -1054,13 +1054,13 @@ async function stampWithLocalTsa(
 ): Promise<StampedCase> {
     const session = new TimestampSession(inputPdf, {
         enableLTV: true,
-        prepareOptions: { signatureSize: SIGNATURE_SIZE },
+        signatureSize: SIGNATURE_SIZE,
     });
-    const request = await session.createTimestampRequest({
+    const request = (await session.createTimestampRequest({
         hashAlgorithm,
         policy: TSA_POLICY,
         requestCertificate: true,
-    });
+    })).request;
     const requestPath = writeArtifact(ctx, `${tag}.tsq`, request, "original TimeStampReq");
     const responsePath = join(ctx.workdir, `${tag}.tsr`);
     issueTsReply(requestPath, tsaConfig, responsePath);
@@ -1767,7 +1767,7 @@ async function sectionTrustTargetAttack(
 
     const victimStore = new SimpleTrustStore();
     victimStore.addCertificate(pkijsCertificateFromDer(anchorRootDer));
-    const attackToken: ExtractedTimestamp = {
+    const attackToken: VerifiableTimestamp = {
         token: poisoned,
         contentsValueBytes: poisoned.slice(),
         info: {} as TimestampInfo,
@@ -1794,13 +1794,13 @@ async function sectionTrustTargetAttack(
 
     const poisonSession = new TimestampSession(input, {
         enableLTV: true,
-        prepareOptions: { signatureSize: SIGNATURE_SIZE },
+        signatureSize: SIGNATURE_SIZE,
     });
-    const poisonRequest = await poisonSession.createTimestampRequest({
+    const poisonRequest = (await poisonSession.createTimestampRequest({
         hashAlgorithm: "SHA-256",
         policy: TSA_POLICY,
         requestCertificate: true,
-    });
+    })).request;
     const poisonRequestPath = writeArtifact(ctx, "t01-pdf.tsq", poisonRequest, "T01 PDF request");
     const poisonResponsePath = join(ctx.workdir, "t01-pdf.tsr");
     issueTsReply(poisonRequestPath, tsaConfig, poisonResponsePath);
@@ -1874,22 +1874,22 @@ async function sectionResignedBinding(
     const inputB = await createOnePagePdf("Offline PAdES binding B");
     const sessionA = new TimestampSession(inputA, {
         enableLTV: true,
-        prepareOptions: { signatureSize: SIGNATURE_SIZE },
+        signatureSize: SIGNATURE_SIZE,
     });
     const sessionB = new TimestampSession(inputB, {
         enableLTV: true,
-        prepareOptions: { signatureSize: SIGNATURE_SIZE },
+        signatureSize: SIGNATURE_SIZE,
     });
-    const requestA = await sessionA.createTimestampRequest({
+    const requestA = (await sessionA.createTimestampRequest({
         hashAlgorithm: "SHA-256",
         policy: TSA_POLICY,
         requestCertificate: true,
-    });
-    const requestB = await sessionB.createTimestampRequest({
+    })).request;
+    const requestB = (await sessionB.createTimestampRequest({
         hashAlgorithm: "SHA-256",
         policy: TSA_POLICY,
         requestCertificate: true,
-    });
+    })).request;
     const requestAPath = writeArtifact(ctx, "bind-a.tsq", requestA, "binding request A");
     const requestBPath = writeArtifact(ctx, "bind-b.tsq", requestB, "binding request B");
     const responseAPath = join(ctx.workdir, "bind-a.tsr");
@@ -2017,7 +2017,7 @@ async function sectionResignedBinding(
     assert.match(commandFailure(ectOracle), /bad pkcs7 type|wrong content type/i);
     ledger.record(section, "openssl-ts", "re-signed wrong eContentType", "bad pkcs7 type", "bad pkcs7 type");
 
-    const ectToken: ExtractedTimestamp = {
+    const ectToken: VerifiableTimestamp = {
         token: wrongEct,
         contentsValueBytes: wrongEct.slice(),
         info: {} as TimestampInfo,

@@ -1,6 +1,6 @@
 import { preparePdfForTimestamp, type PreparedPDF, type PrepareOptions } from "./pdf/prepare.js";
 import { extractBytesToHash } from "./pdf/embed.js";
-import { createTimestampRequestFromHash } from "./tsa/index.js";
+import { createTimestampRequestFromHash, type TimestampRequest } from "./tsa/request.js";
 import { assertHashAlgorithm } from "./tsa/config.js";
 import { toArrayBuffer } from "./utils.js";
 import { toBytes } from "./utils/input.js";
@@ -16,6 +16,7 @@ import {
 } from "./pdf/ltv.js";
 import { validateTimestampToken, type HashedRequestContext } from "./tsa/token-validation.js";
 import {
+    type Bytes,
     type HashAlgorithm,
     TimestampErrorCode,
     TimestampError,
@@ -36,12 +37,16 @@ import {
 } from "./constants.js";
 
 /**
- * Options for configuring a TimestampSession
+ * Options for configuring a TimestampSession: those of `timestampPdf` that do
+ * not concern the TSA.
  */
-export interface TimestampSessionOptions {
+export interface TimestampSessionOptions extends PrepareOptions {
     /** Hash algorithm to use (default: SHA-256) */
     hashAlgorithm?: HashAlgorithm;
-    /** Options for preparing the PDF (signature size, reason, etc.) */
+    /**
+     * @deprecated Set these options directly, as for `timestampPdf`. Those have
+     * priority over the ones in here.
+     */
     prepareOptions?: PrepareOptions;
     /**
      * Maximum accepted input PDF size in bytes (default: 250 MiB). Must be a
@@ -56,13 +61,6 @@ export interface TimestampSessionOptions {
      * for the token. By default nothing is appended.
      */
     enableLTV?: boolean;
-    /**
-     * Whether to ignore PDF encryption when loading the document.
-     * Forwarded into prepareOptions.ignoreEncryption when set here.
-     * Diagnostic parser opt-in only; does not decrypt password-protected PDFs.
-     * @default false
-     */
-    ignoreEncryption?: boolean;
 }
 
 /**
@@ -74,8 +72,8 @@ export interface TimestampSessionOptions {
  * @example
  * ```typescript
  * const session = new TimestampSession(pdfBytes, { hashAlgorithm: "SHA-256" });
- * const response = await send(await session.createTimestampRequest());
- * const result = await session.embedTimestampToken(response);
+ * const { request } = await session.createTimestampRequest();
+ * const result = await session.embedTimestampToken(await send(request));
  * ```
  *
  * @example
@@ -83,9 +81,10 @@ export interface TimestampSessionOptions {
  * certificates are known only from a response, so this takes two requests:
  * ```typescript
  * const session = new TimestampSession(pdfBytes);
- * await session.addLTVData(await send(await session.createTimestampRequest()));
- * const response = await send(await session.createTimestampRequest());
- * const result = await session.embedTimestampToken(response);
+ * const first = await session.createTimestampRequest();
+ * await session.addLTVData(await send(first.request));
+ * const second = await session.createTimestampRequest();
+ * const result = await session.embedTimestampToken(await send(second.request));
  * ```
  */
 export class TimestampSession {
@@ -109,17 +108,27 @@ export class TimestampSession {
      * @param options Session configuration options
      */
     constructor(pdfBytes: Uint8Array | ArrayBuffer, options: TimestampSessionOptions = {}) {
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- the old place still works.
+        const nested = options.prepareOptions ?? {};
         this.pdfBytes = readPdfInput(
             pdfBytes,
             options.maxSize,
-            pdfSizeCeiling(options.prepareOptions)
+            pdfSizeCeiling(isOwnCall(options) ? options : nested)
         );
-        assertValidSignatureSize(options.prepareOptions?.signatureSize);
         this.options = options;
         this.currentPrepareOptions = {
-            ...(options.prepareOptions ?? {}),
-            ignoreEncryption: options.ignoreEncryption ?? options.prepareOptions?.ignoreEncryption,
+            // Also passes on the mark of an own call.
+            ...nested,
+            signatureSize: options.signatureSize ?? nested.signatureSize,
+            reason: options.reason ?? nested.reason,
+            location: options.location ?? nested.location,
+            contactInfo: options.contactInfo ?? nested.contactInfo,
+            signatureFieldName: options.signatureFieldName ?? nested.signatureFieldName,
+            omitModificationTime: options.omitModificationTime ?? nested.omitModificationTime,
+            ignoreEncryption: options.ignoreEncryption ?? nested.ignoreEncryption,
         };
+        if (isOwnCall(options)) markOwnCall(this.currentPrepareOptions);
+        assertValidSignatureSize(this.currentPrepareOptions.signatureSize);
     }
 
     /**
@@ -210,9 +219,11 @@ export class TimestampSession {
      * Uses the configuration provided in constructor or updated via setters.
      * Overlapping request/embed calls reject with `STATE_ERROR`.
      * @param reqOptions Optional overrides for specific request parameters
-     * @returns The DER-encoded Timestamp Request (TSQ)
+     * @returns The DER-encoded Timestamp Request (TSQ) to send, and its nonce
      */
-    async createTimestampRequest(reqOptions: TimestampRequestOptions = {}): Promise<Uint8Array> {
+    async createTimestampRequest(
+        reqOptions: TimestampRequestOptions = {}
+    ): Promise<TimestampRequest> {
         this.assertOperation(null);
         const operation = (this.operation = {});
         try {
@@ -259,10 +270,10 @@ export class TimestampSession {
             );
             // Publish preparation and request context together, only after success.
             this.prepared = prepared;
-            this.currentRequestContext = { digest, nonce, ...requestOptions };
+            this.currentRequestContext = { digest, nonce: nonce.slice(), ...requestOptions };
             // The update was appended, so the original is the start of the result.
             this.pdfBytes = prepared.bytes.subarray(0, this.pdfBytes.length);
-            return request;
+            return { request, nonce };
         } catch (error) {
             // Invalidation takes precedence over a late dependency rejection.
             this.assertOperation(operation);
@@ -358,7 +369,7 @@ export class TimestampSession {
     async embedTimestampToken(
         responseOrToken: Uint8Array | ArrayBuffer,
         validationOptions: TimestampResponseValidationOptions = {}
-    ): Promise<Uint8Array> {
+    ): Promise<Bytes> {
         this.assertOperation(null);
         const operation = (this.operation = {});
         try {

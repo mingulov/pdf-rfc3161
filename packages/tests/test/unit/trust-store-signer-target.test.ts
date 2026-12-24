@@ -6,7 +6,7 @@ import { SimpleTrustStore } from "../../../core/src/pki/trust-store.js";
 import {
     verifyPdfTimestamps,
     verifyTimestamp,
-    type ExtractedTimestamp,
+    type VerifiableTimestamp,
 } from "../../../core/src/pdf/extract.js";
 import { TimestampSession } from "../../../core/src/session.js";
 import { parseTimestampToken } from "../../../core/src/tsa/token-validation.js";
@@ -140,7 +140,7 @@ async function buildHierarchy(): Promise<TrustTargetHierarchy> {
     return { root, intermediate, genuineLeaf, untrustedSigner };
 }
 
-function extracted(token: Uint8Array): ExtractedTimestamp {
+function extracted(token: Uint8Array): VerifiableTimestamp {
     return {
         token,
         contentsValueBytes: token.slice(),
@@ -223,7 +223,7 @@ describe("trust-target binding (R28)", () => {
         const input = await createOnePagePdf();
         const session = new TimestampSession(input, { enableLTV: false });
         try {
-            const request = await session.createTimestampRequest();
+            const request = (await session.createTimestampRequest()).request;
             const fixture = await createRFC3161TokenFixtureFromRequest(request, {
                 form: "response",
             });
@@ -258,7 +258,7 @@ describe("trust-target binding (R28)", () => {
         const input = await createOnePagePdf();
         const session = new TimestampSession(input, { enableLTV: false });
         try {
-            const request = await session.createTimestampRequest();
+            const request = (await session.createTimestampRequest()).request;
             const pdfFixture = await createRFC3161TokenFixtureFromRequest(request, {
                 form: "response",
             });

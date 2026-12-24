@@ -282,7 +282,7 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
             token: new Uint8Array([0x30, 0x10]),
             contentsValueBytes: new Uint8Array([0x30, 0x10]),
             coversWholeDocument: true,
-            verified: true,
+            status: "valid" as const, verified: true,
             byteRange: [0, 100, 200, 50] as [number, number, number, number],
         };
 
@@ -313,7 +313,7 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
             token: Uint8Array.of(0x30, 0x10),
             contentsValueBytes: Uint8Array.of(0x30, 0x10),
             coversWholeDocument: true,
-            verified: false,
+            status: "invalid" as const, verified: false,
             byteRange: [0, 100, 200, 50] as [number, number, number, number],
         };
         const first = { ...sharedValue, fieldName: "First" };
@@ -328,8 +328,8 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
             dss: null,
         });
         vi.mocked(verifyTimestampList).mockResolvedValueOnce([
-            { ...first, verified: true, certificates: [certificate] as never },
-            { ...second, verified: true, certificates: [certificate] as never },
+            { ...first, status: "valid" as const, verified: true, certificates: [certificate] as never },
+            { ...second, status: "valid" as const, verified: true, certificates: [certificate] as never },
         ]);
         vi.mocked(extractLTVData).mockReturnValue({
             certificates: [],
@@ -367,7 +367,7 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
             token: new Uint8Array([0x30, 0x10]),
             contentsValueBytes: new Uint8Array([0x30, 0x10]),
             coversWholeDocument: true,
-            verified: false,
+            status: "invalid" as const, verified: false,
             verificationError: "Signing certificate is missing id-kp-timeStamping",
             byteRange: [0, 100, 200, 50] as [number, number, number, number],
         };
@@ -492,7 +492,7 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
         });
 
         it("does not warn when existing timestamps verify cleanly", async () => {
-            const cleanTimestamp = { ...failedVerification, verified: true, verificationError: undefined };
+            const cleanTimestamp = { ...failedVerification, status: "valid" as const, verified: true, verificationError: undefined };
             vi.mocked(extractTimestamps).mockResolvedValue([cleanTimestamp]);
             vi.mocked(verifyTimestamp).mockResolvedValue(cleanTimestamp);
             vi.mocked(timestampPdf).mockResolvedValue(mockTimestampResult);
@@ -511,7 +511,7 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
         // always forwards `pdf` and lets callers pass
         // `existingTimestampVerifyOptions` for trustStore / opt-outs.
         it("forwards pdf bytes to verifyTimestamp for document-hash check (F7)", async () => {
-            const clean = { ...failedVerification, verified: true, verificationError: undefined };
+            const clean = { ...failedVerification, status: "valid" as const, verified: true, verificationError: undefined };
             vi.mocked(extractTimestamps).mockResolvedValue([clean]);
             vi.mocked(verifyTimestamp).mockResolvedValue(clean);
             vi.mocked(timestampPdf).mockResolvedValue(mockTimestampResult);
@@ -525,7 +525,7 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
         });
 
         it("forwards existingTimestampVerifyOptions through to verifyTimestamp (F7)", async () => {
-            const clean = { ...failedVerification, verified: true, verificationError: undefined };
+            const clean = { ...failedVerification, status: "valid" as const, verified: true, verificationError: undefined };
             vi.mocked(extractTimestamps).mockResolvedValue([clean]);
             vi.mocked(verifyTimestamp).mockResolvedValue(clean);
             vi.mocked(timestampPdf).mockResolvedValue(mockTimestampResult);
@@ -556,7 +556,7 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
         // awaits. A synchronous post-call mutation must not reach the
         // forwarded options, and the forwarded Date is a fresh copy.
         it("freezes existingTimestampVerifyOptions.chainValidationTime at entry", async () => {
-            const clean = { ...failedVerification, verified: true, verificationError: undefined };
+            const clean = { ...failedVerification, status: "valid" as const, verified: true, verificationError: undefined };
             vi.mocked(extractTimestamps).mockResolvedValue([clean]);
             vi.mocked(verifyTimestamp).mockResolvedValue(clean);
             vi.mocked(timestampPdf).mockResolvedValue(mockTimestampResult);

@@ -142,13 +142,13 @@ function linearizedXrefStreamPdf(): Uint8Array {
 
 async function stamp(pdf: Uint8Array, enableLTV = true): Promise<Uint8Array> {
     const session = new TimestampSession(pdf, {
-        prepareOptions: { signatureSize: 8192 },
+        signatureSize: 8192,
         enableLTV,
     });
-    const request = await session.createTimestampRequest({
+    const request = (await session.createTimestampRequest({
         hashAlgorithm: "SHA-256",
         requestCertificate: true,
-    });
+    })).request;
     const fixture = await createRFC3161TokenFixtureFromRequest(request, { form: "response" });
     return session.embedTimestampToken(fixture.response);
 }

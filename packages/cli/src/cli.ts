@@ -16,8 +16,7 @@ import {
     setLogger,
 } from "pdf-rfc3161";
 import { formatDiagnosticUrl } from "pdf-rfc3161/internals";
-import * as pkijs from "pkijs";
-import * as asn1js from "asn1js";
+import type * as pkijs from "pkijs";
 import { writeOutput } from "./write-output.js";
 
 // VERSION is injected by tsup at build time (via define: { VERSION: ... })
@@ -383,7 +382,7 @@ program
     // Keep this flag as a positive opt-in so the CLI matches the library
     // default. Audit F6 reverted the earlier over-correction to --no-strict-ess.
     .option("--strict-ess", "Enforce strict PAdES ESS-cert-id matching (off by default)", false)
-    .option("--trust-store <path>", "Path to PEM file with trusted CA certificates")
+    .option("--trust-store <path>", "File with the trusted certificates (PEM, DER or PKCS #7)")
     .option("--ignore-encryption", "Process encrypted PDFs (off by default)", false)
     .action(
         async (

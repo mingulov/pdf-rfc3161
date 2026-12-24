@@ -34,7 +34,7 @@ describe("TimestampSession nonce and response bypass regression", () => {
 
     it("propagates a nonce mismatch as VERIFICATION_FAILED before embedding", async () => {
         const session = await createSession();
-        const request = await session.createTimestampRequest();
+        const request = (await session.createTimestampRequest()).request;
         const fixture = await createRFC3161TokenFixtureFromRequest(request, {
             form: "response",
             responseNonce: new Uint8Array([9, 8, 7, 6]),
@@ -48,7 +48,7 @@ describe("TimestampSession nonce and response bypass regression", () => {
 
     it("propagates a granted response without a token as MALFORMED_RESPONSE", async () => {
         const session = await createSession();
-        const request = await session.createTimestampRequest();
+        const request = (await session.createTimestampRequest()).request;
         const fixture = await createRFC3161TokenFixtureFromRequest(request, {
             form: "response",
             status: TSAStatus.GRANTED,
@@ -63,7 +63,7 @@ describe("TimestampSession nonce and response bypass regression", () => {
 
     it("propagates every TSA rejection instead of falling back to raw bytes", async () => {
         const session = await createSession();
-        const request = await session.createTimestampRequest();
+        const request = (await session.createTimestampRequest()).request;
         const fixture = await createRFC3161TokenFixtureFromRequest(request, {
             form: "response",
             status: TSAStatus.REJECTION,
@@ -102,7 +102,7 @@ describe("TimestampSession nonce and response bypass regression", () => {
 
     it("still accepts a valid raw ContentInfo through the exact same gate", async () => {
         const session = await createSession();
-        const request = await session.createTimestampRequest();
+        const request = (await session.createTimestampRequest()).request;
         const fixture = await createRFC3161TokenFixtureFromRequest(request, { form: "raw" });
 
         await expect(session.embedTimestampToken(fixture.input)).resolves.toEqual(

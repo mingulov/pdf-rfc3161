@@ -115,12 +115,14 @@ describe("RFC 8933 CMS Algorithm Identifier Protection", () => {
         expect(result.issues).toContain("No signer information found");
     });
 
-    it("should validate with strict mode", () => {
-        const signedData = createMockSignedData();
+    it("strict mode also demands what RFC 8933 only recommends", () => {
+        const result = validateRFC8933Compliance(createMockSignedData(), { strict: true });
 
-        const result = validateRFC8933Compliance(signedData, { strict: true });
-
-        expect(result.compliant).toBe(true); // Still compliant since digest consistency passes
+        expect(result.compliant).toBe(false);
+        expect(result.digestAlgorithmConsistency).toBe(true);
+        expect(result.issues).toEqual([
+            "CMSAlgorithmProtection attribute not found (recommended by RFC 8933)",
+        ]);
     });
 
     it("should require algorithm protection when specified", () => {
@@ -240,13 +242,7 @@ describe("RFC 8933 CMS Algorithm Identifier Protection", () => {
             digestAlgorithmConsistency: true,
             hasAlgorithmProtection: false,
         });
-        expect(results[1]).toMatchObject({
-            compliant: true,
-            issues: [],
-            digestAlgorithmConsistency: true,
-            hasAlgorithmProtection: false,
-        });
-        for (const result of results.slice(2)) {
+        for (const result of results.slice(1)) {
             expect(result).toMatchObject({
                 compliant: false,
                 digestAlgorithmConsistency: true,

@@ -297,7 +297,7 @@ describe.runIf(GHOSTSCRIPT_AVAILABLE)("strict-reader (ghostscript) oracle", () =
 
     it("accepts a timestamp embedded through the step-by-step TimestampSession", async () => {
         const session = new TimestampSession(await makeInput(true), { enableLTV: true });
-        const request = await session.createTimestampRequest();
+        const request = (await session.createTimestampRequest()).request;
         const fixture = await createRFC3161TokenFixtureFromRequest(request, { form: "response" });
         const output = await session.embedTimestampToken(fixture.response);
 

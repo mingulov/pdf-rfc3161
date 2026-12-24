@@ -30,7 +30,10 @@ const state = vi.hoisted(() => {
     };
     return {
         sessionOptions: vi.fn(),
-        createRequest: vi.fn(async (_options: unknown) => new Uint8Array([0x30, 0x00])),
+        createRequest: vi.fn(async (_options: unknown) => ({
+            request: new Uint8Array([0x30, 0x00]),
+            nonce: new Uint8Array(8),
+        })),
         send: vi.fn(async () => new Uint8Array([0x30, 0x00])),
         parse: vi.fn(() => ({
             status: TSAStatus.GRANTED,
@@ -64,7 +67,7 @@ vi.mock("../../../core/src/session.js", () => {
             state.sessionOptions(options);
         }
 
-        async createTimestampRequest(options: unknown): Promise<Uint8Array> {
+        async createTimestampRequest(options: unknown): Promise<unknown> {
             return state.createRequest(options);
         }
 
@@ -136,15 +139,15 @@ describe("timestampPdf omitted options through optimization and retry", () => {
         expect(state.sessionOptions).toHaveBeenCalledTimes(3);
         expect(state.sessionOptions.mock.calls[0]?.[0]).toMatchObject({
             enableLTV: false,
-            prepareOptions: { signatureSize: 0 },
+            signatureSize: 0,
         });
         expect(state.sessionOptions.mock.calls[1]?.[0]).toMatchObject({
             enableLTV: false,
-            prepareOptions: { signatureSize: 4096 },
+            signatureSize: 4096,
         });
         expect(state.sessionOptions.mock.calls[2]?.[0]).toMatchObject({
             enableLTV: false,
-            prepareOptions: { signatureSize: 4096 },
+            signatureSize: 4096,
         });
         expect(state.send).toHaveBeenCalledTimes(3);
         expect(state.embed).toHaveBeenCalledTimes(3);
@@ -170,7 +173,7 @@ describe("timestampPdf omitted options through optimization and retry", () => {
         await expect(timestampPdf(options)).rejects.toBeInstanceOf(PlaceholderTooSmallError);
         const sizes = state.sessionOptions.mock.calls.map(
             (call) =>
-                (call[0] as { prepareOptions: { signatureSize: number } }).prepareOptions
+                (call[0] as { signatureSize: number })
                     .signatureSize
         );
         expect(sizes).toEqual([0, 4096, 8192]);
@@ -195,7 +198,7 @@ describe("timestampPdf omitted options through optimization and retry", () => {
         expect((failure as Error).message).toContain("reservation cap");
         const sizes = state.sessionOptions.mock.calls.map(
             (call) =>
-                (call[0] as { prepareOptions: { signatureSize: number } }).prepareOptions
+                (call[0] as { signatureSize: number })
                     .signatureSize
         );
         expect(sizes).toEqual([0, 65536]);
@@ -237,7 +240,7 @@ describe("timestampPdf omitted options through optimization and retry", () => {
         expect((failure as Error).message).toContain("reservation cap");
         const sizes = state.sessionOptions.mock.calls.map(
             (call) =>
-                (call[0] as { prepareOptions: { signatureSize: number } }).prepareOptions
+                (call[0] as { signatureSize: number })
                     .signatureSize
         );
         expect(sizes).toEqual([65536]);
@@ -251,15 +254,15 @@ describe("timestampPdf omitted options through optimization and retry", () => {
         expect(state.sessionOptions).toHaveBeenCalledTimes(3);
         expect(state.sessionOptions.mock.calls[0]?.[0]).toMatchObject({
             enableLTV: false,
-            prepareOptions: { signatureSize: 0, optimizePlaceholder: true },
+            signatureSize: 0, optimizePlaceholder: true,
         });
         expect(state.sessionOptions.mock.calls[1]?.[0]).toMatchObject({
             enableLTV: false,
-            prepareOptions: { signatureSize: 4096, optimizePlaceholder: true },
+            signatureSize: 4096, optimizePlaceholder: true,
         });
         expect(state.sessionOptions.mock.calls[2]?.[0]).toMatchObject({
             enableLTV: false,
-            prepareOptions: { signatureSize: 8192, optimizePlaceholder: true },
+            signatureSize: 8192, optimizePlaceholder: true,
         });
         expect(state.send).toHaveBeenCalledTimes(3);
         expect(state.embed).toHaveBeenCalledTimes(2);
@@ -285,7 +288,7 @@ describe("timestampPdf omitted options through optimization and retry", () => {
         expect((failure as Error).message).not.toContain("reservation cap");
         const sizes = state.sessionOptions.mock.calls.map(
             (call) =>
-                (call[0] as { prepareOptions: { signatureSize: number } }).prepareOptions
+                (call[0] as { signatureSize: number })
                     .signatureSize
         );
         expect(sizes).toEqual([0, 4096, 8192, 16384]);

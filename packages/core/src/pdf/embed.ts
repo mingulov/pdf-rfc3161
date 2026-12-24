@@ -1,6 +1,6 @@
 import type { PreparedPDF } from "./prepare.js";
 import { bufferToHexUpper, extractBytesFromByteRange } from "../utils.js";
-import { TimestampError, TimestampErrorCode } from "../types.js";
+import { type Bytes, TimestampError, TimestampErrorCode } from "../types.js";
 
 function pdfError(message: string): TimestampError {
     return new TimestampError(TimestampErrorCode.PDF_ERROR, message);
@@ -94,10 +94,7 @@ function assertEmbeddablePreparedPdf(preparedPdf: PreparedPDF): void {
  *   `preparePdfForTimestamp` to the suggested byte count.
  * @throws TimestampError with `PDF_ERROR` if the prepared PDF is malformed.
  */
-export function embedTimestampToken(
-    preparedPdf: PreparedPDF,
-    timestampToken: Uint8Array
-): Uint8Array {
+export function embedTimestampToken(preparedPdf: PreparedPDF, timestampToken: Uint8Array): Bytes {
     assertEmbeddablePreparedPdf(preparedPdf);
     const { bytes, contentsOffset, contentsPlaceholderLength } = preparedPdf;
 

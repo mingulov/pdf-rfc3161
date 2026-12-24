@@ -355,11 +355,13 @@ export async function runPositiveJourneys(
     check(modernInput !== undefined, "modern input must exist");
     const session = new TimestampSession(new Uint8Array(modernInput), { enableLTV: true });
     try {
-        const request = await session.createTimestampRequest({
-            hashAlgorithm: "SHA-256",
-            policy,
-            requestCertificate: true,
-        });
+        const request = (
+            await session.createTimestampRequest({
+                hashAlgorithm: "SHA-256",
+                policy,
+                requestCertificate: true,
+            })
+        ).request;
         const response = await sendTimestampRequest(request, { url: urls.tsa, retry: 0 });
         const manual = await session.embedTimestampToken(response);
         outputs.push(await recordPositive("modern-manual-session", manual, 1, SESSION_LTV_SHAPE));
@@ -408,11 +410,13 @@ export async function runManualCertReqFalseJourney(
     const original = new Uint8Array(input);
     const session = new TimestampSession(original, { enableLTV: false });
     try {
-        const request = await session.createTimestampRequest({
-            hashAlgorithm: "SHA-256",
-            policy,
-            requestCertificate: false,
-        });
+        const request = (
+            await session.createTimestampRequest({
+                hashAlgorithm: "SHA-256",
+                policy,
+                requestCertificate: false,
+            })
+        ).request;
         const response = await sendTimestampRequest(request, { url: urls.tsa, retry: 0 });
         const manual = await session.embedTimestampToken(response, {
             signerCertificates: [new Uint8Array(tsaSignerCert)],
@@ -491,11 +495,13 @@ export async function runRejectionCases(
     for (const { name, url } of REJECTION_CASES) {
         const session = new TimestampSession(new Uint8Array(input), { enableLTV: false });
         try {
-            const request = await session.createTimestampRequest({
-                hashAlgorithm: "SHA-256",
-                policy,
-                requestCertificate: true,
-            });
+            const request = (
+                await session.createTimestampRequest({
+                    hashAlgorithm: "SHA-256",
+                    policy,
+                    requestCertificate: true,
+                })
+            ).request;
             const response = await sendTimestampRequest(request, { url: url(urls), retry: 0 });
             await session.embedTimestampToken(response);
             throw new Error(`${name}: unexpectedly embedded a rejected token`);
@@ -565,11 +571,13 @@ export async function runCraftedValidControl(
     const manual = new TimestampSession(original, { enableLTV: false });
     let sessionBytes: Uint8Array;
     try {
-        const request = await manual.createTimestampRequest({
-            hashAlgorithm: "SHA-256",
-            policy,
-            requestCertificate: true,
-        });
+        const request = (
+            await manual.createTimestampRequest({
+                hashAlgorithm: "SHA-256",
+                policy,
+                requestCertificate: true,
+            })
+        ).request;
         const response = await sendTimestampRequest(request, {
             url: urls.craftedValid,
             retry: 0,
@@ -676,7 +684,7 @@ export async function probePlaceholderBounds(
     );
     await attempt("nan-reservation", "session", async () => {
         const session = new TimestampSession(original, {
-            prepareOptions: { signatureSize: Number.NaN },
+            signatureSize: Number.NaN,
         });
         await session.createTimestampRequest();
     });
@@ -782,11 +790,13 @@ export async function runTrustTargetCase(
 ): Promise<TrustTargetOutcome> {
     const session = new TimestampSession(new Uint8Array(input), { enableLTV: false });
     try {
-        const request = await session.createTimestampRequest({
-            hashAlgorithm: "SHA-256",
-            policy,
-            requestCertificate: true,
-        });
+        const request = (
+            await session.createTimestampRequest({
+                hashAlgorithm: "SHA-256",
+                policy,
+                requestCertificate: true,
+            })
+        ).request;
         const response = await sendTimestampRequest(request, {
             url: urls.trustTarget,
             retry: 0,
@@ -826,11 +836,13 @@ export async function probeSignerValidityAtGenTime(
 ): Promise<SignerValidityObservation> {
     const session = new TimestampSession(new Uint8Array(input), { enableLTV: false });
     try {
-        const request = await session.createTimestampRequest({
-            hashAlgorithm: "SHA-256",
-            policy,
-            requestCertificate: true,
-        });
+        const request = (
+            await session.createTimestampRequest({
+                hashAlgorithm: "SHA-256",
+                policy,
+                requestCertificate: true,
+            })
+        ).request;
         const response = await sendTimestampRequest(request, {
             url: urls.expiredSigner,
             retry: 0,
@@ -868,11 +880,13 @@ async function probeOpaqueResponse(
     const started = Date.now();
     const session = new TimestampSession(new Uint8Array(input), { enableLTV: false });
     try {
-        const tsq = await session.createTimestampRequest({
-            hashAlgorithm: "SHA-256",
-            policy,
-            requestCertificate: true,
-        });
+        const tsq = (
+            await session.createTimestampRequest({
+                hashAlgorithm: "SHA-256",
+                policy,
+                requestCertificate: true,
+            })
+        ).request;
         // Exact-size copy: the DOM BodyInit type only accepts an
         // ArrayBuffer-backed view, not a generic Uint8Array.
         const body = new Uint8Array(tsq.length);

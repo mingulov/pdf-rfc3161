@@ -7,6 +7,7 @@ import {
     verifyTimestamp,
     verifyTimestampList,
     type ExtractedTimestamp,
+    type VerifiableTimestamp,
 } from "../../../core/src/pdf/extract.js";
 import { preparePdfForTimestamp, type PreparedPDF } from "../../../core/src/pdf/prepare.js";
 import { MAX_BATCH_TIMESTAMP_VERIFICATION_BYTES } from "../../../core/src/constants.js";
@@ -90,7 +91,7 @@ function withByteRange(
 
 async function signedPdfForRange(
     byteRange?: ByteRange
-): Promise<{ pdf: Uint8Array; token: Uint8Array; timestamp: ExtractedTimestamp }> {
+): Promise<{ pdf: Uint8Array; token: Uint8Array; timestamp: VerifiableTimestamp }> {
     const original = await preparePdfForTimestamp(minimalPdf(), { signatureSize: 4096 });
     // The token commits to the malformed covered bytes, but the embed
     // primitive only accepts a self-consistent PreparedPDF: embed into the
@@ -179,7 +180,7 @@ async function chainedTimestampPdf(count: number): Promise<Uint8Array> {
     return pdf;
 }
 
-function tamperCoveredWhitespace(pdf: Uint8Array, timestamp: ExtractedTimestamp): Uint8Array {
+function tamperCoveredWhitespace(pdf: Uint8Array, timestamp: VerifiableTimestamp): Uint8Array {
     const tampered = new Uint8Array(pdf);
     for (const [offset, length] of [
         [timestamp.byteRange[0], timestamp.byteRange[1]],
@@ -209,7 +210,7 @@ describe("RFC 3161 PDF ByteRange geometry", () => {
         async (_: string, range: ByteRange) => {
             const reference = await signedPdfForRange();
             const malformed = await signedPdfForRange(range);
-            const forgedTimestamp: ExtractedTimestamp = {
+            const forgedTimestamp: VerifiableTimestamp = {
                 ...reference.timestamp,
                 token: malformed.token,
                 byteRange: range,

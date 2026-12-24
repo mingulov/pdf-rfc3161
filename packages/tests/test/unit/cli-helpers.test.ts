@@ -178,7 +178,6 @@ describe("CLI Error Handling Patterns", () => {
             expect(TimestampErrorCode.PDF_ERROR).toBe("PDF_ERROR");
             expect(TimestampErrorCode.TIMEOUT).toBe("TIMEOUT");
             expect(TimestampErrorCode.UNSUPPORTED_ALGORITHM).toBe("UNSUPPORTED_ALGORITHM");
-            expect(TimestampErrorCode.LTV_ERROR).toBe("LTV_ERROR");
             expect(TimestampErrorCode.VERIFICATION_FAILED).toBe("VERIFICATION_FAILED");
         });
 

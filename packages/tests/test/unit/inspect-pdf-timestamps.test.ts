@@ -23,9 +23,9 @@ function pdf(catalog = "", fourth = "<< >>"): Uint8Array {
 async function stamp(input: Uint8Array): Promise<Uint8Array> {
     const session = new TimestampSession(input, {
         enableLTV: true,
-        prepareOptions: { signatureSize: 8192 },
+        signatureSize: 8192,
     });
-    const request = await session.createTimestampRequest({ requestCertificate: true });
+    const request = (await session.createTimestampRequest({ requestCertificate: true })).request;
     const fixture = await createRFC3161TokenFixtureFromRequest(request, { form: "response" });
     return session.embedTimestampToken(fixture.response);
 }

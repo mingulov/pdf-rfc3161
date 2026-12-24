@@ -304,12 +304,12 @@ interface LapsedSignerPdf {
 async function embedLapsedSignerPdf(): Promise<LapsedSignerPdf> {
     const session = new TimestampSession(minimalPdf(), {
         enableLTV: false,
-        prepareOptions: { signatureSize: 4096 },
+        signatureSize: 4096,
     });
-    const request = await session.createTimestampRequest({
+    const request = (await session.createTimestampRequest({
         hashAlgorithm: "SHA-256",
         requestCertificate: true,
-    });
+    })).request;
     const token = await createRFC3161TokenFixtureFromRequest(request, {
         form: "raw",
         signerValidityDates: {

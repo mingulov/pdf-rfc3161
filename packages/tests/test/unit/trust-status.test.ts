@@ -86,9 +86,10 @@ describe("status of a timestamp", () => {
     it("is valid without a trust store, and trusted only with a matching one", async () => {
         expect(await verdict(issued.pdf)).toMatchObject({ status: "valid", verified: true });
         expect(await verdict(issued.pdf, { trustStore: null })).toMatchObject({ status: "valid" });
-        expect(
-            await verdict(issued.pdf, { trustStore: storeOf(issued.root) })
-        ).toMatchObject({ status: "trusted", verified: true });
+        expect(await verdict(issued.pdf, { trustStore: storeOf(issued.root) })).toMatchObject({
+            status: "trusted",
+            verified: true,
+        });
         const { timestamps } = await inspectPdfTimestamps(issued.pdf, {
             trustStore: storeOf(issued.root),
         });
@@ -96,14 +97,14 @@ describe("status of a timestamp", () => {
     });
 
     it("is untrusted when only the trust is missing", async () => {
-        expect(
-            await verdict(issued.pdf, { trustStore: storeOf(selfSigned.signer) })
-        ).toMatchObject({
-            status: "untrusted",
-            verified: false,
-            verificationError: "Certificate chain not trusted",
-            verificationErrorCode: "VERIFICATION_FAILED",
-        });
+        expect(await verdict(issued.pdf, { trustStore: storeOf(selfSigned.signer) })).toMatchObject(
+            {
+                status: "untrusted",
+                verified: false,
+                verificationError: "Certificate chain not trusted",
+                verificationErrorCode: "VERIFICATION_FAILED",
+            }
+        );
     });
 
     it("is invalid for a changed document, whatever the trust store says", async () => {
@@ -153,15 +154,25 @@ describe("status of a timestamp", () => {
 
 describe("trusted certificates", () => {
     const text = (value: string) => new TextEncoder().encode(value);
-    const variants: [string, (root: Uint8Array) => Parameters<SimpleTrustStore["addCertificate"]>[0]][] = [
+    const variants: [
+        string,
+        (root: Uint8Array) => Parameters<SimpleTrustStore["addCertificate"]>[0],
+    ][] = [
         ["DER", (root) => root],
         ["an ArrayBuffer with DER", (root) => new Uint8Array(root).buffer],
         ["PEM text", (root) => pem(root)],
         ["a PEM file", (root) => text(pem(root))],
-        ["a PEM file with comments and several certificates", (root) =>
-            text(`# My CAs\n\n${pem(selfSigned.signer)}\nSubject: root\n${pem(root)}`)],
-        ["a parsed certificate", (root) =>
-            new pkijs.Certificate({ schema: asn1js.fromBER(new Uint8Array(root).buffer).result })],
+        [
+            "a PEM file with comments and several certificates",
+            (root) => text(`# My CAs\n\n${pem(selfSigned.signer)}\nSubject: root\n${pem(root)}`),
+        ],
+        [
+            "a parsed certificate",
+            (root) =>
+                new pkijs.Certificate({
+                    schema: asn1js.fromBER(new Uint8Array(root).buffer).result,
+                }),
+        ],
     ];
     it.each(variants)("are read from %s", async (_, make) => {
         const store = new SimpleTrustStore();

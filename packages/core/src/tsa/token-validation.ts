@@ -2,6 +2,7 @@ import * as asn1js from "asn1js";
 import * as pkijs from "pkijs";
 import { HASH_ALGORITHM_TO_OID, OID_TO_HASH_ALGORITHM } from "../constants.js";
 import {
+    type Bytes,
     TSAStatus,
     TimestampError,
     TimestampErrorCode,
@@ -61,7 +62,7 @@ interface RequestParameters {
 }
 
 export interface ValidatedTimestampToken {
-    token: Uint8Array;
+    token: Bytes;
     info: TimestampInfo;
     signerCertificate: pkijs.Certificate;
     certificates: pkijs.Certificate[];
@@ -69,7 +70,7 @@ export interface ValidatedTimestampToken {
 }
 
 export interface ParsedTimestampToken {
-    token: Uint8Array;
+    token: Bytes;
     contentInfo: pkijs.ContentInfo;
     signedData: pkijs.SignedData;
     signerInfo: pkijs.SignerInfo;
@@ -289,7 +290,7 @@ function responseStatusValue(schema: asn1js.BaseBlock): {
 }
 
 function classifyToken(bytes: Uint8Array): {
-    token: Uint8Array;
+    token: Bytes;
     contentInfo: pkijs.ContentInfo;
     responseStatus?: TSAStatus.GRANTED | TSAStatus.GRANTED_WITH_MODS;
     responseStatusString?: string;

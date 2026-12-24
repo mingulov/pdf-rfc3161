@@ -1,4 +1,4 @@
-import { TimestampError, TimestampErrorCode } from "../types.js";
+import { type Bytes, TimestampError, TimestampErrorCode } from "../types.js";
 import { monotonicNow, type MonotonicClock } from "./clock.js";
 
 /**
@@ -111,7 +111,7 @@ export async function readResponseBounded(
     response: Response,
     maxBytes: number,
     options?: BoundedReadOptions
-): Promise<Uint8Array> {
+): Promise<Bytes> {
     assertResponseCap(maxBytes);
     const signal = options?.signal;
     signal?.throwIfAborted();

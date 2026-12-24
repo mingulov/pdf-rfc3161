@@ -3,7 +3,7 @@ import {
     DEFAULT_TSA_CONFIG,
     DEFAULT_TSA_MAX_RESPONSE_BYTES,
 } from "../constants.js";
-import { type NetworkOptions, type TSAConfig } from "../types.js";
+import { type Bytes, type NetworkOptions, type TSAConfig } from "../types.js";
 import { getLogger } from "../utils/logger.js";
 import { assertTsaUrl, formatDiagnosticUrl, sanitizeTransportMessage } from "../utils/url.js";
 import { fetchBytesWithRetry } from "../utils/fetch-with-retry.js";
@@ -35,7 +35,7 @@ export async function sendTimestampRequest(
     request: Uint8Array,
     config: TSAConfig,
     options: Pick<NetworkOptions, "signal" | "fetch"> = {}
-): Promise<Uint8Array> {
+): Promise<Bytes> {
     assertTsaUrl(config);
     // Plain-HTTP requests are readable on the network; warn once per
     // operation (retries do not re-warn), except for loopback targets.

@@ -11,6 +11,11 @@
 // (`packages/core/src/pki/cert-client.ts` etc.). They are deliberately not
 // part of the supported public surface.
 
+import { fetchCertificate as downloadCertificate } from "./pki/cert-client.js";
+import { fetchCRL as downloadCRL } from "./pki/crl-client.js";
+import { fetchOCSPResponse as downloadOCSPResponse } from "./pki/ocsp-client.js";
+import type { Bytes, NetworkOptions } from "./types.js";
+
 export {
     addDSS,
     addVRIForSignature,
@@ -27,10 +32,26 @@ export { extractBytesToHash } from "./pdf/embed.js";
 export { preparePdfForTimestamp, type PreparedPDF } from "./pdf/prepare.js";
 export { getOCSPURI, createOCSPRequest, parseOCSPResponse } from "./pki/ocsp-utils.js";
 export { getCaIssuers, findIssuer } from "./pki/cert-utils.js";
-export { fetchCertificate, getCertCircuitState } from "./pki/cert-client.js";
+export { getCertCircuitState } from "./pki/cert-client.js";
 export { getCRLDistributionPoints } from "./pki/crl-utils.js";
-export { fetchCRL, parseCRLInfo, getCRLCircuitState } from "./pki/crl-client.js";
-export { fetchOCSPResponse, getOCSPCircuitState } from "./pki/ocsp-client.js";
+export { parseCRLInfo, getCRLCircuitState } from "./pki/crl-client.js";
+export { getOCSPCircuitState } from "./pki/ocsp-client.js";
+
+/** How to download: own `fetch`, and a signal to cancel. */
+export type DownloadOptions = Pick<NetworkOptions, "signal" | "fetch">;
+
+// The budget for the downloads of one operation stays an internal option.
+/** Downloads a certificate or PKCS #7 file, as given by a CA issuers address. */
+export const fetchCertificate: (url: string, options?: DownloadOptions) => Promise<Bytes> =
+    downloadCertificate;
+/** Downloads a CRL in DER. */
+export const fetchCRL: (url: string, options?: DownloadOptions) => Promise<Bytes> = downloadCRL;
+/** Sends a request from `createOCSPRequest` and returns the response in DER. */
+export const fetchOCSPResponse: (
+    url: string,
+    request: Uint8Array,
+    options?: DownloadOptions
+) => Promise<Bytes> = downloadOCSPResponse;
 
 // Diagnostic URL rendering (origin plus path; credentials, query, and
 // fragment removed) for CLI output and other log paths that echo URLs.
