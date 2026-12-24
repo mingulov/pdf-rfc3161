@@ -125,6 +125,37 @@ describe("RFC 5544 TimeStampedData", () => {
             expect(parsed.metaData?.otherMetaData?.["1.2.3.4"]).toEqual(["custom", "metadata"]);
         });
 
+        it.each(["author", "", "1", "1.2.x", "1..2", "1.02.3", "3.1.2", "1.40.2"])(
+            "rejects the metadata key %j, which is not an object identifier",
+            (key) => {
+                expect(() =>
+                    createTimeStampedData(mockToken, {
+                        data: testData,
+                        otherMetaData: { [key]: ["Alice"] },
+                    })
+                ).toThrow(
+                    expect.objectContaining({
+                        code: TimestampErrorCode.INVALID_ARGUMENT,
+                        message: expect.stringContaining(JSON.stringify(key)) as string,
+                    })
+                );
+            }
+        );
+
+        it("claims that the timestamp covers the metadata only when asked to", () => {
+            const metaData = (hashProtected?: boolean) =>
+                parseTimeStampedData(
+                    createTimeStampedData(mockToken, {
+                        data: testData,
+                        fileName: "test.pdf",
+                        ...(hashProtected === undefined ? {} : { hashProtected }),
+                    })
+                ).metaData;
+
+            expect(metaData()?.hashProtected).toBe(false);
+            expect(metaData(true)?.hashProtected).toBe(true);
+        });
+
         it("should reject an envelope with trailing bytes", () => {
             const envelope = createTimeStampedData(mockToken, {
                 data: testData,
@@ -365,7 +396,9 @@ describe("RFC 5544 TimeStampedData", () => {
 
         it("rejects a missing temporalEvidence with the stable message", () => {
             expectStableRejection(
-                envelopeWithInner(new asn1js.Sequence({ value: [new asn1js.Integer({ value: 1 })] }))
+                envelopeWithInner(
+                    new asn1js.Sequence({ value: [new asn1js.Integer({ value: 1 })] })
+                )
             );
         });
 

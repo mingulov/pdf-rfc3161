@@ -31,9 +31,12 @@ export interface TimeStampedDataOptions {
     fileName?: string;
     /** MIME type metadata */
     mediaType?: string;
-    /** Additional custom metadata */
+    /** More metadata: values by object identifier, such as `{ "1.2.3.4": ["value"] }` */
     otherMetaData?: Record<string, string[]>;
-    /** Whether the data hash is protected (default: true) */
+    /**
+     * Set this only when the first timestamp covers the DER-encoded metadata
+     * followed by the data (default: false).
+     */
     hashProtected?: boolean;
 }
 
@@ -295,10 +298,13 @@ export function extractTimestampsFromEnvelope(envelope: Uint8Array): Uint8Array[
 }
 
 /**
- * Verifies that a TimeStampedData envelope is properly structured.
+ * Checks only the structure of a TimeStampedData envelope.
+ *
+ * It checks neither the timestamps nor whether they belong to the data, so the
+ * result is also true after the data or a token was replaced.
  *
  * @param envelope - TimeStampedData envelope to verify
- * @returns True if envelope is valid
+ * @returns True if the envelope can be parsed and contains a token
  */
 export function verifyTimeStampedDataEnvelope(envelope: Uint8Array): boolean {
     try {
@@ -311,6 +317,17 @@ export function verifyTimeStampedDataEnvelope(envelope: Uint8Array): boolean {
 
 // Helper functions
 
+/** True when the text survives encoding; asn1js turns anything else into an empty identifier. */
+function isObjectIdentifier(text: string): boolean {
+    const encoded = new asn1js.ObjectIdentifier({ value: text }).toBER(false);
+    const decoded = asn1js.fromBER(encoded).result;
+    return (
+        text !== "" &&
+        decoded instanceof asn1js.ObjectIdentifier &&
+        decoded.valueBlock.toString() === text
+    );
+}
+
 function createMetaData(options: TimeStampedDataOptions): asn1js.Sequence | undefined {
     if (!options.fileName && !options.mediaType && !options.otherMetaData) {
         return undefined;
@@ -318,7 +335,7 @@ function createMetaData(options: TimeStampedDataOptions): asn1js.Sequence | unde
 
     const metaDataItems: asn1js.AsnType[] = [
         // hashProtected BOOLEAN
-        new asn1js.Boolean({ value: options.hashProtected ?? true }),
+        new asn1js.Boolean({ value: options.hashProtected ?? false }),
     ];
 
     // fileName Utf8String OPTIONAL
@@ -335,6 +352,12 @@ function createMetaData(options: TimeStampedDataOptions): asn1js.Sequence | unde
     if (options.otherMetaData) {
         const attributes: asn1js.Sequence[] = [];
         for (const [key, values] of Object.entries(options.otherMetaData)) {
+            if (!isObjectIdentifier(key)) {
+                throw new TimestampError(
+                    TimestampErrorCode.INVALID_ARGUMENT,
+                    `otherMetaData key ${JSON.stringify(key)} must be an object identifier such as 1.2.3.4`
+                );
+            }
             const attrValues = values.map((value: string) => new asn1js.Utf8String({ value }));
             attributes.push(
                 new asn1js.Sequence({
