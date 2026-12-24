@@ -579,7 +579,7 @@ The library implements or aims to support the following standards:
 | **RFC 3161**                 | Time-Stamp Protocol (Core implementation)                                                            |
 | **RFC 5816**                 | ESSCertIDv2 (Supported via dependencies)                                                             |
 | **RFC 6960**                 | OCSP (Implemented for LTV)                                                                           |
-| **RFC 5544**                 | TimeStampedData envelope (Implemented; see `pdf-rfc3161/rfcs/rfc5544`)                               |
+| **RFC 5544**                 | TimeStampedData envelope (own encoding, not readable by other tools; see `pdf-rfc3161/rfcs/rfc5544`) |
 | **RFC 8933**                 | CMS Algorithm Identifier Protection (Implemented; see `pdf-rfc3161/rfcs/rfc8933`)                    |
 | **ETSI EN 319 142-1 V1.2.1** | DocTimeStamp and DSS/VRI structural interoperability baseline; not a general PAdES conformance claim |
 
