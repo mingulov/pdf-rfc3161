@@ -1,76 +1,38 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, resolve, relative } from "node:path";
-import { test } from "vitest";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { expect, test } from "vitest";
 
-/**
- * This test ensures that all source code and documentation files contain only ASCII characters.
- * It prevents emojis, smart quotes, long dashes, and other non-standard characters from being committed.
- */
+const ROOT = resolve(__dirname, "../../../..");
+const SOURCE_FILE = /\.(?:ts|tsx|js|cjs|mjs|json|md|css|html|yml)$/;
 
-const EXTENSIONS = [".ts", ".js", ".cjs", ".mjs", ".md", ".json"];
-const EXCLUDE_DIRS = [
-    "node_modules",
-    ".git",
-    "dist",
-    "coverage",
-    ".corpus",
-    // Generated, gitignored external-validation cache; not repository source.
-    ".pades-oracles",
-    "docs",
-    // T16 Jazzer pilot regeneration output (transpiled ESM + run workdirs).
-    "build",
-    "work",
-];
-const EXCLUDE_FILES = ["dummy_token.der"]; // Specific binary fixtures or third-party files
-
-function getFiles(dir: string, allFiles: string[] = []): string[] {
-    const files = readdirSync(dir);
-    for (const file of files) {
-        const path = join(dir, file);
-        if (EXCLUDE_DIRS.includes(file)) continue;
-        if (EXCLUDE_FILES.includes(file)) continue;
-
-        if (statSync(path).isDirectory()) {
-            getFiles(path, allFiles);
-        } else {
-            if (EXTENSIONS.some((ext) => file.endsWith(ext))) {
-                allFiles.push(path);
-            }
-        }
-    }
-    return allFiles;
+/** Everything in the packages that is committed, or would be. */
+function sourceFiles(): string[] {
+    const listed = execFileSync(
+        "git",
+        ["ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate", "packages", ".github"],
+        { cwd: ROOT, encoding: "utf8" }
+    );
+    const deleted = execFileSync("git", ["ls-files", "--deleted"], { cwd: ROOT, encoding: "utf8" });
+    const gone = new Set(deleted.split("\n"));
+    return listed.split("\n").filter((file) => SOURCE_FILE.test(file) && !gone.has(file));
 }
 
-const rootDir = resolve(__dirname, "../..");
-const filesToLink = getFiles(rootDir);
+// Emojis, typographic quotes and long dashes are easy to add by accident.
+test("source files of all packages contain only ASCII characters", () => {
+    const files = sourceFiles();
+    expect(files).toContain("packages/core/src/index.ts");
+    expect(files).toContain("packages/cli/src/cli.ts");
 
-test("all files should contain only ASCII characters", () => {
-    const violations: { file: string; line: number; char: string }[] = [];
-
-    for (const file of filesToLink) {
-        const content = readFileSync(file, "utf8");
-        const lines = content.split("\n");
-
-        for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-            if (line === undefined) continue;
-            // Use range that avoids control characters if possible, or just printable ASCII
-            const asciiRegex = /[^\x20-\x7E\t\r\n]/;
-            const match = asciiRegex.exec(line);
-            if (match) {
-                violations.push({
-                    file: relative(rootDir, file),
-                    line: i + 1,
-                    char: match[0],
-                });
-            }
-        }
-    }
-
-    if (violations.length > 0) {
-        const message = violations
-            .map((v) => `${v.file}:${String(v.line)} - found non-ASCII character: "${v.char}"`)
-            .join("\n");
-        throw new Error(`Non-ASCII characters found in the following files:\n${message}`);
-    }
+    const violations = files.flatMap((file) =>
+        readFileSync(join(ROOT, file), "utf8")
+            .split("\n")
+            .flatMap((line, index) => {
+                const character = /[^\x20-\x7E\t\r]/.exec(line)?.[0];
+                return character === undefined
+                    ? []
+                    : [`${file}:${String(index + 1)} contains ${JSON.stringify(character)}`];
+            })
+    );
+    expect(violations).toEqual([]);
 });

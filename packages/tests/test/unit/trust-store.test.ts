@@ -57,15 +57,9 @@ describe("SimpleTrustStore", () => {
     });
 
     describe("addCertificate", () => {
-        it("should add a pkijs.Certificate directly", () => {
-            trustStore.addCertificate(rootCert);
-            expect(() => trustStore.verifyChain([rootCert])).not.toThrow();
-        });
-
-        it("should add a DER-encoded certificate", () => {
-            const der = rootCert.toSchema().toBER(false);
-            trustStore.addCertificate(new Uint8Array(der));
-            expect(() => trustStore.verifyChain([rootCert])).not.toThrow();
+        it("should add a DER-encoded certificate", async () => {
+            trustStore.addCertificate(new Uint8Array(rootCert.toSchema().toBER(false)));
+            await expect(trustStore.verifyChain([rootCert])).resolves.toBe(true);
         });
 
         it("should throw on invalid DER bytes", () => {
@@ -73,27 +67,6 @@ describe("SimpleTrustStore", () => {
             expect(() => {
                 trustStore.addCertificate(invalidDer);
             }).toThrow();
-        });
-
-        it("should handle multiple certificates", async () => {
-            const rootCert2 = await createTestCertificate("Test Root CA 2", true);
-            trustStore.addCertificate(rootCert);
-            trustStore.addCertificate(rootCert2);
-            expect(() => trustStore.verifyChain([rootCert])).not.toThrow();
-        });
-
-        it("should handle empty array", () => {
-            trustStore.addCertificate(rootCert);
-            expect(() => trustStore.verifyChain([])).not.toThrow();
-        });
-
-        it("should store certificates for later verification", async () => {
-            const cert1 = await createTestCertificate("CA 1", true);
-            const cert2 = await createTestCertificate("CA 2", true);
-            trustStore.addCertificate(cert1);
-            trustStore.addCertificate(cert2);
-            expect(() => trustStore.verifyChain([cert1])).not.toThrow();
-            expect(() => trustStore.verifyChain([cert2])).not.toThrow();
         });
     });
 

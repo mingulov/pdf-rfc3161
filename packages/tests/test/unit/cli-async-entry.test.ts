@@ -60,6 +60,18 @@ describe("CLI async entry (R5)", () => {
         });
     });
 
+    it("runs whatever the environment contains", () => {
+        // Tests once set this variable, and the published CLI then did nothing.
+        const spawned = spawnSync(NODE, [CLI_DIST_PATH, "--version"], {
+            encoding: "utf8",
+            env: { ...process.env, CLI_TEST_MODE: "true" },
+            timeout: 15000,
+        });
+
+        expect(spawned.status).toBe(0);
+        expect(spawned.stdout).toMatch(/^\d+\.\d+\.\d+/);
+    });
+
     it("reports a caught async failure with exit 1 and no unhandled rejection", () => {
         withTempDirectory((directory: string) => {
             const missing = join(directory, "missing.pdf");
@@ -89,7 +101,6 @@ describe("CLI async entry (R5)", () => {
                     "const dist = process.argv[2];",
                     "const target = process.argv[3];",
                     "process.argv = ['node', dist, 'verify', target];",
-                    "delete process.env.CLI_TEST_MODE;",
                     "process.exit = (code) => { throw new Error(`exit-intercepted:${String(code)}`); };",
                     "process.on('unhandledRejection', () => { console.error('HARNESS-UNHANDLED-REJECTION'); });",
                     "require(dist);",

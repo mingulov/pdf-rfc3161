@@ -32,7 +32,6 @@ describe("CLI timestamp without the requested LTV data", () => {
 
     beforeEach(() => {
         vi.resetModules();
-        vi.stubEnv("CLI_TEST_MODE", "true");
         directory = mkdtempSync(join(tmpdir(), "pdf-rfc3161-cli-ltv-"));
         failSecondRequest = false;
         changeCertificate = false;

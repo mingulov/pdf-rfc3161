@@ -77,28 +77,6 @@ describe("DefaultFetcher", () => {
         globalThis.fetch = originalFetch;
     });
 
-    describe("Constructor", () => {
-        it("should use default timeout and maxRetries", () => {
-            const defaultFetcher = new DefaultFetcher();
-            expect(defaultFetcher).toBeInstanceOf(DefaultFetcher);
-        });
-
-        it("should accept custom timeout", () => {
-            const customFetcher = new DefaultFetcher({ timeout: 10000 });
-            expect(customFetcher).toBeInstanceOf(DefaultFetcher);
-        });
-
-        it("should accept custom maxRetries", () => {
-            const customFetcher = new DefaultFetcher({ maxRetries: 5 });
-            expect(customFetcher).toBeInstanceOf(DefaultFetcher);
-        });
-
-        it("should accept both custom options", () => {
-            const customFetcher = new DefaultFetcher({ timeout: 15000, maxRetries: 2 });
-            expect(customFetcher).toBeInstanceOf(DefaultFetcher);
-        });
-    });
-
     describe("fetchOCSP", () => {
         it("should successfully fetch OCSP response on first attempt", async () => {
             const ocspResponse = new Uint8Array([0x30, 0x06, 0x02, 0x01, 0x00]);
@@ -248,19 +226,6 @@ describe("DefaultFetcher", () => {
             expect(error).toEqual(originalError);
         });
 
-        it("should use custom timeout from constructor", async () => {
-            const shortTimeoutFetcher = new DefaultFetcher({ timeout: 100 });
-            const ocspRequest = new Uint8Array([0x01, 0x02, 0x03]);
-
-            rejectOnAttemptAbort();
-
-            const error = await expectRejected(
-                shortTimeoutFetcher.fetchOCSP("http://ocsp.example.com", ocspRequest)
-            );
-            expect(error).toBeInstanceOf(TimestampError);
-            expect((error as TimestampError).code).toBe(TimestampErrorCode.TIMEOUT);
-        });
-
         it("should use custom maxRetries from constructor", async () => {
             const twoRetriesFetcher = new DefaultFetcher({ maxRetries: 1 });
             const ocspRequest = new Uint8Array([0x01, 0x02, 0x03]);
@@ -401,18 +366,6 @@ describe("DefaultFetcher", () => {
             expect(error).toEqual(originalError);
         });
 
-        it("should use custom timeout from constructor", async () => {
-            const shortTimeoutFetcher = new DefaultFetcher({ timeout: 100 });
-
-            rejectOnAttemptAbort();
-
-            const error = await expectRejected(
-                shortTimeoutFetcher.fetchCRL("http://crl.example.com")
-            );
-            expect(error).toBeInstanceOf(TimestampError);
-            expect((error as TimestampError).code).toBe(TimestampErrorCode.TIMEOUT);
-        });
-
         it("should use custom maxRetries from constructor", async () => {
             const twoRetriesFetcher = new DefaultFetcher({ maxRetries: 1 });
 
@@ -427,62 +380,39 @@ describe("DefaultFetcher", () => {
         });
     });
 
-    describe("Exponential Backoff", () => {
-        it("should retry on every failed attempt up to maxRetries", async () => {
-            const ocspRequest = new Uint8Array([0x01, 0x02, 0x03]);
+    describe("options", () => {
+        const request = new Uint8Array([0x01, 0x02, 0x03]);
 
-            mockFetch.mockRejectedValue(new Error("Network error"));
+        it.each([
+            ["OCSP", (f: DefaultFetcher) => f.fetchOCSP("http://ocsp.example.com", request)],
+            ["CRL", (f: DefaultFetcher) => f.fetchCRL("http://crl.example.com")],
+        ])("waits 0.5, 1 and 2 seconds between %s attempts", async (_name, fetchOnce) => {
+            const attempts: number[] = [];
+            const start = Date.now();
+            mockFetch.mockImplementation(() => {
+                attempts.push(Date.now() - start);
+                return Promise.reject(new Error("Network error"));
+            });
 
-            const error = await expectRejected(
-                fetcher.fetchOCSP("http://ocsp.example.com", ocspRequest)
+            await expectRejected(fetchOnce(new DefaultFetcher({ maxRetries: 3 })));
+            expect(attempts).toEqual([0, 500, 1500, 3500]);
+        });
+
+        it.each([
+            ["OCSP", (f: DefaultFetcher) => f.fetchOCSP("http://ocsp.example.com", request)],
+            ["CRL", (f: DefaultFetcher) => f.fetchCRL("http://crl.example.com")],
+        ])("gives up on a silent %s server exactly at the timeout", async (_name, fetchOnce) => {
+            rejectOnAttemptAbort();
+            let error: unknown;
+            void fetchOnce(new DefaultFetcher({ timeout: 100, maxRetries: 0 })).catch(
+                (reason: unknown) => {
+                    error = reason;
+                }
             );
-            expect(error).toBeInstanceOf(TimestampError);
-
-            expect(mockFetch).toHaveBeenCalledTimes(4); // 1 initial + 3 retries
-        });
-
-        it("should not delay on first attempt", async () => {
-            const ocspResponse = new Uint8Array([0x30, 0x06, 0x02, 0x01, 0x00]);
-            const ocspRequest = new Uint8Array([0x01, 0x02, 0x03]);
-
-            mockFetch.mockResolvedValue(okResponse(ocspResponse));
-
-            // Use real timers temporarily so Date.now() measurements actually
-            // reflect wall clock for this assertion.
-            vi.useRealTimers();
-            const startTime = Date.now();
-            await fetcher.fetchOCSP("http://ocsp.example.com", ocspRequest);
-            const elapsed = Date.now() - startTime;
-            vi.useFakeTimers();
-
-            expect(elapsed).toBeLessThan(100);
-        });
-    });
-
-    describe("Interface Compliance", () => {
-        it("should implement RevocationDataFetcher interface", () => {
-            const fetcher = new DefaultFetcher();
-
-            expect(typeof fetcher.fetchOCSP).toBe("function");
-            expect(typeof fetcher.fetchCRL).toBe("function");
-        });
-
-        it("fetchOCSP should accept url string and request Uint8Array", async () => {
-            const ocspRequest = new Uint8Array([0x01, 0x02, 0x03]);
-
-            mockFetch.mockResolvedValue(okResponse(new Uint8Array([0x01, 0x02])));
-
-            const result = await fetcher.fetchOCSP("http://test.com", ocspRequest);
-
-            expect(result).toBeInstanceOf(Uint8Array);
-        });
-
-        it("fetchCRL should accept url string and return Promise<Uint8Array>", async () => {
-            mockFetch.mockResolvedValue(okResponse(new Uint8Array([0x01, 0x02])));
-
-            const result = await fetcher.fetchCRL("http://test.com");
-
-            expect(result).toBeInstanceOf(Uint8Array);
+            await vi.advanceTimersByTimeAsync(99);
+            expect(error).toBeUndefined();
+            await vi.advanceTimersByTimeAsync(1);
+            expect((error as TimestampError).code).toBe(TimestampErrorCode.TIMEOUT);
         });
     });
 

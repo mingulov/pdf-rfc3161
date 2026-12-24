@@ -1,8 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const originalCliTestMode = process.env.CLI_TEST_MODE;
-process.env.CLI_TEST_MODE = "true";
-
 vi.mock("../../../core/src/index.js", () => ({
     timestampPdf: vi.fn(),
     archiveTimestamp: vi.fn(),
@@ -91,5 +88,3 @@ describe("CLI verbose TSA output redaction (T12 log audit)", () => {
         }
     });
 });
-
-process.env.CLI_TEST_MODE = originalCliTestMode;

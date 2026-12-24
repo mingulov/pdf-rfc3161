@@ -20,24 +20,16 @@ describe("Regression: OCSP Response Parsing", () => {
         // Before fix: Threw "OCSP responder error: Unknown error" because it misread the object as implicit number check fail
         // After fix: correctly sees 0 (SUCCESSFUL), proceeds, then throws "no responseBytes" (expected)
 
-        try {
-            parseOCSPResponse(successfulResponse);
-        } catch (error: any) {
-            expect(error.message).toBe("OCSP response has no responseBytes");
-        }
+        expect(() => parseOCSPResponse(successfulResponse)).toThrow(
+            "OCSP response has no responseBytes"
+        );
     });
 
     it("should correctly parse status 'internalError' (2) from DER", () => {
         // DER: SEQUENCE(0x30) len 0x03 -> ENUMERATED(0x0a) len 0x01 val 0x02
         const errorResponse = new Uint8Array([0x30, 0x03, 0x0a, 0x01, 0x02]);
 
-        try {
-            parseOCSPResponse(errorResponse);
-        } catch (error: any) {
-            // Should properly identify the error code
-            expect(error.message).toContain("Internal Error");
-            expect(error.message).toContain("code: 2");
-        }
+        expect(() => parseOCSPResponse(errorResponse)).toThrow(/Internal Error.*code: 2/);
     });
 
     it("should correctly parse status 'revoked' (1) from DER", () => {

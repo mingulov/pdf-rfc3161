@@ -11,7 +11,10 @@ import { createTimestampRequest } from "../../../core/src/tsa/request.js";
 import { validateTimestampToken } from "../../../core/src/tsa/token-validation.js";
 import { TimestampErrorCode, type HashAlgorithm } from "../../../core/src/types.js";
 import { toArrayBuffer } from "../../../core/src/utils.js";
-import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";
+import {
+    createRFC3161TokenFixtureFromRequest,
+    FIXTURE_GENTIME_ISO,
+} from "../fixtures/rfc3161-token.js";
 
 // T14: deterministic digest/nonce binding properties (TSQ <-> TSR).
 //
@@ -567,9 +570,14 @@ describe("request binding properties (T14)", () => {
                 `-----BEGIN CERTIFICATE-----\n${pemLines.join("\n")}\n-----END CERTIFICATE-----\n`
             );
 
+            const fixtureTime = String(Date.parse(FIXTURE_GENTIME_ISO) / 1000);
             const verify = spawnSync(
                 "openssl",
-                ["ts", "-verify", "-queryfile", queryPath, "-in", replyPath, "-CAfile", caPath],
+                // The certificate of the fixture ends in 2030.
+                [
+                    ["ts", "-verify", "-attime", fixtureTime],
+                    ["-queryfile", queryPath, "-in", replyPath, "-CAfile", caPath],
+                ].flat(),
                 { encoding: "utf8" }
             );
             const verifyOutput = `${verify.stdout}${verify.stderr}`;

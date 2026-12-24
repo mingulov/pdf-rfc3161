@@ -1,21 +1,13 @@
-import { describe, it, expect, beforeAll } from "vitest";
-
-// Prevent program.parse() side-effect during import.
-beforeAll(() => {
-    process.env.CLI_TEST_MODE = "true";
-});
+import { describe, it, expect } from "vitest";
+import { program } from "../../../cli/src/cli.js";
 
 describe("CLI smoke test", () => {
-    it("registers the expected top-level commands", async () => {
-        const { program } = await import("../../../cli/src/cli");
-
+    it("registers the expected top-level commands", () => {
         const names = program.commands.map((c) => c.name()).sort();
         expect(names).toEqual(["archive", "timestamp", "verify"]);
     });
 
-    it("help output includes program name and key commands", async () => {
-        const { program } = await import("../../../cli/src/cli");
-
+    it("help output includes program name and key commands", () => {
         const help = program.helpInformation();
         expect(help).toContain("Usage:");
         expect(help).toContain("pdf-rfc3161");
@@ -24,9 +16,7 @@ describe("CLI smoke test", () => {
         expect(help).toContain("verify");
     });
 
-    it("timestamp command exposes --algorithm with SHA-256 default", async () => {
-        const { program } = await import("../../../cli/src/cli");
-
+    it("timestamp command exposes --algorithm with SHA-256 default", () => {
         const cmd = program.commands.find((c) => c.name() === "timestamp");
         expect(cmd).toBeDefined();
         const help = cmd!.helpInformation();
@@ -39,9 +29,7 @@ describe("CLI smoke test", () => {
         expect(help).toContain("--timeout");
     });
 
-    it("verify command exposes --rfc8933 flag", async () => {
-        const { program } = await import("../../../cli/src/cli");
-
+    it("verify command exposes --rfc8933 flag", () => {
         const cmd = program.commands.find((c) => c.name() === "verify");
         expect(cmd).toBeDefined();
         const help = cmd!.helpInformation();
@@ -49,9 +37,7 @@ describe("CLI smoke test", () => {
         expect(help).toContain("--ignore-encryption");
     });
 
-    it("archive command exposes --name option with default", async () => {
-        const { program } = await import("../../../cli/src/cli");
-
+    it("archive command exposes --name option with default", () => {
         const cmd = program.commands.find((c) => c.name() === "archive");
         expect(cmd).toBeDefined();
         const help = cmd!.helpInformation();

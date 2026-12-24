@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
 
+## [Unreleased]
+
+### Fixed
+
+- The CLI did nothing, without a message, when the environment contained
+  `CLI_TEST_MODE=true`.
+
 ## [0.4.4] - 2026-12-24
 
 Scripts that call `pdf-rfc3161 verify` should check its new exit codes; see

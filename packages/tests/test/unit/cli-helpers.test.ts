@@ -1,16 +1,6 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect } from "vitest";
+import { generateOutputFilename } from "../../../cli/src/cli.js";
 import { TimestampError, TimestampErrorCode } from "../../../core/src/types.js";
-
-// Set CLI_TEST_MODE before importing the CLI module
-const originalEnv = process.env.CLI_TEST_MODE;
-process.env.CLI_TEST_MODE = "true";
-
-// Import the CLI module with the environment variable set
-const { generateOutputFilename } = await import("../../../cli/src/cli");
-
-afterEach(() => {
-    process.env.CLI_TEST_MODE = originalEnv;
-});
 
 describe("CLI Helper Functions", () => {
     describe("generateOutputFilename", () => {

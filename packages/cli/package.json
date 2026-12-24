@@ -33,7 +33,7 @@
     "scripts": {
         "build": "tsup",
         "dev": "tsup --watch",
-        "start": "tsx src/cli.ts",
+        "start": "tsx src/main.ts",
         "typecheck": "tsc --noEmit",
         "lint": "eslint src scripts --fix",
         "prepack": "pnpm run build"
