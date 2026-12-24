@@ -2,7 +2,7 @@ import * as asn1js from "asn1js";
 import * as pkijs from "pkijs";
 import { TimestampError, TimestampErrorCode } from "../types.js";
 import { toArrayBuffer } from "../utils.js";
-import { ensureWebCrypto } from "../utils/web-crypto.js";
+import { subtleCrypto } from "../utils/web-crypto.js";
 import { verifyIssuance } from "./cert-utils.js";
 import {
     createDerDecodeBudget,
@@ -415,7 +415,7 @@ async function responderIdMatchesCert(
         }
         if (responderID instanceof asn1js.OctetString) {
             const contents = cert.subjectPublicKeyInfo.subjectPublicKey.valueBlock.valueHexView;
-            const digest = await globalThis.crypto.subtle.digest("SHA-1", toArrayBuffer(contents));
+            const digest = await subtleCrypto().digest("SHA-1", toArrayBuffer(contents));
             return bytesEqual(
                 new Uint8Array(digest),
                 new Uint8Array(responderID.valueBlock.valueHexView)
@@ -1488,7 +1488,7 @@ async function evaluateOCSPEvidence(
         }
     }
 
-    await ensureWebCrypto();
+    subtleCrypto();
     // The issuer is one candidate among the embedded delegates: when its
     // key does not verify, matching delegates still get their turn
     // instead of the first failure deciding alone.

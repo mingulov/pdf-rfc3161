@@ -18,12 +18,9 @@ import {
 } from "../types.js";
 import { toArrayBuffer, bytesToHex, extractBytesFromByteRange } from "../utils.js";
 import { snapshotDateMs } from "../utils/date.js";
-import {
-    MAX_GROWN_PDF_SIZE,
-    assertPdfWithinSize,
-    batchVerificationByteLimit,
-} from "../constants.js";
-import { ensureWebCrypto } from "../utils/web-crypto.js";
+import { MAX_GROWN_PDF_SIZE, readPdfInput, batchVerificationByteLimit } from "../constants.js";
+import { toBytes } from "../utils/input.js";
+import { subtleCrypto } from "../utils/web-crypto.js";
 import { parsePdfDate } from "../utils/pdf-date.js";
 import { type DSSInfo, readDSSInfo } from "./dss-info.js";
 import { hexStringSpan, loadPdfDocument } from "./load.js";
@@ -49,6 +46,21 @@ import {
 import { assertTimestampByteRange, type ByteRange } from "./signed-revision.js";
 
 /**
+ * What is known about a timestamp:
+ *
+ * - `"unchecked"`: nothing yet, as after `extractTimestamps`, or a check could
+ *   not run. Then `verificationError` says why.
+ * - `"invalid"`: a check failed. The document or the timestamp was changed, or
+ *   the TSA certificate may not issue timestamps.
+ * - `"untrusted"`: every other check passed, but the trust store does not trust
+ *   the TSA.
+ * - `"valid"`: every check passed. No trust store was given, so anybody can
+ *   have issued the timestamp.
+ * - `"trusted"`: every check passed, and the trust store trusts the TSA.
+ */
+export type TimestampStatus = "unchecked" | "invalid" | "untrusted" | "valid" | "trusted";
+
+/**
  * Information about an extracted timestamp signature from a PDF
  */
 export interface ExtractedTimestamp {
@@ -72,7 +84,12 @@ export interface ExtractedTimestamp {
     fieldName: string;
     /** Whether the signature covers the entire document */
     coversWholeDocument: boolean;
-    /** Whether the signature is cryptographically valid */
+    /** What is known about the timestamp, trust included. */
+    status: TimestampStatus;
+    /**
+     * Whether every requested check passed: true for the status `"valid"` and
+     * `"trusted"`. False also before any check; see `status`.
+     */
     verified: boolean;
     /** Verification error message if verification failed */
     verificationError?: string;
@@ -204,10 +221,7 @@ function isDocumentTimestampType(value: unknown): boolean {
     return value instanceof PDFName && value.toString() === "/DocTimeStamp";
 }
 
-function resolveIndirectPdfObject(
-    context: PDFDocument["context"],
-    value: unknown
-): unknown {
+function resolveIndirectPdfObject(context: PDFDocument["context"], value: unknown): unknown {
     return value instanceof PDFRef ? context.lookup(value) : value;
 }
 
@@ -241,9 +255,7 @@ interface TimestampPlaceholderValue {
 
 type TimestampSignatureValue = ParsedTimestampSignatureValue | TimestampPlaceholderValue;
 
-type CachedTimestampSignatureValue =
-    | { value: TimestampSignatureValue }
-    | { error: unknown };
+type CachedTimestampSignatureValue = { value: TimestampSignatureValue } | { error: unknown };
 
 interface TimestampFieldDescriptor {
     fieldName: string;
@@ -270,13 +282,11 @@ function collectTimestampFieldDescriptors(
             // FT and V are inheritable AcroForm field attributes. The shared
             // traversal resolves direct and indirect /Kids nodes while keeping
             // a fully qualified field name for each unique field node.
-            const ft = resolveIndirectPdfObject(
-                pdfDoc.context,
-                fieldEntry.inheritedValue("FT")
-            );
+            const ft = resolveIndirectPdfObject(pdfDoc.context, fieldEntry.inheritedValue("FT"));
             if (ft?.toString() !== "/Sig") continue;
 
-            const fieldName = fieldEntry.fieldName ?? fieldNameForDiscovery(fieldEntry.field, index);
+            const fieldName =
+                fieldEntry.fieldName ?? fieldNameForDiscovery(fieldEntry.field, index);
             const fieldMarksRfc3161 = isRfc3161SubFilter(
                 resolveIndirectPdfObject(pdfDoc.context, fieldEntry.inheritedValue("SubFilter"))
             );
@@ -297,9 +307,7 @@ function collectTimestampFieldDescriptors(
                     ? inheritedValue
                     : undefined;
             const sigValue =
-                sigValueRef instanceof PDFRef
-                    ? pdfDoc.context.lookup(sigValueRef)
-                    : sigValueRef;
+                sigValueRef instanceof PDFRef ? pdfDoc.context.lookup(sigValueRef) : sigValueRef;
             if (!(sigValue instanceof PDFDict) || sigValueRef === undefined) {
                 if (fieldMarksRfc3161 || fieldMarksDocumentTimestamp) {
                     recordUnreadableTimestamp(fieldName, "The signature value is not a dictionary");
@@ -311,7 +319,9 @@ function collectTimestampFieldDescriptors(
             // Archive renewal requires the exact Type/SubFilter pair and
             // reports either one alone as a malformed timestamp candidate.
             const valueMarksRfc3161 = isRfc3161SubFilter(sigValue.get(PDFName.of("SubFilter")));
-            const valueMarksDocumentTimestamp = isDocumentTimestampType(sigValue.get(PDFName.of("Type")));
+            const valueMarksDocumentTimestamp = isDocumentTimestampType(
+                sigValue.get(PDFName.of("Type"))
+            );
             if (archiveDetailed && valueMarksRfc3161 !== valueMarksDocumentTimestamp) {
                 recordUnreadableTimestamp(fieldName, "Only one of /Type and /SubFilter is right");
                 continue;
@@ -539,7 +549,7 @@ export function freezeValidationTime(options: VerificationOptions): Verification
  * @returns Array of extracted timestamps
  */
 export async function extractTimestamps(
-    pdfBytes: Uint8Array,
+    pdfBytes: Uint8Array | ArrayBuffer,
     options?: ExtractInputOptions
 ): Promise<ExtractedTimestamp[]> {
     const discovery = await discoverTimestamps(pdfBytes, options, false);
@@ -591,11 +601,11 @@ export async function assertTimestampReadable(
 }
 
 async function discoverTimestamps(
-    pdfBytes: Uint8Array,
+    pdf: Uint8Array | ArrayBuffer,
     options: ExtractInputOptions | undefined,
     archiveDetailed: boolean
 ): Promise<ArchiveTimestampDiscovery> {
-    assertPdfWithinSize(pdfBytes, options?.maxSize, MAX_GROWN_PDF_SIZE);
+    const pdfBytes = readPdfInput(pdf, options?.maxSize, MAX_GROWN_PDF_SIZE);
     let pdfDoc;
     try {
         pdfDoc = await loadPdfDocument(pdfBytes, {
@@ -604,14 +614,18 @@ async function discoverTimestamps(
     } catch (error) {
         throw new TimestampError(
             TimestampErrorCode.PDF_ERROR,
-            `Failed to parse PDF: ${error instanceof Error ? error.message : String(error)}`
+            `Failed to parse PDF: ${error instanceof Error ? error.message : String(error)}`,
+            error
         );
     }
     // pdf-lib can synthesize a document instance with no catalog for a
     // truncated header/xref. Preserve the public parse-error contract for
     // that case rather than treating it as an ordinary PDF without fields.
     if (!(pdfDoc.catalog instanceof PDFDict)) {
-        throw new TimestampError(TimestampErrorCode.PDF_ERROR, "Failed to parse PDF: missing catalog");
+        throw new TimestampError(
+            TimestampErrorCode.PDF_ERROR,
+            "Failed to parse PDF: missing catalog"
+        );
     }
 
     const timestamps: ExtractedTimestamp[] = [];
@@ -694,6 +708,7 @@ async function discoverTimestamps(
                 fieldName,
                 coversWholeDocument: parsedValue.coversWholeDocument,
                 byteRange: [...parsedValue.byteRange] as ByteRange,
+                status: "unchecked",
                 verified: false, // Not verified until verifyTimestamp is called
                 ...parsedValue.metadata,
                 ...(parsedValue.metadata.m === undefined
@@ -709,7 +724,7 @@ async function discoverTimestamps(
 }
 
 function freshVerdict(timestamp: ExtractedTimestamp): ExtractedTimestamp {
-    const result = { ...timestamp, verified: false };
+    const result: ExtractedTimestamp = { ...timestamp, status: "unchecked", verified: false };
     delete result.verificationError;
     delete result.verificationErrorCode;
     delete result.certificates;
@@ -721,21 +736,29 @@ function freshVerdict(timestamp: ExtractedTimestamp): ExtractedTimestamp {
 /**
  * Builds a `verified: false` result that always carries the adopted
  * machine-readable `verificationErrorCode`. `certificates` stays absent
- * (not undefined) when the failure precedes signer selection.
+ * (not undefined) when the failure precedes signer selection. Only a failed
+ * check makes a timestamp invalid; one that could not run leaves it unchecked.
  */
 function failVerify(
     timestamp: ExtractedTimestamp,
     verificationError: string,
     verificationErrorCode: TimestampErrorCode,
-    certificates?: pkijs.Certificate[]
+    certificates?: pkijs.Certificate[],
+    status: TimestampStatus = COULD_NOT_CHECK.has(verificationErrorCode) ? "unchecked" : "invalid"
 ): ExtractedTimestamp {
     return {
         ...freshVerdict(timestamp),
+        status,
         verificationError,
         verificationErrorCode,
         ...(certificates !== undefined && { certificates }),
     };
 }
+
+const COULD_NOT_CHECK: ReadonlySet<TimestampErrorCode> = new Set([
+    TimestampErrorCode.INVALID_ARGUMENT,
+    TimestampErrorCode.UNSUPPORTED_ALGORITHM,
+]);
 
 // Private batch bookkeeping: parse failures must preserve each alias's own
 // unverified discovery info. Never attach this marker to a public result.
@@ -749,6 +772,8 @@ async function verifyOneTimestamp(
     attempt?: VerificationAttempt
 ): Promise<ExtractedTimestamp> {
     timestamp = freshVerdict(timestamp);
+    // Throws: without it, a good document would be reported as failing.
+    subtleCrypto();
     try {
         const parsed = parseStrictTimestampToken(timestamp.token);
         timestamp.info = parsed.info;
@@ -762,14 +787,10 @@ async function verifyOneTimestamp(
         // Step 1: Verify document hash if PDF is provided. Use the parsed
         // TSTInfo rather than caller-supplied metadata.
         if (options.pdf) {
-            await ensureWebCrypto();
-            assertTimestampByteRange(
-                options.pdf,
-                timestamp.byteRange,
-                timestamp.contentsValueBytes
-            );
-            const dataToHash = extractBytesFromByteRange(options.pdf, timestamp.byteRange);
-            const hashBuffer = await crypto.subtle.digest(
+            const pdf = toBytes(options.pdf, "pdf");
+            assertTimestampByteRange(pdf, timestamp.byteRange, timestamp.contentsValueBytes);
+            const dataToHash = extractBytesFromByteRange(pdf, timestamp.byteRange);
+            const hashBuffer = await subtleCrypto().digest(
                 parsed.info.hashAlgorithm,
                 toArrayBuffer(dataToHash)
             );
@@ -789,57 +810,6 @@ async function verifyOneTimestamp(
         // by its original SID. This validates signed attributes, content digest,
         // and the CMS signature without treating certificate order as authority.
         await verifyTimestampCmsSignature(parsed.signedData, parsed.signerInfo, signingCertificate);
-
-        // If trust store is provided, verify the certificate chain
-        if (options.trustStore) {
-            // Put the SID-selected signer first: the trust store verifies
-            // chain[0] and treats the remaining CMS bag entries as untrusted
-            // path-building candidates. This remains caller-owned trust
-            // policy; self-consistency alone never establishes TSA trust.
-            const chain = [
-                signingCertificate,
-                ...certificates.filter((certificate) => certificate !== signingCertificate),
-            ];
-            // Historical requests need the store capability and a
-            // finite date; incapable stores fail loudly with a code,
-            // never silently at a wrong date.
-            const validationTime = options.chainValidationTime ?? "renewal";
-            let isTrusted: boolean;
-            // "renewal" is resolved for a list of timestamps; one alone has no newer one.
-            if (validationTime === "current" || validationTime === "renewal") {
-                isTrusted = await options.trustStore.verifyChain(chain);
-            } else {
-                const checkDate =
-                    validationTime === "genTime" ? parsed.info.genTime : validationTime;
-                if (typeof options.trustStore.verifyChainAtTime !== "function") {
-                    return failVerify(
-                        timestamp,
-                        "trust store does not support verifyChainAtTime",
-                        TimestampErrorCode.INVALID_ARGUMENT,
-                        certificates
-                    );
-                }
-                // Snapshot before the store await; the store gets a fresh Date.
-                const checkMs = snapshotDateMs(checkDate);
-                if (!Number.isFinite(checkMs)) {
-                    return failVerify(
-                        timestamp,
-                        "chainValidationTime must be a finite date",
-                        TimestampErrorCode.INVALID_ARGUMENT,
-                        certificates
-                    );
-                }
-                isTrusted = await options.trustStore.verifyChainAtTime(chain, new Date(checkMs));
-            }
-            if (!isTrusted) {
-                return failVerify(
-                    timestamp,
-                    "Certificate chain not trusted",
-                    TimestampErrorCode.VERIFICATION_FAILED,
-                    certificates
-                );
-            }
-        }
 
         // Strict RFC 3161 EKU validation. This opt-out is retained only
         // for post-embed historical verification, never the pre-embed gate.
@@ -888,8 +858,61 @@ async function verifyOneTimestamp(
             await validateTimestampESS(parsed.signerInfo, signingCertificate);
         }
 
+        // Trust comes last, so "untrusted" means that nothing else is wrong.
+        if (options.trustStore) {
+            // Put the SID-selected signer first: the trust store verifies
+            // chain[0] and treats the remaining CMS bag entries as untrusted
+            // path-building candidates. This remains caller-owned trust
+            // policy; self-consistency alone never establishes TSA trust.
+            const chain = [
+                signingCertificate,
+                ...certificates.filter((certificate) => certificate !== signingCertificate),
+            ];
+            // Historical requests need the store capability and a
+            // finite date; incapable stores fail loudly with a code,
+            // never silently at a wrong date.
+            const validationTime = options.chainValidationTime ?? "renewal";
+            let isTrusted: boolean;
+            // "renewal" is resolved for a list of timestamps; one alone has no newer one.
+            if (validationTime === "current" || validationTime === "renewal") {
+                isTrusted = await options.trustStore.verifyChain(chain);
+            } else {
+                const checkDate =
+                    validationTime === "genTime" ? parsed.info.genTime : validationTime;
+                if (typeof options.trustStore.verifyChainAtTime !== "function") {
+                    return failVerify(
+                        timestamp,
+                        "trust store does not support verifyChainAtTime",
+                        TimestampErrorCode.INVALID_ARGUMENT,
+                        certificates
+                    );
+                }
+                // Snapshot before the store await; the store gets a fresh Date.
+                const checkMs = snapshotDateMs(checkDate);
+                if (!Number.isFinite(checkMs)) {
+                    return failVerify(
+                        timestamp,
+                        "chainValidationTime must be a finite date",
+                        TimestampErrorCode.INVALID_ARGUMENT,
+                        certificates
+                    );
+                }
+                isTrusted = await options.trustStore.verifyChainAtTime(chain, new Date(checkMs));
+            }
+            if (!isTrusted) {
+                return failVerify(
+                    timestamp,
+                    "Certificate chain not trusted",
+                    TimestampErrorCode.VERIFICATION_FAILED,
+                    certificates,
+                    "untrusted"
+                );
+            }
+        }
+
         return {
             ...timestamp,
+            status: options.trustStore ? "trusted" : "valid",
             verified: true,
             certificates,
             crlCount,
@@ -916,15 +939,15 @@ async function verifyOneTimestamp(
  *      hash matches the parsed messageImprint.
  *   3. The shared CMS verifier checks signed attributes, content digest, and
  *      signature math with the SID-selected certificate.
- *   4. (optional, when `options.trustStore` is supplied) The caller's trust
+ *   4. (enabled by default) The selected certificate has one
+ *      critical EKU whose sole value is id-kp-timeStamping.
+ *   5. (enabled by default) The selected certificate is valid at
+ *      the token's generation time.
+ *   6. (opt-in) Complete signed ESS v1/v2 bindings
+ *      match the selected certificate.
+ *   7. (optional, when `options.trustStore` is supplied) The caller's trust
  *      policy validates that signer's certificate chain. No default trust is
  *      assumed by this function.
- *   5. (enabled by default) The selected certificate has one
- *      critical EKU whose sole value is id-kp-timeStamping.
- *   6. (enabled by default) The selected certificate is valid at
- *      the token's generation time.
- *   7. (opt-in) Complete signed ESS v1/v2 bindings
- *      match the selected certificate.
  *
  * @param timestamp - The {@link ExtractedTimestamp} to verify.
  * @param options - Optional {@link VerificationOptions}.
@@ -992,7 +1015,9 @@ function verificationWorkBudgetFailure(timestamp: ExtractedTimestamp): Extracted
     return failVerify(
         timestamp,
         "Timestamp verification work budget exhausted",
-        TimestampErrorCode.VERIFICATION_FAILED
+        TimestampErrorCode.VERIFICATION_FAILED,
+        undefined,
+        "unchecked"
     );
 }
 
@@ -1003,6 +1028,7 @@ function cloneSharedVerification(
 ): ExtractedTimestamp {
     const result: ExtractedTimestamp = {
         ...freshVerdict(timestamp),
+        status: shared.status,
         verified: shared.verified,
     };
     if (parsedInfo !== undefined) result.info = cloneTimestampInfo(parsedInfo);
@@ -1050,7 +1076,7 @@ export async function verifyTimestampList(
     >();
     const results: ExtractedTimestamp[] = [];
     let coveredBytesReserved = 0;
-    const maxCoveredBytes = batchVerificationByteLimit(frozen.pdf?.length ?? 0);
+    const maxCoveredBytes = batchVerificationByteLimit(frozen.pdf?.byteLength ?? 0);
 
     const followRenewals =
         (frozen.chainValidationTime ?? "renewal") === "renewal" &&
@@ -1076,10 +1102,7 @@ export async function verifyTimestampList(
         // keeps its established verifier error; only valid safe lengths are
         // charged to the aggregate work budget.
         const coveredBytes = frozen.pdf === undefined ? undefined : coveredByteLength(timestamp);
-        if (
-            coveredBytes !== undefined &&
-            coveredBytes > maxCoveredBytes - coveredBytesReserved
-        ) {
+        if (coveredBytes !== undefined && coveredBytes > maxCoveredBytes - coveredBytesReserved) {
             const exhausted = verificationWorkBudgetFailure(timestamp);
             verifiedValues.set(key, { result: exhausted });
             results[index] = exhausted;
@@ -1127,7 +1150,7 @@ export async function verifyTimestampList(
  * ```
  */
 export async function verifyPdfTimestamps(
-    pdfBytes: Uint8Array,
+    pdfBytes: Uint8Array | ArrayBuffer,
     options: ExtractInputOptions & Omit<VerificationOptions, "pdf"> = {}
 ): Promise<ExtractedTimestamp[]> {
     return (await inspectPdfTimestamps(pdfBytes, options)).timestamps;
@@ -1162,15 +1185,16 @@ export interface PdfTimestampInspection {
  * ```
  */
 export async function inspectPdfTimestamps(
-    pdfBytes: Uint8Array,
+    pdfBytes: Uint8Array | ArrayBuffer,
     options: ExtractInputOptions & Omit<VerificationOptions, "pdf"> = {}
 ): Promise<PdfTimestampInspection> {
     // Freeze the call-time instant before discovery awaits; discovery
     // itself never reads chainValidationTime.
     const frozen = freezeValidationTime(options);
-    const { timestamps, unreadable, dss } = await discoverTimestamps(pdfBytes, options, false);
+    const pdf = toBytes(pdfBytes, "pdf");
+    const { timestamps, unreadable, dss } = await discoverTimestamps(pdf, options, false);
     return {
-        timestamps: await verifyTimestampList(timestamps, withOwn(frozen, "pdf", pdfBytes)),
+        timestamps: await verifyTimestampList(timestamps, withOwn(frozen, "pdf", pdf)),
         unreadable,
         dss,
     };

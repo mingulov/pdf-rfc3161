@@ -459,7 +459,7 @@ describe("DER consumption for anchors and chain inputs (T09b item 3)", () => {
         } catch (error) {
             thrown = error;
         }
-        expect(thrown).toMatchObject({ code: TimestampErrorCode.INVALID_RESPONSE });
+        expect(thrown).toMatchObject({ code: TimestampErrorCode.INVALID_ARGUMENT });
         // A clean anchor still pins.
         expect(() => store.addCertificate(derOf(hierarchy.root))).not.toThrow();
     });

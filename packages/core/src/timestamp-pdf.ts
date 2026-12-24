@@ -11,7 +11,7 @@
  */
 import {
     MAX_SIGNATURE_SIZE,
-    assertPdfWithinSize,
+    readPdfInput,
     assertValidSignatureSize,
     markOwnCall,
     pdfSizeCeiling,
@@ -23,8 +23,10 @@ import { sendTimestampRequest, parseTimestampResponse } from "./tsa/index.js";
 import { assertTimestampReadable } from "./pdf/extract.js";
 import { extractLTVData, completeLTVData, addDSS } from "./pdf/ltv.js";
 import { bytesToHex } from "./utils.js";
+import { assertUsableTsa } from "./tsa/config.js";
+import { assertOptions, invalidArgument } from "./utils/input.js";
 import { withinLimits } from "./utils/limits.js";
-import { assertTsaUrl, formatDiagnosticUrl } from "./utils/url.js";
+import { formatDiagnosticUrl } from "./utils/url.js";
 
 import { TimestampSession } from "./session.js";
 
@@ -70,7 +72,7 @@ interface Signing {
 
 /** A timestamp whose LTV data still has to get into the PDF, below another timestamp. */
 interface OpenSigning extends Signing {
-    options: TimestampOptions;
+    options: SigningOptions;
     ltvData: LTVMaterial;
 }
 
@@ -101,7 +103,13 @@ function copyRevocationData(data: NonNullable<TimestampOptions["revocationData"]
     };
 }
 
-type CapturedOptions = TimestampOptions & Required<Pick<TimestampOptions, "fallbackTsas">>;
+interface SigningOptions extends TimestampOptions {
+    pdf: Uint8Array;
+}
+
+interface CapturedOptions extends SigningOptions {
+    fallbackTsas: TSAConfig[];
+}
 
 /**
  * Validates the options before anything is parsed or sent, and copies what the
@@ -109,16 +117,17 @@ type CapturedOptions = TimestampOptions & Required<Pick<TimestampOptions, "fallb
  * same document and TSAs.
  */
 function captureOptions(options: TimestampOptions): CapturedOptions {
-    const { pdf, tsa, fallbackTsas = [], maxSize, signatureSize, revocationData } = options;
-    assertPdfWithinSize(pdf, maxSize, pdfSizeCeiling(options));
+    assertOptions(options);
+    const { tsa, fallbackTsas = [], maxSize, signatureSize, revocationData } = options;
+    const pdf = readPdfInput(options.pdf, maxSize, pdfSizeCeiling(options));
     for (const candidate of [tsa, ...fallbackTsas]) {
+        assertUsableTsa(candidate);
         if (candidate.requestCertificate === false) {
             throw new TimestampError(
                 TimestampErrorCode.INVALID_ARGUMENT,
                 "timestampPdf requires tsa.requestCertificate=true; use TimestampSession.embedTimestampToken(..., { signerCertificates }) for certReq=false responses"
             );
         }
-        assertTsaUrl(candidate);
     }
     assertValidSignatureSize(signatureSize);
     // The LTV data and the timestamp may exceed the caller's limit.
@@ -176,7 +185,7 @@ function noTimestamp(failures: TSAFailure[]): TimestampError {
 }
 
 /** Appends one document timestamp and nothing after it. */
-async function appendTimestamp(options: TimestampOptions): Promise<SignedRevision> {
+async function appendTimestamp(options: SigningOptions): Promise<SignedRevision> {
     const { pdf, tsa, signatureSize, optimizePlaceholder, signal, fetch } = options;
     signal?.throwIfAborted();
 
@@ -235,11 +244,7 @@ async function appendTimestamp(options: TimestampOptions): Promise<SignedRevisio
             // unrelated error that merely mentions the placeholder must not
             // trigger another TSA request.
             // Only embedding throws it, so the parsed token is known here.
-            if (
-                error instanceof PlaceholderTooSmallError &&
-                tsResponse &&
-                attempt < MAX_RETRIES
-            ) {
+            if (error instanceof PlaceholderTooSmallError && tsResponse && attempt < MAX_RETRIES) {
                 const { token } = tsResponse;
                 if (token.length > MAX_SIGNATURE_SIZE) throw capError(token.length);
                 const nextSize = TimestampSession.calculateOptimalSize(token);
@@ -270,7 +275,7 @@ async function appendTimestamp(options: TimestampOptions): Promise<SignedRevisio
  * @param measures Whether `optimizePlaceholder` may cost a request of its own.
  *   It need not if `finishSigning` follows, because this token has the size.
  */
-async function startSigning(options: TimestampOptions, measures = false): Promise<OpenSigning> {
+async function startSigning(options: SigningOptions, measures = false): Promise<OpenSigning> {
     const { signal, fetch, optimizePlaceholder } = options;
     const signed = await appendTimestamp({
         ...options,
@@ -347,7 +352,7 @@ async function finishSigning(
 }
 
 /** Timestamps with a single request: without LTV data, or with the caller's. */
-async function signOnce(options: TimestampOptions): Promise<Signing> {
+async function signOnce(options: SigningOptions): Promise<Signing> {
     const { enableLTV = true, revocationData, ignoreEncryption } = options;
     if (!enableLTV) return { signed: await appendTimestamp(options), errors: [] };
 
@@ -506,7 +511,7 @@ export async function timestampPdf(options: TimestampOptions): Promise<Timestamp
  * ```
  */
 export async function timestampPdfMultiple(
-    options: { pdf: Uint8Array; tsaList: TSAConfig[] } & Omit<
+    options: { pdf: Uint8Array | ArrayBuffer; tsaList: TSAConfig[] } & Omit<
         TimestampOptions,
         "pdf" | "tsa" | "fallbackTsas"
     >
@@ -519,14 +524,11 @@ export async function timestampPdfMultiple(
     /** The TSAs that failed, in order; absent when there are none. */
     tsaErrors?: TSAFailure[];
 }> {
+    assertOptions(options);
     const { tsaList, ...otherOptions } = options;
+    if (!Array.isArray(tsaList)) throw invalidArgument("tsaList must be an array");
     const [tsa, ...fallbackTsas] = tsaList;
-    if (tsa === undefined) {
-        throw new TimestampError(
-            TimestampErrorCode.INVALID_ARGUMENT,
-            "At least one TSA must be specified"
-        );
-    }
+    if (tsa === undefined) throw invalidArgument("At least one TSA must be specified");
     const captured = captureOptions({ ...otherOptions, tsa, fallbackTsas });
     const tsas = [captured.tsa, ...captured.fallbackTsas];
     const { ignoreEncryption } = captured;

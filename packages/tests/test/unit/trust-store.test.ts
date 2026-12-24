@@ -260,16 +260,15 @@ describe("SimpleTrustStore DER taxonomy (T11/0x18/item-5)", () => {
         return out;
     }
 
-    function expectInvalidResponse(fn: () => unknown, message: string): void {
-        try {
-            fn();
-        } catch (error) {
-            expect(error).toBeInstanceOf(TimestampError);
-            expect((error as TimestampError).code).toBe(TimestampErrorCode.INVALID_RESPONSE);
-            expect((error as TimestampError).message).toBe(message);
-            return;
-        }
-        throw new Error(`expected INVALID_RESPONSE: ${message}`);
+    // The trusted certificates come from the caller, not from a TSA.
+    function expectUnreadableAnchor(bytes: Uint8Array): void {
+        expect(() => new SimpleTrustStore().addCertificate(bytes)).toThrow(
+            expect.objectContaining({
+                code: TimestampErrorCode.INVALID_ARGUMENT,
+                message:
+                    "Failed to parse trusted certificate. Pass the contents of a DER or PEM file",
+            }) as Error
+        );
     }
 
     it("pins a well-formed GeneralizedTime certificate (control)", () => {
@@ -279,14 +278,11 @@ describe("SimpleTrustStore DER taxonomy (T11/0x18/item-5)", () => {
         expect(() => new SimpleTrustStore().addCertificate(der)).not.toThrow();
     });
 
-    it("codes corrupted GeneralizedTime anchors as INVALID_RESPONSE", () => {
+    it("codes corrupted GeneralizedTime anchors as INVALID_ARGUMENT", () => {
         const bad = corruptGeneralizedTime(
             handBuiltCertDer(new asn1js.GeneralizedTime({ valueDate: new Date("2030-01-01T00:00:00Z") }))
         );
-        expectInvalidResponse(
-            () => new SimpleTrustStore().addCertificate(bad),
-            "Failed to parse trusted certificate"
-        );
+        expectUnreadableAnchor(bad);
     });
 
     it("codes corrupted GeneralizedTime chain entries as INVALID_RESPONSE", async () => {
@@ -312,11 +308,8 @@ describe("SimpleTrustStore DER taxonomy (T11/0x18/item-5)", () => {
     it.each([
         ["NULL", Uint8Array.of(0x05, 0x00)],
         ["empty SEQUENCE", Uint8Array.of(0x30, 0x00)],
-    ])("codes %s anchors as INVALID_RESPONSE instead of a raw schema error", (_label, bytes) => {
-        expectInvalidResponse(
-            () => new SimpleTrustStore().addCertificate(bytes),
-            "Failed to parse trusted certificate"
-        );
+    ])("codes %s anchors as INVALID_ARGUMENT instead of a raw schema error", (_label, bytes) => {
+        expectUnreadableAnchor(bytes);
     });
 
     // BOUNDARY PINS (tolerated, NOT endorsed): indefinite, non-minimal,

@@ -10,7 +10,7 @@ import {
     type TimestampResponseValidationOptions,
 } from "../types.js";
 import { bytesToHex, toArrayBuffer } from "../utils.js";
-import { ensureWebCrypto } from "../utils/web-crypto.js";
+import { subtleCrypto } from "../utils/web-crypto.js";
 import { isCertValidAtTime, validityOk } from "../pki/pki-utils.js";
 
 const ID_SIGNED_DATA = "1.2.840.113549.1.7.2";
@@ -397,9 +397,6 @@ function timestampInfoFromTstInfo(
 ): TimestampInfo {
     const hashAlgorithmOID = tstInfo.messageImprint.hashAlgorithm.algorithmId;
     const hashAlgorithm = OID_TO_HASH_ALGORITHM[hashAlgorithmOID] ?? hashAlgorithmOID;
-    const attributes = signerInfo.signedAttrs?.attributes ?? [];
-    const hasEssV2 = attributes.some((attribute) => attribute.type === ID_SIGNING_CERTIFICATE_V2);
-    const hasEssV1 = attributes.some((attribute) => attribute.type === ID_SIGNING_CERTIFICATE);
     const nonce = tstInfo.nonce ? new Uint8Array(tstInfo.nonce.valueBlock.valueHexView) : undefined;
 
     return {
@@ -410,11 +407,7 @@ function timestampInfoFromTstInfo(
         hashAlgorithmOID,
         messageDigest: bytesToHex(tstInfo.messageImprint.hashedMessage.valueBlock.valueHexView),
         hasCertificate: (signedData.certificates?.length ?? 0) > 0,
-        ...(hasEssV2
-            ? { usesESSCertIDv2: true }
-            : hasEssV1
-              ? { usesESSCertIDv2: false, certIdHashAlgorithm: "SHA-1" as const }
-              : {}),
+        ...describeSigningCertificateId(signerInfo),
         ...(nonce !== undefined && { nonce }),
     };
 }
@@ -524,9 +517,8 @@ async function validateRequestBinding(
     if ("digest" in context) {
         expectedDigest = context.digest;
     } else {
-        await ensureWebCrypto();
         expectedDigest = new Uint8Array(
-            await crypto.subtle.digest(context.hashAlgorithm, toArrayBuffer(context.data))
+            await subtleCrypto().digest(context.hashAlgorithm, toArrayBuffer(context.data))
         );
     }
     if (!bytesEqual(responseDigest, expectedDigest)) {
@@ -701,6 +693,29 @@ const CMS_SIGNATURE_HASH_OIDS: Readonly<Record<string, string>> = {
     "1.2.840.10045.4.3.4": "2.16.840.1.101.3.4.2.3",
 };
 
+/** The curves that Web Crypto offers: P-256, P-384 and P-521. */
+const WEB_CRYPTO_CURVES: ReadonlySet<string> = new Set([
+    "1.2.840.10045.3.1.7",
+    "1.3.132.0.34",
+    "1.3.132.0.35",
+]);
+const OTHER_CURVE_NAMES: Readonly<Record<string, string>> = {
+    "1.3.36.3.3.2.8.1.1.7": "brainpoolP256r1",
+    "1.3.36.3.3.2.8.1.1.11": "brainpoolP384r1",
+    "1.3.36.3.3.2.8.1.1.13": "brainpoolP512r1",
+};
+
+function assertSupportedCurve({ algorithmParams }: pkijs.AlgorithmIdentifier): void {
+    const params: unknown = algorithmParams;
+    const oid =
+        params instanceof asn1js.ObjectIdentifier ? params.valueBlock.toString() : "unnamed";
+    if (WEB_CRYPTO_CURVES.has(oid)) return;
+    throw timestampError(
+        TimestampErrorCode.UNSUPPORTED_ALGORITHM,
+        `The TSA signs with the elliptic curve ${OTHER_CURVE_NAMES[oid] ?? oid}, which Web Crypto does not support`
+    );
+}
+
 function hasNullOrAbsentParameters(algorithm: pkijs.AlgorithmIdentifier): boolean {
     return (
         algorithm.algorithmParams === undefined || algorithm.algorithmParams instanceof asn1js.Null
@@ -743,6 +758,7 @@ function validateCmsSignatureAlgorithm(
         if (algorithm.algorithmParams !== undefined) {
             throw verificationFailed("Timestamp ECDSA signature parameters must be absent");
         }
+        assertSupportedCurve(certificate.subjectPublicKeyInfo.algorithm);
         return;
     }
     if (keyOid === "1.2.840.113549.1.1.1" && signatureOid === "1.2.840.113549.1.1.10") {
@@ -820,7 +836,6 @@ export async function verifyTimestampCmsSignature(
             issuer: signerCertificate.issuer,
             serialNumber: signerCertificate.serialNumber,
         });
-        await ensureWebCrypto();
         const result = await signedData.verify({
             signer: 0,
             checkChain: false,
@@ -1106,9 +1121,8 @@ async function validateEssV1(
     const firstCertId = parseEssV1CertId(first);
     for (const certId of certs.slice(1)) parseEssV1CertId(certId);
 
-    await ensureWebCrypto();
     const expectedHash = new Uint8Array(
-        await crypto.subtle.digest("SHA-1", certificate.toSchema().toBER(false))
+        await subtleCrypto().digest("SHA-1", certificate.toSchema().toBER(false))
     );
     if (!bytesEqual(firstCertId.hash, expectedHash)) {
         throw verificationFailed(
@@ -1131,9 +1145,8 @@ async function validateEssV2(
     const firstCertId = parseEssV2CertId(first);
     for (const certId of certs.slice(1)) parseEssV2CertId(certId);
 
-    await ensureWebCrypto();
     const expectedHash = new Uint8Array(
-        await crypto.subtle.digest(firstCertId.hashAlgorithm, certificate.toSchema().toBER(false))
+        await subtleCrypto().digest(firstCertId.hashAlgorithm, certificate.toSchema().toBER(false))
     );
     if (!bytesEqual(firstCertId.hash, expectedHash)) {
         throw verificationFailed(
@@ -1143,6 +1156,38 @@ async function validateEssV2(
     if (firstCertId.issuerSerial) {
         validateIssuerSerial(firstCertId.issuerSerial, certificate);
     }
+}
+
+/**
+ * Says how the token identifies its signing certificate: by ESSCertIDv2
+ * (RFC 5816) or by the older ESSCertID, which always uses SHA-1. Only
+ * describes; {@link validateTimestampESS} checks.
+ */
+export function describeSigningCertificateId(
+    signerInfo: pkijs.SignerInfo
+): Pick<TimestampInfo, "usesESSCertIDv2" | "certIdHashAlgorithm"> {
+    const attributes = signerInfo.signedAttrs?.attributes ?? [];
+    const v2 = attributes.find((attribute) => attribute.type === ID_SIGNING_CERTIFICATE_V2);
+    if (v2 === undefined) {
+        return attributes.some((attribute) => attribute.type === ID_SIGNING_CERTIFICATE)
+            ? { usesESSCertIDv2: false, certIdHashAlgorithm: "SHA-1" }
+            : {};
+    }
+    // SigningCertificateV2, its list of certificates, the first ESSCertIDv2, its first field
+    let field: unknown = v2.values[0];
+    for (let depth = 0; depth < 3; depth++) {
+        field = field instanceof asn1js.Sequence ? field.valueBlock.value[0] : undefined;
+    }
+    let hash: EssHashAlgorithm | undefined;
+    if (field instanceof asn1js.OctetString) {
+        hash = "SHA-256"; // The default, which DER leaves out.
+    } else if (field instanceof asn1js.Sequence) {
+        const oid: unknown = field.valueBlock.value[0];
+        if (oid instanceof asn1js.ObjectIdentifier) {
+            hash = ESS_HASH_ALGORITHMS[oid.valueBlock.toString()]?.algorithm;
+        }
+    }
+    return { usesESSCertIDv2: true, ...(hash !== undefined && { certIdHashAlgorithm: hash }) };
 }
 
 /** Validates complete signed ESS v1/v2 certificate bindings. */

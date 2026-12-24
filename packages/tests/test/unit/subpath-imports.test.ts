@@ -28,7 +28,6 @@ import {
     extractLTVData as extractLTVDataSource,
     getDSSInfo as getDSSInfoSource,
 } from "../../../core/src/pdf/ltv.js";
-import { ensureWebCrypto as ensureWebCryptoSource } from "../../../core/src/utils/web-crypto.js";
 import {
     createTimeStampedData as createTimeStampedDataSource,
     parseTimeStampedData as parseTimeStampedDataSource,
@@ -91,10 +90,6 @@ describe("subpath imports (audit L8)", () => {
 
             expect(rawEmbedIsPublished).toBe(false);
             expect("embedTimestampToken" in internals).toBe(false);
-        });
-
-        it("exports ensureWebCrypto (added in 0.2.0 / Task 2.13)", () => {
-            expect(internals.ensureWebCrypto).toBe(ensureWebCryptoSource);
         });
 
         // Audit H2 regression check: circuit-breaker resets must NOT

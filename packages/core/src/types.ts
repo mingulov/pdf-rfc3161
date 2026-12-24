@@ -82,7 +82,7 @@ export interface TSAFailure {
  */
 export interface TimestampOptions extends NetworkOptions {
     /** PDF document bytes to timestamp */
-    pdf: Uint8Array;
+    pdf: Uint8Array | ArrayBuffer;
     /** TSA configuration */
     tsa: TSAConfig;
     /**
@@ -378,7 +378,7 @@ export interface VerificationOptions {
      * If provided, verifyTimestamp will also verify that the document hash
      * matches the hash stored in the timestamp token.
      */
-    pdf?: Uint8Array;
+    pdf?: Uint8Array | ArrayBuffer;
 
     /**
      * Require the signing TSA certificate to carry the id-kp-timeStamping

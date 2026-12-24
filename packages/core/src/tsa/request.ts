@@ -8,7 +8,9 @@ import {
     type TimestampRequestOptions,
 } from "../types.js";
 import { toArrayBuffer } from "../utils.js";
-import { ensureWebCrypto } from "../utils/web-crypto.js";
+import { toBytes } from "../utils/input.js";
+import { subtleCrypto } from "../utils/web-crypto.js";
+import { assertHashAlgorithm } from "./config.js";
 
 /**
  * A TimeStampReq DER bundled with the random nonce that was embedded inside it.
@@ -43,14 +45,17 @@ export interface TimestampRequest {
  * ```
  */
 export async function createTimestampRequest(
-    data: Uint8Array,
+    data: Uint8Array | ArrayBuffer,
     options: TimestampRequestOptions = {}
 ): Promise<TimestampRequest> {
-    await ensureWebCrypto();
     const hashAlgorithm: HashAlgorithm = options.hashAlgorithm ?? "SHA-256";
+    assertHashAlgorithm(hashAlgorithm);
 
     // Hash the data using Web Crypto API (edge-compatible)
-    const hashBuffer = await crypto.subtle.digest(hashAlgorithm, toArrayBuffer(data));
+    const hashBuffer = await subtleCrypto().digest(
+        hashAlgorithm,
+        toArrayBuffer(toBytes(data, "data"))
+    );
 
     return buildRequest(hashBuffer, hashAlgorithm, options);
 }
@@ -60,17 +65,8 @@ export async function createTimestampRequest(
  * already hashed the data, or when running in a context where Web Crypto's
  * `subtle.digest` is unavailable.
  *
- * **Sync-crypto constraint:** unlike {@link createTimestampRequest},
- * this function is synchronous and does NOT `await ensureWebCrypto()`. It still
- * calls `globalThis.crypto.getRandomValues(nonce)` directly, which is always
- * available on Node 22.18.0+ (the library's engines floor), Cloudflare Workers,
- * Deno, and modern browsers.
- *
- * If you are on an environment where `globalThis.crypto` is lazy-initialised
- * (some embedded runtimes), call `await ensureWebCrypto()` from
- * `pdf-rfc3161/internals` once at startup before the first call. This avoids
- * a sync/async signature break for the vast majority of callers who don't
- * need the polyfill.
+ * It needs only `crypto.getRandomValues`, which browsers also offer to pages
+ * that are loaded over plain HTTP.
  *
  * @param hash - The pre-computed hash
  * @param hashAlgorithm - The algorithm used to compute the hash
@@ -86,7 +82,7 @@ export function createTimestampRequestFromHash(
     hashAlgorithm: HashAlgorithm,
     options: Omit<TimestampRequestOptions, "hashAlgorithm"> = {}
 ): TimestampRequest {
-    return buildRequest(toArrayBuffer(hash), hashAlgorithm, options);
+    return buildRequest(toArrayBuffer(toBytes(hash, "hash")), hashAlgorithm, options);
 }
 
 // RFC 3161 S2.4.1: the imprint length MUST match the hash algorithm.
@@ -107,15 +103,10 @@ function buildRequest(
     // positive, nonzero, and DER-minimal so the request context and echoed
     // TSTInfo value compare without signed-integer ambiguity.
     const firstNonceByte = nonce[0] ?? 0;
-    nonce[0] = (firstNonceByte & 0x7f) || 1;
+    nonce[0] = firstNonceByte & 0x7f || 1;
 
+    assertHashAlgorithm(hashAlgorithm);
     const algorithmOID = HASH_ALGORITHM_TO_OID[hashAlgorithm];
-    if (!algorithmOID) {
-        throw new TimestampError(
-            TimestampErrorCode.UNSUPPORTED_ALGORITHM,
-            `Unsupported hash algorithm: ${hashAlgorithm}`
-        );
-    }
 
     // Fail fast before serialization. hashBuffer already spans exactly
     // the caller's view, so offset views measure correctly.

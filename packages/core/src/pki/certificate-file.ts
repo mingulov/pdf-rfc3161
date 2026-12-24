@@ -57,6 +57,12 @@ function readPem(text: string): Uint8Array[] {
     return blocks;
 }
 
+/** Counts the certificates that a PEM file announces, readable or not. */
+export function countPemCertificates(bytes: Uint8Array): number {
+    const text = new TextDecoder("latin1").decode(bytes);
+    return text.split("-----BEGIN CERTIFICATE-----").length - 1;
+}
+
 /**
  * Reads the certificates of a file as CAs offer it for download: one DER
  * certificate, a PKCS #7 file, or either of them in PEM. Returns an empty list

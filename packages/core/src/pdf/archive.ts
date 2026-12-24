@@ -1,5 +1,5 @@
 import { timestampPdf } from "../timestamp-pdf.js";
-import { assertPdfWithinSize, assertValidSignatureSize, markOwnCall } from "../constants.js";
+import { assertValidSignatureSize, markOwnCall, readPdfInput } from "../constants.js";
 import {
     discoverArchiveTimestamps,
     freezeValidationTime,
@@ -15,9 +15,10 @@ import {
     type TimestampResult,
     type VerificationOptions,
 } from "../types.js";
+import { assertUsableTsa } from "../tsa/config.js";
+import { assertOptions } from "../utils/input.js";
 import { withinLimits } from "../utils/limits.js";
 import { getLogger } from "../utils/logger.js";
-import { assertTsaUrl } from "../utils/url.js";
 import { bytesToHex } from "../utils.js";
 
 /**
@@ -91,6 +92,7 @@ export interface ArchiveTimestampOptions extends TimestampOptions {
  * ```
  */
 export async function archiveTimestamp(options: ArchiveTimestampOptions): Promise<TimestampResult> {
+    assertOptions(options);
     return withinLimits(options, (signal) => renewTimestamps(options, signal));
 }
 
@@ -110,11 +112,10 @@ async function renewTimestamps(
     // Freeze the caller-owned validation instant before discovery awaits.
     const frozenExisting = freezeValidationTime(existingTimestampVerifyOptions ?? {});
 
-    for (const candidate of [tsa, ...(fallbackTsas ?? [])]) assertTsaUrl(candidate);
-    assertPdfWithinSize(options.pdf, options.maxSize);
+    for (const candidate of [tsa, ...(fallbackTsas ?? [])]) assertUsableTsa(candidate);
     assertValidSignatureSize(options.signatureSize);
     // The caller could change the buffer while a request is pending.
-    const pdf = new Uint8Array(options.pdf);
+    const pdf = new Uint8Array(readPdfInput(options.pdf, options.maxSize));
     assertPdfNotCutOff(pdf);
 
     // 1. Extract all existing timestamps
