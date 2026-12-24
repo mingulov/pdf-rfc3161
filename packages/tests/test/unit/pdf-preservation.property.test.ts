@@ -134,6 +134,16 @@ function handParseByteRange(pdf: Uint8Array): ByteRange {
     return [a, b, c, d];
 }
 
+/**
+ * One assertion for a whole byte range. toEqual() on a typed array of several
+ * megabytes compares element by element and dominated this suite.
+ */
+function expectSameBytes(actual: Uint8Array, expected: Uint8Array): void {
+    expect(actual).toHaveLength(expected.length);
+    const firstDifference = actual.findIndex((byte, index) => byte !== expected[index]);
+    expect(firstDifference, "index of the first differing byte").toBe(-1);
+}
+
 function handCoveredBytes(pdf: Uint8Array, range: ByteRange): Uint8Array {
     const [offset1, length1, offset2, length2] = range;
     if (offset1 + length1 > pdf.length || offset2 + length2 > pdf.length) {
@@ -448,18 +458,17 @@ describe("pdf preservation properties (T14)", () => {
                     holeEnd,
                     prepared.bytes.length - holeEnd,
                 ]);
-                for (
-                    let index = prepared.contentsOffset;
-                    index < prepared.contentsOffset + prepared.contentsPlaceholderLength;
-                    index++
-                ) {
-                    expect(prepared.bytes[index]).toBe(ASCII_ZERO);
-                }
+                const placeholder = prepared.bytes.subarray(
+                    prepared.contentsOffset,
+                    prepared.contentsOffset + prepared.contentsPlaceholderLength
+                );
+                expect(placeholder).toHaveLength(prepared.contentsPlaceholderLength);
+                expect(placeholder.findIndex((byte) => byte !== ASCII_ZERO)).toBe(-1);
 
                 // Independent oracle 2: hand-concatenated covered bytes
                 // match the library extraction over the hand-parsed range.
                 const handCovered = handCoveredBytes(prepared.bytes, wireRange);
-                expect(handCovered).toEqual(extractBytesToHash(prepared));
+                expectSameBytes(handCovered, extractBytesToHash(prepared));
 
                 const { request } = await createTimestampRequest(handCovered, {
                     hashAlgorithm: "SHA-256",
@@ -472,10 +481,11 @@ describe("pdf preservation properties (T14)", () => {
 
                 // Prefix preservation: every byte outside the hole is
                 // identical; the hole carries the token hex + zero padding.
-                expect(signed.subarray(0, prepared.contentsOffset)).toEqual(
+                expectSameBytes(
+                    signed.subarray(0, prepared.contentsOffset),
                     prepared.bytes.subarray(0, prepared.contentsOffset)
                 );
-                expect(signed.subarray(holeEnd)).toEqual(prepared.bytes.subarray(holeEnd));
+                expectSameBytes(signed.subarray(holeEnd), prepared.bytes.subarray(holeEnd));
                 const embeddedHex = new TextDecoder("ascii").decode(
                     signed.subarray(
                         prepared.contentsOffset,
@@ -492,7 +502,7 @@ describe("pdf preservation properties (T14)", () => {
                 // Independent oracle 3: the TSTInfo imprint (hand DER)
                 // commits to the node:crypto digest of the covered bytes.
                 const signedCovered = handCoveredBytes(signed, handParseByteRange(signed));
-                expect(signedCovered).toEqual(handCovered);
+                expectSameBytes(signedCovered, handCovered);
                 const expectedDigest = new Uint8Array(
                     createHash("sha256").update(signedCovered).digest()
                 );
@@ -533,7 +543,10 @@ describe("pdf preservation properties (T14)", () => {
                     signatureSize: 8192,
                     signatureFieldName: field2,
                 });
-                expect(secondPrepared.bytes.subarray(0, first.signed.length)).toEqual(first.signed);
+                expectSameBytes(
+                    secondPrepared.bytes.subarray(0, first.signed.length),
+                    first.signed
+                );
                 const covered = extractBytesToHash(secondPrepared);
                 const { request } = await createTimestampRequest(covered, {
                     hashAlgorithm: "SHA-256",

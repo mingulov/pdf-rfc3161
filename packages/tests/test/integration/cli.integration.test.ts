@@ -1,7 +1,7 @@
 // test/integration/cli.integration.test.ts - CLI Integration Tests
 import { describe, it, expect } from "vitest";
 import { spawn } from "child_process";
-import { writeFileSync, readFileSync, linkSync, symlinkSync, unlinkSync, existsSync } from "fs";
+import { linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 import { assertCliDistIsFresh, CLI_DIST_PATH } from "../utils/cli-dist.js";
@@ -11,12 +11,10 @@ import { assertCliDistIsFresh, CLI_DIST_PATH } from "../utils/cli-dist.js";
 // instead, the same way cli-pades-safety.test.ts does.
 assertCliDistIsFresh();
 
-describe("CLI Integration Tests", () => {
-    const testDir = tmpdir();
-    const inputPdf = join(testDir, "test-input.pdf");
-    const outputPdf = join(testDir, "test-output.pdf");
-    const hardlinkPdf = join(testDir, "test-input-hardlink.pdf");
-    const symlinkPdf = join(testDir, "test-input-symlink.pdf");
+// Every test spawns its own process and owns its own directory, so the tests
+// share no state and may run at the same time.
+describe.concurrent("CLI Integration Tests", () => {
+    const suiteDirectory = mkdtempSync(join(tmpdir(), "pdf-rfc3161-cli-"));
 
     // Create a minimal valid PDF for testing
     const minimalPdf = new Uint8Array([
@@ -103,24 +101,21 @@ describe("CLI Integration Tests", () => {
         0x0a, // %%EOF
     ]);
 
-    beforeEach(() => {
-        // Create test PDF file
-        writeFileSync(inputPdf, minimalPdf);
+    afterAll(() => {
+        rmSync(suiteDirectory, { recursive: true, force: true });
     });
 
-    afterEach(() => {
-        // Clean up test files
-        try {
-            // Aliases first: a symlink check would miss its own dangling
-            // entry once the input it points to is gone.
-            if (existsSync(hardlinkPdf)) unlinkSync(hardlinkPdf);
-            if (existsSync(symlinkPdf)) unlinkSync(symlinkPdf);
-            if (existsSync(inputPdf)) unlinkSync(inputPdf);
-            if (existsSync(outputPdf)) unlinkSync(outputPdf);
-        } catch {
-            // Ignore cleanup errors
-        }
-    });
+    function createTestFiles() {
+        const directory = mkdtempSync(join(suiteDirectory, "case-"));
+        const inputPdf = join(directory, "input.pdf");
+        writeFileSync(inputPdf, minimalPdf);
+        return {
+            inputPdf,
+            outputPdf: join(directory, "output.pdf"),
+            hardlinkPdf: join(directory, "input-hardlink.pdf"),
+            symlinkPdf: join(directory, "input-symlink.pdf"),
+        };
+    }
 
     describe("CLI Help and Version", () => {
         it("should show help when no arguments provided", async () => {
@@ -158,6 +153,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("should handle invalid TSA URL", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli(["timestamp", "not-a-url", inputPdf]);
             expect(result.code).toBe(1);
             expect(result.stderr).toContain("Error");
@@ -170,6 +166,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("should refuse timestamp output equal to the input path", async () => {
+            const { inputPdf } = createTestFiles();
             const before = readFileSync(inputPdf);
             // The TSA URL is deliberately invalid: the guard must fire before
             // any network attempt, so this stays offline-safe.
@@ -180,6 +177,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("should refuse archive -o output equal to the input path", async () => {
+            const { inputPdf } = createTestFiles();
             const before = readFileSync(inputPdf);
             const result = await runCli(["archive", "not-a-url", inputPdf, "-o", inputPdf]);
             expect(result.code).not.toBe(0);
@@ -188,6 +186,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("should refuse timestamp output that is a hardlink of the input", async () => {
+            const { inputPdf, hardlinkPdf } = createTestFiles();
             const before = readFileSync(inputPdf);
             linkSync(inputPdf, hardlinkPdf);
             const result = await runCli(["timestamp", "not-a-url", inputPdf, hardlinkPdf]);
@@ -197,6 +196,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("should refuse archive -o output that is a hardlink of the input", async () => {
+            const { inputPdf, hardlinkPdf } = createTestFiles();
             const before = readFileSync(inputPdf);
             linkSync(inputPdf, hardlinkPdf);
             const result = await runCli(["archive", "not-a-url", inputPdf, "-o", hardlinkPdf]);
@@ -206,6 +206,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("should refuse timestamp output that is a symlink to the input", async () => {
+            const { inputPdf, symlinkPdf } = createTestFiles();
             const before = readFileSync(inputPdf);
             symlinkSync(inputPdf, symlinkPdf);
             const result = await runCli(["timestamp", "not-a-url", inputPdf, symlinkPdf]);
@@ -217,6 +218,7 @@ describe("CLI Integration Tests", () => {
 
     describe("CLI Option Validation", () => {
         it("should validate algorithm options", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli([
                 "timestamp",
                 "http://freetsa.org/tsr",
@@ -229,6 +231,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("should reject invalid algorithm", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli([
                 "timestamp",
                 "http://freetsa.org/tsr",
@@ -240,6 +243,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("should accept valid timeout values", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli([
                 "timestamp",
                 "http://freetsa.org/tsr",
@@ -252,6 +256,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("should accept valid retry values", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli([
                 "timestamp",
                 "http://freetsa.org/tsr",
@@ -266,6 +271,7 @@ describe("CLI Integration Tests", () => {
 
     describe("CLI Output Formatting", () => {
         it("should show verbose output when requested", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli([
                 "timestamp",
                 "http://freetsa.org/tsr",
@@ -282,6 +288,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("should show LTV information when enabled", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli([
                 "timestamp",
                 "http://freetsa.org/tsr",
@@ -299,6 +306,7 @@ describe("CLI Integration Tests", () => {
 
     describe("CLI Verify Command", () => {
         it("should verify PDF without timestamps", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli(["verify", inputPdf]);
             expect(result.code).toBe(0);
             expect(result.stdout).toContain("No RFC 3161 timestamps found");
@@ -311,11 +319,13 @@ describe("CLI Integration Tests", () => {
         });
 
         it("should accept verbose flag for verify", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli(["verify", inputPdf, "--verbose"]);
             expect(result.code).toBe(0);
         });
 
         it("should accept RFC 8933 flag for verify", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli(["verify", inputPdf, "--rfc8933"]);
             expect(result.code).toBe(0);
         });
@@ -326,12 +336,14 @@ describe("CLI Integration Tests", () => {
         // strictESSValidation library default is `false`, so --strict-ess
         // remains a positive opt-in (see audit F6 revert).
         it("should accept --no-require-eku opt-out", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli(["verify", "--no-require-eku", inputPdf]);
             expect(result.stderr).not.toContain("Unknown option");
             expect(result.stderr).not.toContain("unknown option");
         });
 
         it("should accept --no-require-validity opt-out", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli(["verify", "--no-require-validity", inputPdf]);
             expect(result.stderr).not.toContain("Unknown option");
             expect(result.stderr).not.toContain("unknown option");
@@ -339,6 +351,7 @@ describe("CLI Integration Tests", () => {
 
         // Audit F6: --strict-ess is a positive opt-in (library default is off).
         it("should accept --strict-ess positive opt-in", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli(["verify", "--strict-ess", inputPdf]);
             expect(result.stderr).not.toContain("Unknown option");
             expect(result.stderr).not.toContain("unknown option");
@@ -378,6 +391,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("should accept --no-ltv opt-out", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli([
                 "timestamp",
                 "http://freetsa.org/tsr",
@@ -401,6 +415,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("should handle archive command structure", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli(["archive", "http://freetsa.org/tsr", inputPdf]);
 
             // Should attempt to process (may fail due to no existing timestamps)
@@ -409,6 +424,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("should accept archive-specific options", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli([
                 "archive",
                 "http://freetsa.org/tsr",
@@ -434,6 +450,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("--no-update verbose log should disclose fresh OCSP/CRL enrichment", async () => {
+            const { inputPdf } = createTestFiles();
             // We don't need the archive to succeed; verbose output streams
             // BEFORE the network call. The caveat confirms the negated
             // option is wired without promising it is network-free.
@@ -450,6 +467,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("default archive --verbose should report candidate-material collection", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli([
                 "archive",
                 "http://freetsa.org/tsr",
@@ -477,6 +495,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("`timestamp --reject-on-revocation-warning` parses (no Unknown option)", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli([
                 "timestamp",
                 "http://freetsa.org/tsr",
@@ -494,6 +513,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("`timestamp --ignore-encryption` parses (no Unknown option)", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli([
                 "timestamp",
                 "http://freetsa.org/tsr",
@@ -511,6 +531,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("`verify --trust-store /nonexistent.pem` surfaces a file error", async () => {
+            const { inputPdf } = createTestFiles();
             // Behavioural smoke: the flag is wired through to
             // loadTrustStoreFromPem and the failure surfaces (not a silent
             // continue with no trust store).
@@ -529,6 +550,7 @@ describe("CLI Integration Tests", () => {
 
     describe("CLI File Operations", () => {
         it("should handle output file specification", async () => {
+            const { inputPdf, outputPdf } = createTestFiles();
             const result = await runCli([
                 "timestamp",
                 "http://freetsa.org/tsr",
@@ -542,6 +564,7 @@ describe("CLI Integration Tests", () => {
         });
 
         it("should auto-generate output filename", async () => {
+            const { inputPdf } = createTestFiles();
             const result = await runCli(["timestamp", "http://freetsa.org/tsr", inputPdf]);
 
             // Should generate output filename automatically
@@ -573,7 +596,8 @@ describe("CLI Integration Tests", () => {
 
             child.on("close", (code) => {
                 resolve({
-                    code: code ?? 0,
+                    // A child killed by a signal has no exit code.
+                    code: code ?? -1,
                     stdout,
                     stderr,
                 });
