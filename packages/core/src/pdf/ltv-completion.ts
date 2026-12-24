@@ -124,6 +124,24 @@ export async function completeLTVData(
     return { data, errors };
 }
 
+/**
+ * LTV data is collected with a first response, before the final timestamp. Behind
+ * one address can be several TSAs, and then the data is about the wrong one.
+ * @param certificates The certificates in the final timestamp
+ * @param collected The certificates in the LTV data
+ * @returns A message for each gap, as in `CompletedLTVData.errors`
+ */
+export function findOtherCertificates(
+    certificates: Uint8Array[],
+    collected: Uint8Array[]
+): string[] {
+    const known = new Set(collected.map(bytesToHex));
+    if (certificates.every((certificate) => known.has(bytesToHex(certificate)))) return [];
+    return [
+        "The TSA sent other certificates with the final timestamp than those the LTV data was collected for",
+    ];
+}
+
 /** Adds the values that the list does not contain yet, to keep the PDF small. */
 function addNew(list: Uint8Array[], values: Uint8Array[]): void {
     const known = new Set(list.map(bytesToHex));
@@ -135,10 +153,7 @@ function addNew(list: Uint8Array[], values: Uint8Array[]): void {
     }
 }
 
-function readCertificates(
-    ltvData: LTVData,
-    { budget, errors }: Completion
-): EncodedCertificate[] {
+function readCertificates(ltvData: LTVData, { budget, errors }: Completion): EncodedCertificate[] {
     const certificates: EncodedCertificate[] = [];
     for (const [index, bytes] of ltvData.certificates.entries()) {
         const certificate = readCertificate(bytes);

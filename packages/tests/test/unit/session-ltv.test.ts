@@ -29,13 +29,12 @@ describe("LTV data in a TimestampSession", () => {
 
     it("is written before the final timestamp", async () => {
         const { session } = await openSession();
-        const response = await answer((await session.createTimestampRequest()).request, {
-            issuedByRoot: true,
-        });
+        const signer = { issuedByRoot: true };
+        const response = await answer((await session.createTimestampRequest()).request, signer);
 
         const { data, errors } = await session.addLTVData(response);
         const pdf = await session.embedTimestampToken(
-            await answer((await session.createTimestampRequest()).request)
+            await answer((await session.createTimestampRequest()).request, signer)
         );
 
         expect(await acrobatProblems(pdf)).toEqual([]);
@@ -50,6 +49,26 @@ describe("LTV data in a TimestampSession", () => {
             expect.stringMatching(/^No revocation data/),
         ]);
         expect(session.getLTVErrors()).toEqual(errors);
+    });
+
+    it("reports a TSA that signs the timestamp with another certificate", async () => {
+        const { session, response } = await openSession();
+        const { errors } = await session.addLTVData(response);
+        const other = await answer((await session.createTimestampRequest()).request, {
+            signerValidityDates: {
+                notBefore: "2020-01-01T00:00:00Z",
+                notAfter: "2035-01-01T00:00:00Z",
+            },
+        });
+
+        // Embedding again must not repeat the message.
+        await session.embedTimestampToken(other);
+        await session.embedTimestampToken(other);
+
+        expect(session.getLTVErrors()).toEqual([
+            ...errors,
+            "The TSA sent other certificates with the final timestamp than those the LTV data was collected for",
+        ]);
     });
 
     it("is not written behind the timestamp by default", async () => {
