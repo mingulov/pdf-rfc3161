@@ -32,6 +32,7 @@ import {
     crlNumberExtension,
     deltaCrlIndicatorExtension,
     directoryNameGeneralName,
+    distinguishedName,
     generateECKeyPair,
     holdInstructionExtension,
     inspectOCSPRequest,
@@ -1036,25 +1037,85 @@ describe("CRL authentication (T07)", () => {
             expect(result.errors.join("\n")).toMatch(/indirect/i);
         });
 
-        it("rejects partitioned CRLs (user-only, CA-only, reasons, name, attribute)", async () => {
-            const partitioned = [
-                new pkijs.IssuingDistributionPoint({ onlyContainsUserCerts: true }),
-                new pkijs.IssuingDistributionPoint({ onlyContainsCACerts: true }),
-                new pkijs.IssuingDistributionPoint({ onlySomeReasons: 4 }),
-                new pkijs.IssuingDistributionPoint({
-                    distributionPoint: [new pkijs.GeneralName({ type: 6, value: CRL_URL })],
-                }),
-                new pkijs.IssuingDistributionPoint({ onlyContainsAttributeCerts: true }),
-            ];
-            for (const idp of partitioned) {
-                const crl = await freshCRL(ca, {
-                    entries: [{ serial: 9999 }],
-                    crlExtensions: [issuingDistributionPointExtension(idp)],
-                });
-                const result = await validateDirect(crl);
-                expect(result.status).toBe("unknown");
-                expect(result.errors.join("\n")).toMatch(/partition|scope|support/i);
-            }
+        const address = (value: string) => ({
+            distributionPoint: [new pkijs.GeneralName({ type: 6, value })],
+        });
+
+        /** A CRL with this scope that lists serial 2001, the serial of `leaf`. */
+        const scopedCRL = (scope: ConstructorParameters<typeof pkijs.IssuingDistributionPoint>[0]) =>
+            freshCRL(ca, {
+                entries: [{ serial: 2001 }],
+                crlExtensions: [
+                    issuingDistributionPointExtension(
+                        new pkijs.IssuingDistributionPoint(scope),
+                        true
+                    ),
+                ],
+            });
+
+        it.each([
+            ["its own address", address(CRL_URL)],
+            ["certificates of users only", { onlyContainsUserCerts: true }],
+            ["both", { ...address(CRL_URL), onlyContainsUserCerts: true }],
+        ])("uses a CRL that is limited to %s for an ordinary certificate", async (_name, scope) => {
+            const other = await createTestLeaf(ca, { serial: 2002, crlUrls: [CRL_URL] });
+
+            expect(await validateDirect(await scopedCRL(scope))).toMatchObject({
+                status: "revoked",
+                errors: [],
+            });
+            expect(await validateDirect(await scopedCRL(scope), { cert: other.cert })).toMatchObject(
+                { status: "good", errors: [] }
+            );
+        });
+
+        it.each([
+            ["another address", address(CRL_URL_2)],
+            ["a longer address", address(`${CRL_URL}?part=2`)],
+            ["certificates of CAs only", { onlyContainsCACerts: true }],
+            ["some reasons", { onlySomeReasons: 4 }],
+            ["attribute certificates only", { onlyContainsAttributeCerts: true }],
+            ["its own address and some reasons", { ...address(CRL_URL), onlySomeReasons: 4 }],
+            ["a name", { distributionPoint: [directoryNameGeneralName(distinguishedName("CA"))] }],
+        ])("does not use a CRL that is limited to %s", async (_name, scope) => {
+            const result = await validateDirect(await scopedCRL(scope));
+
+            expect(result.status).toBe("unknown");
+            expect(result.errors.join("\n")).toMatch(/partitioned/);
+        });
+
+        it("uses a CRL for CA certificates only for a CA certificate", async () => {
+            const intermediate = await createTestLeaf(ca, {
+                serial: 2002,
+                crlUrls: [CRL_URL],
+                certificateAuthority: true,
+            });
+            const statusWith = async (
+                scope: ConstructorParameters<typeof pkijs.IssuingDistributionPoint>[0]
+            ) =>
+                (await validateDirect(await scopedCRL(scope), { cert: intermediate.cert })).status;
+
+            expect(await statusWith({ onlyContainsCACerts: true })).toBe("good");
+            expect(await statusWith({ onlyContainsUserCerts: true })).toBe("unknown");
+        });
+
+        it("does not accept the address of a distribution point with another CRL issuer", async () => {
+            // That point asks for an indirect CRL, which this library cannot use.
+            const cert = await createTestLeaf(ca, {
+                serial: 2002,
+                crlDPExtension: crlDistributionPointsExtensionFromPoints([
+                    new pkijs.DistributionPoint({
+                        ...address(CRL_URL),
+                        cRLIssuer: [directoryNameGeneralName(ca.cert.subject)],
+                    }),
+                    new pkijs.DistributionPoint(address(CRL_URL_2)),
+                ]),
+            });
+
+            expect(
+                (await validateDirect(await scopedCRL(address(CRL_URL)), { cert: cert.cert }))
+                    .status
+            ).toBe("unknown");
         });
 
         it("rejects a malformed issuing distribution point", async () => {
@@ -1490,7 +1551,7 @@ describe("CRL authentication (T07)", () => {
             );
             const result = await validateDirect(mutated);
             expect(result.status).toBe("unknown");
-            expect(result.errors.join("\n")).toMatch(/parse/i);
+            expect(result.errors.join("\n")).toMatch(/malformed entry/);
         });
 
         it("rejects an empty entry extension list on the matching entry", async () => {
@@ -1528,7 +1589,7 @@ describe("CRL authentication (T07)", () => {
             );
             const result = await validateDirect(mutated);
             expect(result.status).toBe("unknown");
-            expect(result.errors.join("\n")).toMatch(/parse/i);
+            expect(result.errors.join("\n")).toMatch(/malformed entry/);
         });
 
         it("rejects an entry missing its revocation date", async () => {
@@ -1545,7 +1606,7 @@ describe("CRL authentication (T07)", () => {
             );
             const result = await validateDirect(mutated);
             expect(result.status).toBe("unknown");
-            expect(result.errors.join("\n")).toMatch(/parse/i);
+            expect(result.errors.join("\n")).toMatch(/malformed entry/);
         });
     });
 
@@ -1719,7 +1780,7 @@ describe("CRL authentication (T07)", () => {
             expect(Array.from(new Uint8Array(versionNode.valueBlock.valueHexView))).toEqual([0x00]);
             const result = await validateDirect(v1);
             expect(result.status).toBe("unknown");
-            expect(result.errors.join("\n")).toMatch(/version 1 must not carry extensions/);
+            expect(result.errors.join("\n")).toMatch(/schema does not consume/);
         });
 
         it("rejects an unsupported CRL version", async () => {
@@ -1772,7 +1833,7 @@ describe("CRL authentication (T07)", () => {
             );
             const result = await validateDirect(mutated);
             expect(result.status).toBe("unknown");
-            expect(result.errors.join("\n")).toMatch(/version/i);
+            expect(result.errors.join("\n")).toMatch(/schema does not consume/);
         });
     });
 
@@ -1931,7 +1992,7 @@ describe("CRL authentication (T07)", () => {
             );
             const result = await validateDirect(mutated);
             expect(result.status).toBe("unknown");
-            expect(result.errors.join("\n")).toMatch(/parse/i);
+            expect(result.errors.join("\n")).toMatch(/malformed entry/);
         });
     });
 
@@ -2009,17 +2070,6 @@ describe("CRL authentication (T07)", () => {
             expect(result.status).toBe("unknown");
             expect(result.errors.join("\n")).toMatch(/above the supported limit/);
         });
-
-        it("caps the revoked-entry scan at 2000", async () => {
-            const entries = (count: number): CrlEntrySpec[] =>
-                Array.from({ length: count }, (_, index) => ({ serial: 100000 + index }));
-            const atLimit = await freshCRL(ca, { entries: entries(2000) });
-            expect((await validateDirect(atLimit)).status).toBe("good");
-            const overLimit = await freshCRL(ca, { entries: entries(2001) });
-            const result = await validateDirect(overLimit);
-            expect(result.status).toBe("unknown");
-            expect(result.errors.join("\n")).toMatch(/above the supported limit/);
-        }, 60000);
 
         it("caps the issuer-name walk (64 RDNs pass, 65 reject)", async () => {
             // Raw ASN.1 on the wire: pkijs packs every attribute into a

@@ -11,9 +11,9 @@ import {
 } from "../pki/ocsp-utils.js";
 import { fetchOCSPResponse } from "../pki/ocsp-client.js";
 import { getCRLDistributionPoints } from "../pki/crl-utils.js";
+import { readCrlStructure } from "../pki/crl-structure.js";
 import { fetchCRL } from "../pki/crl-client.js";
 import { getCaIssuers, resolveVerifiedIssuer, verifyIssuance } from "../pki/cert-utils.js";
-import { parseCanonicalDERSequenceTree, requireSchemaRoundTrip } from "../pki/der-utils.js";
 import { fetchCertificate } from "../pki/cert-client.js";
 import { toArrayBuffer, bytesToHex } from "../utils.js";
 import { formatDiagnosticUrl } from "../utils/url.js";
@@ -72,34 +72,6 @@ export interface LTVSettings {
      * to the time the completion runs. Must be a finite date.
      */
     checkDate?: Date;
-}
-
-function parseCompleteCrlCandidate(crlBytes: Uint8Array): pkijs.CertificateRevocationList {
-    const asn1 = parseCanonicalDERSequenceTree(crlBytes, "CRL candidate");
-    if (!(asn1 instanceof asn1js.Sequence)) {
-        throw new TimestampError(
-            TimestampErrorCode.INVALID_RESPONSE,
-            "CRL candidate must be a SEQUENCE"
-        );
-    }
-
-    const children = asn1.valueBlock.value;
-    if (
-        children.length !== 3 ||
-        !(children[0] instanceof asn1js.Sequence) ||
-        !(children[1] instanceof asn1js.Sequence) ||
-        !(children[2] instanceof asn1js.BitString)
-    ) {
-        throw new TimestampError(
-            TimestampErrorCode.INVALID_RESPONSE,
-            "CRL candidate must contain TBSCertList, AlgorithmIdentifier, and BIT STRING only"
-        );
-    }
-
-    const crl = new pkijs.CertificateRevocationList({ schema: asn1 });
-    const crlSchema = crl.toSchema(true) as asn1js.Sequence;
-    requireSchemaRoundTrip(crlBytes, crlSchema.toBER(false), "CRL candidate");
-    return crl;
 }
 
 /**
@@ -479,7 +451,7 @@ export async function completeLTVData(
                               )
                             : await fetchCRL(url, { signal: budget.signal, budget });
 
-                        parseCompleteCrlCandidate(crlBytes);
+                        readCrlStructure(crlBytes, "CRL candidate");
 
                         // Keep structurally parsed CRL bytes as candidate material.
                         const crlHash = bytesToHex(crlBytes);

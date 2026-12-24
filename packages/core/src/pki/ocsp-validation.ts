@@ -1422,11 +1422,6 @@ async function evaluateOCSPEvidence(
         const echoes = responseExtensions.filter(
             (extension) => extension.extnID === OCSP_NONCE_OID
         );
-        if (echoes.length === 0) {
-            return unknownEvidence(
-                "OCSP: request nonce has no response echo; revocation status unknown"
-            );
-        }
         if (echoes.length > 1) {
             return unknownEvidence(
                 "OCSP: response carries duplicate nonces; revocation status unknown"
@@ -1434,21 +1429,28 @@ async function evaluateOCSPEvidence(
         }
         const echo = echoes[0];
         if (echo === undefined) {
-            return unknownEvidence(
-                "OCSP: request nonce has no response echo; revocation status unknown"
-            );
-        }
-        let echoed: Uint8Array;
-        try {
-            echoed = decodeNonceValue(echo, "OCSP response");
-        } catch (error) {
-            const detail = error instanceof Error ? error.message : String(error);
-            return unknownEvidence(`${detail}; revocation status unknown`);
-        }
-        if (!bytesEqual(echoed, binding.nonce)) {
-            return unknownEvidence(
-                "OCSP: response nonce does not match the request; revocation status unknown"
-            );
+            // Answers that are signed in advance carry no nonce (RFC 5019). They
+            // are accepted for the time that the CA states; the freshness check
+            // below enforces it.
+            if (matches.some((match) => match.nextUpdate === undefined)) {
+                return unknownEvidence(
+                    "OCSP: response has neither the nonce of the request nor a nextUpdate; " +
+                        "revocation status unknown"
+                );
+            }
+        } else {
+            let echoed: Uint8Array;
+            try {
+                echoed = decodeNonceValue(echo, "OCSP response");
+            } catch (error) {
+                const detail = error instanceof Error ? error.message : String(error);
+                return unknownEvidence(`${detail}; revocation status unknown`);
+            }
+            if (!bytesEqual(echoed, binding.nonce)) {
+                return unknownEvidence(
+                    "OCSP: response nonce does not match the request; revocation status unknown"
+                );
+            }
         }
     }
     // Omit mode: the request carries no nonce, so response nonces are

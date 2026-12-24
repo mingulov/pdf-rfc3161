@@ -1,10 +1,9 @@
-import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
 import { CircuitBreakerMap, CircuitState } from "../utils/circuit-breaker.js";
 import { fetchBytesWithRetry, type FetchWithRetryOptions } from "../utils/fetch-with-retry.js";
 import { getLogger } from "../utils/logger.js";
 import { DEFAULT_CRL_CONFIG } from "../constants.js";
-import { toArrayBuffer } from "../utils.js";
+import { readCrlStructure } from "./crl-structure.js";
 
 /**
  * CRL Extension OIDs
@@ -48,12 +47,7 @@ export interface CRLInfo {
  */
 export function parseCRLInfo(crlBytes: Uint8Array): CRLInfo {
     try {
-        const asn1 = asn1js.fromBER(toArrayBuffer(crlBytes));
-        if (asn1.offset === -1) {
-            return { crl: crlBytes, parsed: false, isDelta: false };
-        }
-
-        const crl = new pkijs.CertificateRevocationList({ schema: asn1.result });
+        const { crl } = readCrlStructure(crlBytes, "CRL");
 
         let isDelta = false;
         let crlNumber: number | undefined;

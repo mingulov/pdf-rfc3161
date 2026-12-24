@@ -1,5 +1,4 @@
 import * as pkijs from "pkijs";
-import * as asn1js from "asn1js";
 import type {
     CertificateToValidate,
     RevocationDataFetcher,
@@ -18,7 +17,6 @@ import { getCRLDistributionPoints } from "./crl-utils.js";
 import { parseCRLInfo } from "./crl-client.js";
 import { certificatesByteEqual, resolveVerifiedIssuer, verifyIssuance } from "./cert-utils.js";
 import { TimestampError, TimestampErrorCode } from "../types.js";
-import { toArrayBuffer, bytesToHex } from "../utils.js";
 import { formatDiagnosticUrl } from "../utils/url.js";
 import { getLogger } from "../utils/logger.js";
 import { DEFAULT_CRL_CONFIG, DEFAULT_OCSP_CONFIG } from "../constants.js";
@@ -74,61 +72,6 @@ function combineRevocationEvidence(evidence: RevocationEvidenceResult[]): Revoca
         }
     }
     return sawGood ? "good" : "unknown";
-}
-
-/**
- * Serial number in canonical hex: the minimal-DER magnitude bytes, or
- * null when the encoding is not a non-negative minimal INTEGER. A bare
- * leading-zero strip would conflate -128 (`80`) with 128 (`00 80`) and
- * match empty integers, and `valueDec` loses precision past 2^53 --
- * neither reaches a comparison here or in the strict CRL validator.
- */
-function normalizeSerialNumber(serial: asn1js.Integer): string | null {
-    const bytes = serial.valueBlock.valueHexView;
-    if (bytes.length === 0) return null;
-    const first = bytes[0];
-    if (first === undefined) return null;
-    if (bytes.length > 1) {
-        const second = bytes[1];
-        if (second === undefined) return null;
-        if (first === 0x00 && (second & 0x80) === 0) return null;
-        if (first === 0xff && (second & 0x80) !== 0) return null;
-    }
-    if (first >= 0x80) return null;
-    const magnitude = bytes.length > 1 && first === 0x00 ? bytes.subarray(1) : bytes;
-    return bytesToHex(magnitude);
-}
-
-/**
- * Structural check for whether a CRL lists a certificate serial in its
- * revokedCertificates.
- *
- * @internal Unauthenticated structural scan for diagnostics. A match
- * never yields a revoked verdict and a miss never yields a good
- * verdict; malformed input yields false. Serial comparison is exact
- * numeric identity (no lossy `valueDec`, no -128/128 conflation).
- * Delta CRLs are not filtered here; callers must consult parseCRLInfo
- * and never treat a delta CRL as complete.
- */
-export function crlContainsSerial(crlBytes: Uint8Array, cert: pkijs.Certificate): boolean {
-    try {
-        const asn1 = asn1js.fromBER(toArrayBuffer(crlBytes));
-        if (asn1.offset === -1) return false;
-
-        const crl = new pkijs.CertificateRevocationList({ schema: asn1.result });
-
-        const revokedEntries = crl.revokedCertificates;
-        if (!revokedEntries) return false;
-
-        const wanted = normalizeSerialNumber(cert.serialNumber);
-        if (wanted === null) return false;
-        return revokedEntries.some((entry) => {
-            const candidate = normalizeSerialNumber(entry.userCertificate);
-            return candidate !== null && candidate === wanted;
-        });
-    } catch {
-        return false;
-    }
 }
 
 /**

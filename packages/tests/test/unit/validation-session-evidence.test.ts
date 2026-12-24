@@ -372,65 +372,6 @@ describe("ValidationSession revocation evidence containment (T04)", () => {
     });
 });
 
-describe("crlContainsSerial structural scan (T04)", () => {
-    it("finds a serial listed in revokedCertificates", async () => {
-        expect(typeof validationSessionModule.crlContainsSerial).toBe("function");
-        const leaf = await createLeafCertificate({ serial: LEAF_SERIAL });
-        const crl = createCrlFixture({ crlNumber: 7, revokedSerials: [LEAF_SERIAL] });
-        expect(validationSessionModule.crlContainsSerial(crl, leaf)).toBe(true);
-    });
-
-    it("tolerates DER leading-zero padding on high-bit serials", async () => {
-        expect(typeof validationSessionModule.crlContainsSerial).toBe("function");
-        // Serial 128 has the high bit set, so its minimal DER encoding is
-        // 02 02 00 80 and the parsed CRL entry carries the 00 pad. The
-        // leaf side uses the same minimal form so the comparison matches
-        // on exact numeric identity.
-        const leaf = await createLeafCertificate({ serial: 128 });
-        leaf.serialNumber = new asn1js.Integer({
-            valueHex: Uint8Array.of(0x00, 0x80).buffer,
-        });
-        const crl = createCrlFixture({ crlNumber: 7, revokedSerials: [128] });
-        expect(validationSessionModule.crlContainsSerial(crl, leaf)).toBe(true);
-        // No confusion with serial 0 after stripping the pad byte.
-        const zeroLeaf = await createLeafCertificate({ serial: 0 });
-        expect(validationSessionModule.crlContainsSerial(crl, zeroLeaf)).toBe(false);
-    });
-
-    it("never conflates serial -128 with serial 128 (T07 exact identity)", async () => {
-        expect(typeof validationSessionModule.crlContainsSerial).toBe("function");
-        // The bare byte 0x80 is the minimal encoding of -128, not an
-        // unpadded 128: exact identity must not match it against the
-        // CRL entry for 128.
-        const negativeLeaf = await createLeafCertificate({ serial: 128 });
-        negativeLeaf.serialNumber = new asn1js.Integer({
-            valueHex: Uint8Array.of(0x80).buffer,
-        });
-        const crl = createCrlFixture({ crlNumber: 7, revokedSerials: [128] });
-        expect(validationSessionModule.crlContainsSerial(crl, negativeLeaf)).toBe(false);
-        // Empty and non-minimal serials never match either.
-        const emptyLeaf = await createLeafCertificate({ serial: 4242 });
-        emptyLeaf.serialNumber = new asn1js.Integer({ valueHex: new Uint8Array(0).buffer });
-        const listed = createCrlFixture({ crlNumber: 7, revokedSerials: [4242] });
-        expect(validationSessionModule.crlContainsSerial(listed, emptyLeaf)).toBe(false);
-    });
-
-    it("returns false when the serial is absent", async () => {
-        expect(typeof validationSessionModule.crlContainsSerial).toBe("function");
-        const leaf = await createLeafCertificate({ serial: LEAF_SERIAL });
-        const crl = createCrlFixture({ crlNumber: 7, revokedSerials: [9999] });
-        expect(validationSessionModule.crlContainsSerial(crl, leaf)).toBe(false);
-    });
-
-    it("returns false for malformed input", async () => {
-        expect(typeof validationSessionModule.crlContainsSerial).toBe("function");
-        const leaf = await createLeafCertificate({ serial: LEAF_SERIAL });
-        expect(validationSessionModule.crlContainsSerial(new Uint8Array([0xff, 0xff]), leaf)).toBe(
-            false
-        );
-    });
-});
-
 describe("ValidationSession operation budget (T08)", () => {
     let issuer: pkijs.Certificate;
     let issuerKeys: { publicKey: CryptoKey; privateKey: CryptoKey };

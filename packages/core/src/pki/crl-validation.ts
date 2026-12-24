@@ -3,6 +3,7 @@ import * as pkijs from "pkijs";
 import { TimestampError, TimestampErrorCode } from "../types.js";
 import { toArrayBuffer, bytesToHex } from "../utils.js";
 import { ensureWebCrypto } from "../utils/web-crypto.js";
+import { readCrlStructure, type CrlEntry, type CrlStructure } from "./crl-structure.js";
 import {
     createDerDecodeBudget,
     parseCanonicalDERSequenceTree,
@@ -55,15 +56,6 @@ import type { RevocationEvidenceResult, RevocationStatus } from "./validation-ty
 // deadlines across certificates, and the hook sites are marked there.
 // ---------------------------------------------------------------------------
 
-/**
- * Maximum revokedCertificates entries scanned for a serial match.
- * asn1js parses at most 10000 nodes per value (DEFAULT_MAX_NODES), which
- * caps plain CRLs near 3000 entries upstream; this explicit cap sits
- * below that ceiling so the over-limit verdict stays reachable and
- * testable instead of dying in the backend first.
- */
-export const MAX_CRL_REVOKED_ENTRIES = 2000;
-
 /** Maximum extensions walked in any single CRL or entry extension list. */
 export const MAX_CRL_EXTENSION_SCAN = 64;
 
@@ -76,6 +68,7 @@ const OID_ISSUING_DISTRIBUTION_POINT = "2.5.29.28";
 const OID_AUTHORITY_KEY_IDENTIFIER = "2.5.29.35";
 const OID_SUBJECT_KEY_IDENTIFIER = "2.5.29.14";
 const OID_KEY_USAGE = "2.5.29.15";
+const OID_BASIC_CONSTRAINTS = "2.5.29.19";
 const OID_REASON_CODE = "2.5.29.21";
 const OID_HOLD_INSTRUCTION_CODE = "2.5.29.23";
 const OID_INVALIDITY_DATE = "2.5.29.24";
@@ -201,8 +194,7 @@ function checkNoUnknownCriticalExtensions(
  * match empty integers, and `valueDec` loses precision past 2^53 --
  * neither reaches a revocation decision.
  */
-function serialIdentityBytes(serial: asn1js.Integer): Uint8Array | null {
-    const bytes = new Uint8Array(serial.valueBlock.valueHexView);
+function serialIdentityBytes(bytes: Uint8Array): Uint8Array | null {
     if (bytes.length === 0) return null;
     const first = bytes[0];
     if (first === undefined) return null;
@@ -217,40 +209,6 @@ function serialIdentityBytes(serial: asn1js.Integer): Uint8Array | null {
     if (first >= 0x80) return null;
     if (bytes.length > 1 && first === 0x00) return bytes.subarray(1);
     return bytes;
-}
-
-/**
- * Strict-only TBSCertList completeness. The forced field-by-field
- * re-encoding exposes trailing or duplicated TBS members the schema
- * decoder ignored, while the explicit issuer Name walk covers the
- * retained name subtree that re-encoding re-emits verbatim. Runs before
- * any decoded extension is trusted. Original signature bytes stay
- * authoritative, and structural collection is untouched. Returns a full
- * unknown diagnostic, or null when complete.
- *
- * pkijs marks `encodeTBS()` as protected on CertificateRevocationList, so
- * this uses the public `toSchema(true)`, which encodes the same fields.
- */
-function checkCrlTbsCompleteness(crl: pkijs.CertificateRevocationList): string | null {
-    let forced: Uint8Array;
-    try {
-        // The first element of the re-encoded list is the TBSCertList.
-        const [tbs] = (crl.toSchema(true) as asn1js.Sequence).valueBlock.value;
-        if (tbs === undefined) throw new Error("TBSCertList is missing");
-        forced = new Uint8Array(tbs.toBER(false));
-    } catch {
-        return "CRL: TBSCertList is malformed; revocation status unknown";
-    }
-    if (crl.tbsView.length === 0 || !bytesEqual(new Uint8Array(crl.tbsView), forced)) {
-        return (
-            "CRL: TBSCertList does not fully conform to the certificate list schema; " +
-            "revocation status unknown"
-        );
-    }
-    if (!isWellFormedName(crl.issuer)) {
-        return "CRL: CRL issuer name is malformed; revocation status unknown";
-    }
-    return null;
 }
 
 /**
@@ -757,21 +715,17 @@ function checkCrlAuthorityKeyIdentifier(
 }
 
 /**
- * Processes one issuing distribution point (RFC 5280 5.2.5) with an
- * explicit grammar walk: the supported profile is full CRLs under
- * direct issuance, so any scope constraint partitions the CRL out of
- * the profile. The first member decides: [1]/[2]/[4]/[5] DEFAULT
- * FALSE booleans must be TRUE when present (an explicitly encoded
- * FALSE violates DER minimal encoding of DEFAULT values); [0]
- * distributionPoint and [3] onlySomeReasons partition by presence
- * alone (their payloads need no grammar: the verdict is unknown
- * either way). Member order and duplicates are verdict-neutral --
- * every present member independently rejects -- so no ordering state
- * is tracked. indirectCRL ([4]) gets its own diagnostic. Returns a
- * full unknown diagnostic, or null when the CRL is full-scope.
+ * Checks that an issuing distribution point (RFC 5280 5.2.5) does not exclude
+ * the certificate. The CRL may be limited to an address that the certificate
+ * itself gives for its CRL, or to its kind of certificate; then it is complete
+ * for this certificate (RFC 5280 6.3.3 (b)(2)). Any other limit, and every
+ * malformed value, makes the CRL unusable. The booleans are DEFAULT FALSE, so
+ * they must be TRUE when present. Returns a full unknown diagnostic, or null
+ * when the CRL covers the certificate.
  */
 function checkIssuingDistributionPoint(
     extension: pkijs.Extension,
+    cert: pkijs.Certificate,
     budget: DerDecodeBudget
 ): string | null {
     let parsed: asn1js.BaseBlock;
@@ -789,27 +743,55 @@ function checkIssuingDistributionPoint(
         if (member.idBlock.tagClass !== 3) return malformed;
         const tag = member.idBlock.tagNumber;
         if (tag < 0 || tag > 5) return malformed;
-        if (tag === 0 || tag === 3) {
-            return (
-                "CRL: partitioned CRLs are not supported (issuing distribution point " +
-                "constrains the CRL scope); revocation status unknown"
-            );
-        }
+        // Tags 1, 2, 4 and 5 are DEFAULT FALSE booleans: TRUE when present.
+        if (tag !== 0 && tag !== 3 && !isEncodedTrue(member)) return malformed;
         if (tag === 4) {
-            if (!isEncodedTrue(member)) return malformed;
             return (
                 "CRL: indirect CRLs are not supported (issuing distribution point " +
                 "delegates issuance); revocation status unknown"
             );
         }
-        // Tags 1, 2, 5: DEFAULT FALSE booleans, TRUE when present.
-        if (!isEncodedTrue(member)) return malformed;
-        return (
-            "CRL: partitioned CRLs are not supported (issuing distribution point " +
-            "constrains the CRL scope); revocation status unknown"
-        );
+        const coversCertificate =
+            (tag === 0 && namesDistributionPointOf(member, cert, budget)) ||
+            (tag === 1 && !isCaCertificate(cert)) ||
+            (tag === 2 && isCaCertificate(cert));
+        if (!coversCertificate) {
+            return (
+                "CRL: partitioned CRLs are not supported (issuing distribution point " +
+                "constrains the CRL scope); revocation status unknown"
+            );
+        }
     }
     return null;
+}
+
+/** True when the CRL names an address that the certificate gives for this CRL. */
+function namesDistributionPointOf(
+    member: asn1js.BaseBlock,
+    cert: pkijs.Certificate,
+    budget: DerDecodeBudget
+): boolean {
+    const fullName = member instanceof asn1js.Constructed ? member.valueBlock.value[0] : undefined;
+    if (!(fullName instanceof asn1js.Constructed) || fullName.idBlock.tagNumber !== 0) return false;
+    const addresses = inScopeDistributionPoints(cert, budget).flatMap((point) => point.urls);
+    return fullName.valueBlock.value.some(
+        (name) =>
+            name instanceof asn1js.Primitive &&
+            name.idBlock.tagNumber === 6 &&
+            addresses.includes(bytesToLatin1(new Uint8Array(name.valueBlock.valueHexView)))
+    );
+}
+
+/** The characters of an IA5String. */
+function bytesToLatin1(bytes: Uint8Array): string {
+    return Array.from(bytes, (octet) => String.fromCharCode(octet)).join("");
+}
+
+function isCaCertificate(cert: pkijs.Certificate): boolean {
+    const constraints: unknown = cert.extensions?.find(
+        (extension) => extension.extnID === OID_BASIC_CONSTRAINTS
+    )?.parsedValue;
+    return constraints instanceof pkijs.BasicConstraints && constraints.cA;
 }
 
 /**
@@ -1246,31 +1228,36 @@ function checkMatchingEntryExtensions(
  * not share). A point without cRLIssuer defaults to the certificate
  * issuer and is in scope. Distribution-point reasons are
  * verdict-neutral here by the scope-subset relation: the only
- * supported CRL shape is full-scope (any issuing-distribution-point
- * constraint already rejected the CRL above), and a full CRL covers
- * every reason flag. Malformed or over-limit distribution-point
+ * supported CRL shape covers every reason flag (a CRL limited to some
+ * reasons was already rejected above). Malformed or over-limit distribution-point
  * metadata fails closed. Returns a full unknown diagnostic, or null
  * when bound.
  */
 function checkDistributionScope(cert: pkijs.Certificate, budget: DerDecodeBudget): string | null {
     let points: DistributionPointMetadata[];
     try {
-        points = getCRLDistributionPointMetadata(cert, { budget });
+        points = inScopeDistributionPoints(cert, budget);
     } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         return `${detail}; revocation status unknown`;
     }
-    const bound = points.some((point) => {
-        if (point.hasRelativeName) return false;
-        if (point.crlIssuerDirectoryNames.length > 0 || point.hasUnbindableCrlIssuer) {
-            return false;
-        }
-        return true;
-    });
-    if (!bound) {
+    if (points.length === 0) {
         return "CRL: certificate has no in-scope CRL distribution point; revocation status unknown";
     }
     return null;
+}
+
+/** The distribution points that {@link checkDistributionScope} accepts. */
+function inScopeDistributionPoints(
+    cert: pkijs.Certificate,
+    budget: DerDecodeBudget
+): DistributionPointMetadata[] {
+    return getCRLDistributionPointMetadata(cert, { budget }).filter(
+        (point) =>
+            !point.hasRelativeName &&
+            point.crlIssuerDirectoryNames.length === 0 &&
+            !point.hasUnbindableCrlIssuer
+    );
 }
 
 /**
@@ -1307,6 +1294,26 @@ export async function validateCRLEvidence(
     }
 }
 
+/** Decodes one entry, and refuses it if pkijs does not preserve every byte. */
+function decodeEntry(entry: CrlEntry): pkijs.RevokedCertificate {
+    const schema = parseCanonicalDERSequenceTree(entry.der, "CRL entry");
+    let decoded: pkijs.RevokedCertificate;
+    try {
+        decoded = new pkijs.RevokedCertificate({ schema });
+    } catch {
+        throw invalidCrl("CRL entry: bytes do not parse as a revoked certificate");
+    }
+    requireSchemaRoundTrip(entry.der, decoded.toSchema().toBER(false), "CRL entry");
+    return decoded;
+}
+
+function hasEntryExtensions(structure: CrlStructure): boolean {
+    for (const entry of structure.entries()) {
+        if (entry.extensions !== undefined) return true;
+    }
+    return false;
+}
+
 async function evaluateCRLEvidence(
     crlBytes: Uint8Array,
     options: ValidateCRLOptions
@@ -1320,71 +1327,31 @@ async function evaluateCRLEvidence(
     // will additionally govern attempts, bytes, and deadlines across
     // certificates; per-CRL caps fail closed here.
     const budget = createDerDecodeBudget();
-    let outer: asn1js.BaseBlock;
+    let structure: CrlStructure;
     try {
-        outer = parseCanonicalDERSequenceTree(crlBytes, "CRL", { budget });
+        structure = readCrlStructure(crlBytes, "CRL", budget);
     } catch (error) {
         throw invalidCrl(error instanceof Error ? error.message : "CRL bytes are malformed");
     }
-    if (!(outer instanceof asn1js.Sequence)) {
-        throw invalidCrl("CRL bytes must be a SEQUENCE");
-    }
-    let crl: pkijs.CertificateRevocationList;
-    try {
-        crl = new pkijs.CertificateRevocationList({ schema: outer });
-    } catch {
-        throw invalidCrl("CRL bytes do not parse as a CertificateList");
-    }
-    try {
-        // pkijs types CertificateRevocationList.toSchema() as `any`;
-        // the double assertion recovers the documented SEQUENCE type.
-        const reserialized = crl.toSchema() as unknown as asn1js.Sequence;
-        requireSchemaRoundTrip(crlBytes, reserialized.toBER(false), "CRL");
-    } catch (error) {
-        throw invalidCrl(error instanceof Error ? error.message : "CRL framing is malformed");
-    }
-    const entries = crl.revokedCertificates ?? [];
+    const crl = structure.crl;
     const crlExtensions = crl.crlExtensions?.extensions ?? [];
-    const hasEntryExtensions = entries.some((entry) => entry.crlEntryExtensions !== undefined);
-    // Version enforcement runs before completeness: the version selects
-    // the schema the completeness check assumes. Identity is byte-exact
-    // from the retained TBS: `valueDec` overflows past 32 bits (the
-    // version 0x0100000000 reads back as 0), so the INTEGER content
-    // must be exactly one octet. An absent version defaults to v1(0);
-    // extensions (CRL or entry level) require v2 (RFC 5280 5.1.2.1).
-    const tbsNode = outer.valueBlock.value[0];
-    if (!(tbsNode instanceof asn1js.Sequence)) {
-        throw invalidCrl("CRL TBSCertList is malformed");
+    // An absent version means v1(0). Extensions (CRL or entry level) require
+    // v2 (RFC 5280 5.1.2.1).
+    if (crl.version !== 0 && crl.version !== 1) {
+        return unknownEvidence(
+            `CRL: unsupported CRL version ${crl.version.toString()}; revocation status unknown`
+        );
     }
-    const versionNode = tbsNode.valueBlock.value[0];
-    if (versionNode instanceof asn1js.Integer) {
-        const content = new Uint8Array(versionNode.valueBlock.valueHexView);
-        const first = content.length === 1 ? content[0] : undefined;
-        if (first === 0 || first === 1) {
-            // Well-formed v1/v2; the v1-with-extensions gate below applies.
-        } else if (first !== undefined && first < 0x80) {
-            return unknownEvidence(
-                `CRL: unsupported CRL version ${first.toString()}; revocation status unknown`
-            );
-        } else {
-            return unknownEvidence(
-                "CRL: CRL carries a malformed version; revocation status unknown"
-            );
-        }
-    }
-    if (crl.version !== 1 && (crl.crlExtensions !== undefined || hasEntryExtensions)) {
+    if (crl.version !== 1 && (crl.crlExtensions !== undefined || hasEntryExtensions(structure))) {
         return unknownEvidence(
             "CRL: CRL version 1 must not carry extensions; revocation status unknown"
         );
     }
-    // Strict-only TBS completeness: the schema decoder reuses retained
-    // TBS bytes, so it cannot see fields it ignored; forcing a
-    // field-by-field re-encoding here exposes trailing or duplicated TBS
-    // members, and the explicit Name walk covers the retained issuer
-    // subtree. Structural LTV collection keeps accepting the bytes as
-    // candidate material.
-    const tbsFailure = checkCrlTbsCompleteness(crl);
-    if (tbsFailure !== null) return unknownEvidence(tbsFailure);
+    // The schema decoder keeps the issuer name as it is, so its form is
+    // checked here.
+    if (!isWellFormedName(crl.issuer)) {
+        return unknownEvidence("CRL: CRL issuer name is malformed; revocation status unknown");
+    }
 
     if (crlExtensions.length > MAX_CRL_EXTENSION_SCAN) {
         return unknownEvidence(
@@ -1445,7 +1412,7 @@ async function evaluateCRLEvidence(
     }
     const idp = idps[0];
     if (idp !== undefined) {
-        const failure = checkIssuingDistributionPoint(idp, budget);
+        const failure = checkIssuingDistributionPoint(idp, options.cert, budget);
         if (failure !== null) return unknownEvidence(failure);
     }
 
@@ -1505,7 +1472,7 @@ async function evaluateCRLEvidence(
     if (issuerKeyFailure !== null) return unknownEvidence(issuerKeyFailure);
     await ensureWebCrypto();
     const verified = await verifyTbsSignature(
-        new Uint8Array(crl.tbsView),
+        structure.signedBytes,
         crl.signatureValue,
         options.issuer.subjectPublicKeyInfo,
         crl.signatureAlgorithm,
@@ -1517,13 +1484,9 @@ async function evaluateCRLEvidence(
         );
     }
 
-    if (entries.length > MAX_CRL_REVOKED_ENTRIES) {
-        return unknownEvidence(
-            `CRL: CRL carries ${entries.length.toString()} revoked entries, above ` +
-                `the supported limit of ${MAX_CRL_REVOKED_ENTRIES.toString()}; revocation status unknown`
-        );
-    }
-    const wanted = serialIdentityBytes(options.cert.serialNumber);
+    const wanted = serialIdentityBytes(
+        new Uint8Array(options.cert.serialNumber.valueBlock.valueHexView)
+    );
     if (wanted === null) {
         return unknownEvidence(
             "CRL: certificate serial number is malformed; revocation status unknown"
@@ -1543,8 +1506,8 @@ async function evaluateCRLEvidence(
     // the direct-only profile immediately, so no foreign scope can
     // propagate to an inheriting entry).
     const seenSerials = new Set<string>();
-    for (const entry of entries) {
-        const candidate = serialIdentityBytes(entry.userCertificate);
+    for (const entry of structure.entries()) {
+        const candidate = serialIdentityBytes(entry.serial);
         if (candidate === null) {
             return unknownEvidence(
                 "CRL: CRL entry carries a malformed serial number; revocation status unknown"
@@ -1558,19 +1521,24 @@ async function evaluateCRLEvidence(
         }
         seenSerials.add(serialKey);
     }
+    // Most entries share a few extension lists, such as one per reason code.
+    // The checks look only at the list, so each different one is checked once.
+    const acceptedExtensions = new Set<string>();
     let match: pkijs.RevokedCertificate | null = null;
-    for (const entry of entries) {
-        const candidate = serialIdentityBytes(entry.userCertificate);
-        if (candidate === null) {
-            return unknownEvidence(
-                "CRL: CRL entry carries a malformed serial number; revocation status unknown"
-            );
+    for (const entry of structure.entries()) {
+        if (entry.extensions !== undefined) {
+            const key = bytesToHex(entry.extensions);
+            if (!acceptedExtensions.has(key)) {
+                const decoded = decodeEntry(entry);
+                const entryFailure = checkPreselectedEntryExtensions(decoded, budget);
+                if (entryFailure !== null) return unknownEvidence(entryFailure);
+                const scope = checkEntryIssuerScope(decoded, issuerSubjectHex, budget);
+                if (scope.scope === "unknown") return unknownEvidence(scope.diagnostic);
+                acceptedExtensions.add(key);
+            }
         }
-        const entryFailure = checkPreselectedEntryExtensions(entry, budget);
-        if (entryFailure !== null) return unknownEvidence(entryFailure);
-        const scope = checkEntryIssuerScope(entry, issuerSubjectHex, budget);
-        if (scope.scope === "unknown") return unknownEvidence(scope.diagnostic);
-        if (bytesEqual(candidate, wanted)) match = entry;
+        const candidate = serialIdentityBytes(entry.serial);
+        if (candidate !== null && bytesEqual(candidate, wanted)) match = decodeEntry(entry);
     }
     if (match === null) {
         const status: RevocationStatus = "good";

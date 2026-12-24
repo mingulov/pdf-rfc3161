@@ -1277,9 +1277,10 @@ describe("OCSP authentication (T06)", () => {
             expect(result.status).toBe("good");
         });
 
-        it("stays unknown when the response omits the requested nonce", async () => {
-            const { requestBytes } = await boundRequest();
-            const response = await createSignedOCSPResponse(ca.cert, {
+        // Most public CAs sign their answers in advance (RFC 5019), so these
+        // cannot contain the nonce of a request.
+        const answerWithoutNonce = (nextUpdate: Date | undefined) =>
+            createSignedOCSPResponse(ca.cert, {
                 signerKeys: ca.keys,
                 producedAt: PRODUCED_AT,
                 responses: [
@@ -1288,13 +1289,34 @@ describe("OCSP authentication (T06)", () => {
                         issuer: ca.cert,
                         status: "good",
                         thisUpdate: THIS_UPDATE,
-                        nextUpdate: NEXT_UPDATE,
+                        nextUpdate,
                     },
                 ],
             });
-            const result = await validateDirect(response, { requestBytes });
+
+        it("accepts an answer without a nonce until its nextUpdate", async () => {
+            const { requestBytes } = await boundRequest();
+            const response = await answerWithoutNonce(NEXT_UPDATE);
+
+            expect(await validateDirect(response, { requestBytes })).toMatchObject({
+                status: "good",
+                errors: [],
+            });
+            const late = await validateDirect(response, {
+                requestBytes,
+                checkDate: new Date(NEXT_UPDATE.getTime() + 24 * 3600 * 1000),
+            });
+            expect(late.status).toBe("unknown");
+        });
+
+        it("stays unknown when an answer has neither a nonce nor a nextUpdate", async () => {
+            const { requestBytes } = await boundRequest();
+            const result = await validateDirect(await answerWithoutNonce(undefined), {
+                requestBytes,
+            });
+
             expect(result.status).toBe("unknown");
-            expect(result.errors.join("\n")).toMatch(/nonce/i);
+            expect(result.errors.join("\n")).toMatch(/neither.*nonce.*nextUpdate/i);
         });
 
         it("stays unknown when the echoed nonce differs", async () => {
