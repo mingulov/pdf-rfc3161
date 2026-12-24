@@ -1,5 +1,5 @@
 // T16 pilot: OPTIONAL bounded exploration. Fuzzes every target with the
-// contract budgets (60 s each, 2 s input timeout, 1 GiB RSS, 64 KiB
+// contract budgets (60 s each, 10 s input timeout, 1 GiB RSS, 64 KiB
 // input) inside an outer process timeout. Explores a scratch copy of
 // the seeds so the checked-in corpus stays pristine; findings and run
 // metadata land under fuzz/work/explore/ for upload. Any crash, hang,

@@ -104,17 +104,4 @@ if (args.includes("pack")) {
             }
         }
     );
-
-    it("pins the externalized ASN1.js consumer to the core dependency floor", () => {
-        const core = JSON.parse(readFileSync(join(ROOT, "packages/core/package.json"), "utf8")) as {
-            dependencies: { asn1js: string };
-        };
-        const source = readFileSync(
-            join(ROOT, "packages/tests/scripts/test-packed-consumer.ts"),
-            "utf8"
-        );
-        const pin = /asn1js: "([0-9.]{1,30})"/.exec(source)?.[1] ?? "";
-        expect(pin).not.toBe("");
-        expect(core.dependencies.asn1js).toBe("^" + pin);
-    });
 });

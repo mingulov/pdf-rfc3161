@@ -29,6 +29,9 @@ const nonMatrixWorkflowFiles = [
     ".github/workflows/deploy-demo.yml",
     ".github/workflows/fuzz.yml",
 ];
+const automationFiles = readdirSync(resolve(REPOSITORY_ROOT, ".github"), { recursive: true })
+    .map((path) => `.github/${String(path).replaceAll("\\", "/")}`)
+    .filter((path) => /^\.github\/(?:workflows|actions)\/.{1,200}\.yml$/.test(path));
 const maintainedDocumentationFiles = [
     "README.md",
     "CONTRIBUTING.md",
@@ -76,9 +79,10 @@ describe("supply-chain runtime policy", () => {
             expect(manifest.devDependencies.typescript).toBe(typeScriptApiBridge);
         }
 
+        // The other jobs, and the release, use the default of the setup action.
         expect(ciWorkflow).toContain("node: [22, 24]");
-        // The release runs the suite on Node 26 and relies on CI for the others.
-        expect(releaseWorkflow).toContain("node-version: 26");
+        expect(readRepositoryFile(".github/actions/setup/action.yml")).toContain('default: "26"');
+        expect(releaseWorkflow).toContain("uses: ./.github/actions/setup\n");
         expect(ciWorkflow).toContain("  package-gates:");
         expect(ciWorkflow).toContain("node-version: '22.18.0'");
         expect(ciWorkflow).toContain("runtime-floor-receipt.json");
@@ -87,9 +91,8 @@ describe("supply-chain runtime policy", () => {
             expect(readRepositoryFile(path)).not.toMatch(/node-version:\s{1,20}["']?24/);
         }
 
-        for (const workflowFile of readdirSync(resolve(REPOSITORY_ROOT, ".github/workflows"))) {
-            if (!workflowFile.endsWith(".yml")) continue;
-            expect(readRepositoryFile(`.github/workflows/${workflowFile}`)).not.toMatch(
+        for (const path of automationFiles) {
+            expect(readRepositoryFile(path)).not.toMatch(
                 /uses:\s{1,100}pnpm\/action-setup@[^\n]{1,100}\n\s{1,100}with:\n\s{1,100}version:/
             );
         }
@@ -152,12 +155,12 @@ describe("supply-chain runtime policy", () => {
     });
 
     it("requires immutable actions, least-privilege defaults, and a blocking dependency audit", () => {
-        const workflowDirectory = resolve(REPOSITORY_ROOT, ".github/workflows");
-        const workflowFiles = readdirSync(workflowDirectory).filter((path) => path.endsWith(".yml"));
-        const workflows = workflowFiles.map((path) => ({
+        const workflows = automationFiles.map((path) => ({
             path,
-            content: readFileSync(resolve(workflowDirectory, path), "utf8"),
+            content: readRepositoryFile(path),
         }));
+        expect(automationFiles).toContain(".github/workflows/ci.yml");
+        expect(automationFiles).toContain(".github/actions/pades-tools/action.yml");
 
         for (const { content } of workflows) {
             const actionReferences = content
@@ -175,7 +178,9 @@ describe("supply-chain runtime policy", () => {
         }
 
         for (const path of ["ci.yml", "security.yml", "dependency-audit.yml"]) {
-            const content = workflows.find((workflow) => workflow.path === path)?.content;
+            const content = workflows.find(
+                (workflow) => workflow.path === `.github/workflows/${path}`
+            )?.content;
             expect(content?.split("\njobs:", 1)[0]).toContain("permissions:\n  contents: read");
         }
 

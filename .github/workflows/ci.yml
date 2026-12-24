@@ -28,16 +28,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
-
-      - name: Setup Node.js ${{ matrix.node }}
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Set up Node.js and the dependencies
+        uses: ./.github/actions/setup
         with:
           node-version: ${{ matrix.node }}
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
 
       - name: Build
         run: pnpm build:packages
@@ -63,7 +57,7 @@ jobs:
 
       - name: Upload coverage
         if: matrix.node == '24'
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: ./packages/tests/coverage/lcov.info
           fail_ci_if_error: false
@@ -74,16 +68,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Set up Node.js and the dependencies
+        uses: ./.github/actions/setup
 
       - name: Build
         run: pnpm build:packages
@@ -107,19 +93,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          # Fixed-version jobs pin 26; only the test matrix uses 24
-          # (supply-chain-policy.test.ts forbids 24 outside the matrix;
-          # fixed jobs pin 26 by convention).
-          node-version: 26
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Set up Node.js and the dependencies
+        uses: ./.github/actions/setup
 
       - name: Build
         run: pnpm build:packages
@@ -212,49 +187,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
+      - name: Set up Node.js and the dependencies
+        uses: ./.github/actions/setup
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: 'pnpm'
-
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12.16'
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: '0.13.9'
-          checksum: "a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5"
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install pinned PAdES validation tools
-        run: pnpm --filter pdf-rfc3161-tests run install:pades-oracles
-
-      - name: Verify pinned PAdES validation-tool versions
-        run: pnpm --filter pdf-rfc3161-tests run assert:pades-oracles
-
-      - name: Install pyHanko
-        run: uv pip install --system --require-hashes -r packages/tests/python/requirements.lock
-
-      - name: Set up JDK 21
-        # No Maven cache: setup-java's cache hashing walks symlinked
-        # node_modules into the root-owned oracle rootfs and fails EACCES.
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-
-      - name: Record Java toolchain versions
-        run: |
-          java -version
-          mvn -version | head -3
+      - name: Set up the PAdES validation tools
+        uses: ./.github/actions/pades-tools
 
       - name: Build
         run: pnpm build:packages
@@ -282,16 +219,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Set up Node.js and the dependencies
+        uses: ./.github/actions/setup
 
       - name: Test native PDF readers
         run: pnpm --filter pdf-rfc3161-tests exec vitest run test/unit/native-pdf-compatibility.test.ts
@@ -305,16 +234,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Set up Node.js and the dependencies
+        uses: ./.github/actions/setup
 
       - name: Build
         run: pnpm build:packages
@@ -333,16 +254,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Set up Node.js and the dependencies
+        uses: ./.github/actions/setup
 
       - name: Build
         run: pnpm build

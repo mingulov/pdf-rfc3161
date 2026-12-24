@@ -60,6 +60,39 @@ pdf-rfc3161/
 
 4. **Security-relevant changes**: confirm the threat model was considered. The PR template has a section for this. If you're unsure, ask in the PR description.
 
+## Updating dependencies
+
+One pull request updates everything together. Each version is written down in one place:
+
+| What                    | Where                                                                                           |
+| ----------------------- | ----------------------------------------------------------------------------------------------- |
+| npm packages and pnpm   | `pnpm update -r --latest`; pnpm skips versions that are less than a day old                     |
+| GitHub Actions          | `.github/workflows` and `.github/actions`, always a full commit hash with the version behind it |
+| Node.js for development | `.nvmrc` and `.github/actions/setup/action.yml`                                                 |
+| uv and its checksum     | `.github/actions/pades-tools/action.yml`                                                        |
+| Python                  | `packages/tests/python/.python-version`                                                         |
+| pyHanko                 | `packages/tests/python/requirements.in`, then run the command at the top of `requirements.lock` |
+| EU DSS                  | `packages/tests/dss-oracle/pom.xml`                                                             |
+| qpdf and OpenSSL        | `packages/tests/scripts/pades-oracles.ts`, see `docs/pades-oracle-tools.md`                     |
+
+1. Remove the entries under `overrides` in `pnpm-workspace.yaml` and run `pnpm install` and
+   `pnpm audit --audit-level=moderate`. Put back only what the audit still needs.
+2. Read the changelog of each runtime dependency of `packages/core`. The PDF library is pinned
+   exactly, because we rely on some of its internals. After changing it, also check the output in
+   Adobe Acrobat Reader (`docs/manual-acrobat-validation.md`).
+3. Run `pnpm build`, `pnpm typecheck`, `pnpm lint` and `pnpm test:full`. CI adds the PAdES tools,
+   the browsers, macOS and Windows.
+
+Dependabot alerts and security updates are switched on in the repository settings and must stay
+on: GitHub stops the weekly audit and fuzz runs after 60 days without a commit.
+
+Dates to keep in mind:
+
+- 30 April 2027: Node.js 22, the lowest supported version, reaches its end of life.
+- 29 November 2027: GitHub removes the macOS 15 runner, used in `ci.yml`.
+- October 2028: Python 3.12 reaches its end of life. The Ubuntu snapshot behind the pinned qpdf
+  and OpenSSL packages is kept for at least two years.
+
 ## Releasing
 
 Publishing uses npm staged publishing. The `Release` GitHub Actions workflow verifies and

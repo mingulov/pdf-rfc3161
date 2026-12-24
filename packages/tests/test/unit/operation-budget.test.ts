@@ -274,11 +274,11 @@ describe("OperationBudget (T08)", () => {
             // F2c: a fetcher holding the event loop starves the deadline
             // timer, so signal state stays green; only the monotonic clock
             // observes the elapsed deadline.
-            const budget = own(new OperationBudget({ maxElapsedMs: 5 }));
+            // The limit leaves a busy machine enough time to start the call.
+            const budget = own(new OperationBudget({ maxElapsedMs: 200 }));
             await expect(
                 budget.countCustomFetch("CRL", 1024, () => {
-                    const start = Date.now();
-                    while (Date.now() - start < 50) {
+                    while (!budget.isElapsed()) {
                         // Hold the loop past the deadline: the timer
                         // callback cannot run until this returns.
                     }

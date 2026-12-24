@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { dirname, join, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -11,7 +12,7 @@ export interface PadesOracleArtifact {
     sha256: string;
 }
 
-const UBUNTU_SNAPSHOT = "20261118T000000Z";
+const UBUNTU_SNAPSHOT = "20261218T000000Z";
 const UBUNTU_SNAPSHOT_BASE_URL = `https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}`;
 
 /**
@@ -23,7 +24,10 @@ export const PADES_ORACLE_POLICY = {
     ubuntuRunner: "ubuntu-24.04",
     ubuntuSnapshot: UBUNTU_SNAPSHOT,
     architecture: "amd64",
-    pythonVersion: "3.12.16",
+    pythonVersion: readFileSync(
+        new URL("../python/.python-version", import.meta.url),
+        "utf8"
+    ).trim(),
     qpdf: {
         package: "qpdf",
         packageVersion: "11.9.0-1.1ubuntu0.1",
@@ -49,25 +53,25 @@ export const PADES_ORACLE_POLICY = {
     },
     openssl: {
         package: "openssl",
-        packageVersion: "3.0.13-0ubuntu3.17",
+        packageVersion: "3.0.13-0ubuntu3.18",
         commandVersion: "3.0.13",
         artifact: {
             package: "openssl",
-            packageVersion: "3.0.13-0ubuntu3.17",
-            filename: "openssl_3.0.13-0ubuntu3.17_amd64.deb",
-            url: `${UBUNTU_SNAPSHOT_BASE_URL}/pool/main/o/openssl/openssl_3.0.13-0ubuntu3.17_amd64.deb`,
-            sha256: "05835f66bc11c55bfdaf39ad673914630a8c8e7acb82bf19dfe433a8ee88429b",
+            packageVersion: "3.0.13-0ubuntu3.18",
+            filename: "openssl_3.0.13-0ubuntu3.18_amd64.deb",
+            url: `${UBUNTU_SNAPSHOT_BASE_URL}/pool/main/o/openssl/openssl_3.0.13-0ubuntu3.18_amd64.deb`,
+            sha256: "613feb6d98ad1d1b11738063dd075c4d1695295f4fe62e6b28ea020bedb534cd",
         },
     },
     opensslRuntime: {
         package: "libssl3t64",
-        packageVersion: "3.0.13-0ubuntu3.17",
+        packageVersion: "3.0.13-0ubuntu3.18",
         artifact: {
             package: "libssl3t64",
-            packageVersion: "3.0.13-0ubuntu3.17",
-            filename: "libssl3t64_3.0.13-0ubuntu3.17_amd64.deb",
-            url: `${UBUNTU_SNAPSHOT_BASE_URL}/pool/main/o/openssl/libssl3t64_3.0.13-0ubuntu3.17_amd64.deb`,
-            sha256: "39d433d97273dab1943ae15ad362d8c3dcd7c7f77135c67a15fd6a079dd7bc46",
+            packageVersion: "3.0.13-0ubuntu3.18",
+            filename: "libssl3t64_3.0.13-0ubuntu3.18_amd64.deb",
+            url: `${UBUNTU_SNAPSHOT_BASE_URL}/pool/main/o/openssl/libssl3t64_3.0.13-0ubuntu3.18_amd64.deb`,
+            sha256: "c2c941886904b537c1ce781eb0f6a4ff212c57daa699a1c721863693422049b9",
         },
     },
 } as const;

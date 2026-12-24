@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,27 +16,6 @@ const padesJobBoundaries = {
     "ci.yml": ["  pades-conformance:", "  native-pdf-compatibility:"],
     "release.yml": ["    verify:", "    stage-core:"],
 } as const;
-
-function readActionInputVersion(content: string, action: string): string {
-    const lines = content.split("\n");
-    const actionIndex = lines.findIndex((line) => line.includes(`uses: ${action}@`));
-    const versionLine = lines
-        .slice(actionIndex + 1, actionIndex + 5)
-        .find((line) => line.trimStart().startsWith("version:"));
-    const quotedVersion = versionLine?.split(":").slice(1).join(":").trim();
-    if (actionIndex === -1 || quotedVersion === undefined || quotedVersion.length < 3) {
-        throw new Error(`${action} must declare a version input`);
-    }
-    const quote = quotedVersion[0];
-    if ((quote !== '"' && quote !== "'") || quotedVersion.at(-1) !== quote) {
-        throw new Error(`${action} version input must be quoted`);
-    }
-    const version = quotedVersion.slice(1, -1);
-    if (!/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version)) {
-        throw new Error(`${action} version input must be a numeric pin`);
-    }
-    return version;
-}
 
 function pinnedOracleRunner(overrides: Record<string, string> = {}): OracleCommandRunner {
     const paths = padesOraclePaths();
@@ -109,31 +87,28 @@ describe("offline PAdES validation-tool policy", () => {
     });
 
     it("keeps CI and release on the one pinned installation policy", () => {
-        let uvVersion: string | undefined;
-        for (const workflow of ["ci.yml", "release.yml"] as const) {
+        const action = readFileSync(
+            resolve(REPOSITORY_ROOT, ".github/actions/pades-tools/action.yml"),
+            "utf8"
+        );
+        expect(action).toContain("python-version-file: packages/tests/python/.python-version");
+        expect(action).toContain("pnpm --filter pdf-rfc3161-tests run install:pades-oracles");
+        expect(action).toContain("pnpm --filter pdf-rfc3161-tests run assert:pades-oracles");
+        expect(action).toMatch(/version: "\d{1,3}\.\d{1,3}\.\d{1,3}"\n\s{1,20}checksum: "[0-9a-f]{64}"/);
+        expect(PADES_ORACLE_POLICY.pythonVersion).toMatch(/^3\.\d{1,3}\.\d{1,3}$/);
+
+        for (const [workflow, [jobStart, jobEnd]] of Object.entries(padesJobBoundaries)) {
             const content = readFileSync(
                 resolve(REPOSITORY_ROOT, ".github/workflows", workflow),
                 "utf8"
             );
-            const [padesJobStart, padesJobEnd] = padesJobBoundaries[workflow];
-            const padesJobStartIndex = content.indexOf(padesJobStart);
-            const padesJobEndIndex = content.indexOf(padesJobEnd);
-            expect(padesJobStartIndex).toBeGreaterThan(-1);
-            expect(padesJobEndIndex).toBeGreaterThan(padesJobStartIndex);
-            const padesJob = content.slice(padesJobStartIndex, padesJobEndIndex);
-
+            const start = content.indexOf(jobStart);
+            const end = content.indexOf(jobEnd);
+            expect(start).toBeGreaterThan(-1);
+            expect(end).toBeGreaterThan(start);
+            expect(content.slice(start, end)).toContain("uses: ./.github/actions/pades-tools\n");
             expect(content).toContain(`runs-on: ${PADES_ORACLE_POLICY.ubuntuRunner}`);
             expect(content).not.toContain("ubuntu-latest");
-            expect(
-                content.includes(`python-version: '${PADES_ORACLE_POLICY.pythonVersion}'`) ||
-                    content.includes(`python-version: "${PADES_ORACLE_POLICY.pythonVersion}"`)
-            ).toBe(true);
-            expect(content).toContain("pnpm --filter pdf-rfc3161-tests run install:pades-oracles");
-            expect(content).toContain("pnpm --filter pdf-rfc3161-tests run assert:pades-oracles");
-            expect(padesJob).toContain("node-version: 26");
-            const workflowUvVersion = readActionInputVersion(content, "astral-sh/setup-uv");
-            uvVersion ??= workflowUvVersion;
-            expect(workflowUvVersion).toBe(uvVersion);
         }
     });
 
@@ -323,17 +298,6 @@ describe("offline PAdES validation-tool policy", () => {
         const activation = harness.indexOf("activatePadesOracleEnvironment();");
         const assertion = harness.indexOf("assertPadesOracleTools();");
         const localTsa = harness.indexOf("const { rootCert, config } = createLocalTsa");
-        const pyHankoVersion = readFileSync(
-            resolve(REPOSITORY_ROOT, "packages/tests/python/requirements.in"),
-            "utf8"
-        )
-            .trim()
-            .slice("pyHanko==".length);
-        const ciWorkflow = readFileSync(
-            resolve(REPOSITORY_ROOT, ".github/workflows/ci.yml"),
-            "utf8"
-        );
-        const uvVersion = readActionInputVersion(ciWorkflow, "astral-sh/setup-uv");
         expect(activation).toBeGreaterThan(-1);
         expect(assertion).toBeGreaterThan(activation);
         expect(localTsa).toBeGreaterThan(assertion);
@@ -346,32 +310,25 @@ describe("offline PAdES validation-tool policy", () => {
             resolve(REPOSITORY_ROOT, "docs/pades-oracle-tools.md"),
             "utf8"
         );
-        expect(documentation).toContain(PADES_ORACLE_POLICY.qpdf.packageVersion);
-        expect(documentation).toContain(PADES_ORACLE_POLICY.openssl.packageVersion);
-        expect(documentation).toContain(PADES_ORACLE_POLICY.opensslRuntime.package);
+        expect(documentation).toContain("packages/tests/scripts/pades-oracles.ts");
         expect(documentation).toContain("Node.js 26 with pnpm");
-        expect(documentation).toContain(`\`uv\` ${uvVersion}`);
+        expect(documentation).toContain(".github/actions/pades-tools/action.yml");
         expect(documentation).toContain(
             "pnpm install --frozen-lockfile"
         );
         expect(documentation).not.toContain("corepack");
         expect(documentation).toContain(
-            `uv python install ${PADES_ORACLE_POLICY.pythonVersion}`
+            'uv python install "$python_version"'
         );
         expect(documentation).toMatch(
             /dynamic loader and remaining transitive system libraries are\s+host-runner dependencies/
         );
-        for (const artifact of PADES_ORACLE_ARTIFACTS) {
-            expect(documentation).toContain(artifact.url);
-            expect(documentation).toContain(artifact.sha256);
-        }
         expect(documentation).toContain("Bumping the policy");
 
         const validationTools = readFileSync(
             resolve(REPOSITORY_ROOT, "docs/validation-tools.md"),
             "utf8"
         );
-        expect(validationTools).toContain(`pyHanko ${pyHankoVersion}`);
         expect(validationTools).toContain("pdf_signer.py#L2643-L2647");
     });
 

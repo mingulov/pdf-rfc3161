@@ -11,7 +11,7 @@ parses and asserts.
 mvn -q -DskipTests package   # produces target/dss-oracle-jar-with-dependencies.jar
 ```
 
-DSS is pinned at 6.2 in `pom.xml`; Maven Central artifacts are
+The DSS version is pinned in `pom.xml`; Maven Central artifacts are
 immutable and checksum-verified on download. The build filters the
 DSS version into the jar; `--version` prints it and the harness
 asserts the exact value.

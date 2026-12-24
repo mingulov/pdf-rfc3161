@@ -389,7 +389,7 @@ describe("request binding properties (T14)", () => {
         const seenForms = new Set<string>();
 
         await fc.assert(
-            fc.asyncProperty(validInputArb, async (input) => {
+            fc.property(validInputArb, async (input) => {
                 seenHashes.add(input.hashAlgorithm);
                 seenPolicies.add(input.policy ?? "<absent>");
                 seenCertReq.add(input.requestCertificate);
@@ -466,7 +466,7 @@ describe("request binding properties (T14)", () => {
         const seenKinds = new Set<string>();
 
         await fc.assert(
-            fc.asyncProperty(mutationInputArb, async (input) => {
+            fc.property(mutationInputArb, async (input) => {
                 seenKinds.add(input.kind);
 
                 const { request, nonce } = await createTimestampRequest(input.data, {

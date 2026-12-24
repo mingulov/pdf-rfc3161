@@ -217,6 +217,33 @@ function packageContract(artifacts: PackedArtifacts): string[] {
     return failures;
 }
 
+function lowestDependencyVersions(): Record<string, string> {
+    const { dependencies } = JSON.parse(
+        readFileSync(join(CORE_DIRECTORY, "package.json"), "utf8")
+    ) as { dependencies: Record<string, string> };
+    return Object.fromEntries(
+        Object.entries(dependencies).map(([name, range]) => [name, range.replace(/^\^/, "")])
+    );
+}
+
+/** The versions the repository itself is tested with, from its lockfile. */
+function installedVersions(workspacePackage: string, names: string[]): Record<string, string> {
+    return Object.fromEntries(
+        names.map((name) => {
+            const manifest = join(
+                REPOSITORY_ROOT,
+                "packages",
+                workspacePackage,
+                "node_modules",
+                name,
+                "package.json"
+            );
+            const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version: string };
+            return [name, version];
+        })
+    );
+}
+
 function writeConsumerPackage(consumerDirectory: string, artifacts: PackedArtifacts): void {
     writeFileSync(
         join(consumerDirectory, "package.json"),
@@ -233,17 +260,17 @@ function writeConsumerPackage(consumerDirectory: string, artifacts: PackedArtifa
                     // dependencies external (TREE_SHAKE_EXTERNALS), so the
                     // consumer must resolve them from its own root: pnpm
                     // isolation hides transitive copies installed under
-                    // pdf-rfc3161/node_modules. Pins match the versions the
-                    // packed tarballs were built and verified against.
-                    asn1js: "4.1.0",
-                    "pdf-lib-incremental-save": "1.17.4",
-                    pkijs: "4.0.1",
+                    // pdf-rfc3161/node_modules. These are the lowest
+                    // versions that the library promises to work with.
+                    ...lowestDependencyVersions(),
                 },
                 devDependencies: {
-                    "@types/node": "25.9.1",
-                    esbuild: "0.28.2",
+                    ...installedVersions("core", ["@types/node"]),
+                    ...installedVersions("tests", ["esbuild"]),
+                    ...installedVersions("demo", ["vite"]),
+                    // Older than ours on purpose: users with this compiler
+                    // must be able to read the published types.
                     typescript: "5.9.3",
-                    vite: "8.2.2",
                 },
             },
             null,

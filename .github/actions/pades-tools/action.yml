@@ -1,0 +1,40 @@
+name: Set up the PAdES validation tools
+description: Installs the pinned qpdf, OpenSSL, pyHanko and Java for the offline interoperability checks
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version-file: packages/tests/python/.python-version
+
+    # The checksum is the one GitHub shows for uv-x86_64-unknown-linux-gnu.tar.gz.
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: "0.14.0"
+        checksum: "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+
+    - name: Install pinned PAdES validation tools
+      shell: bash
+      run: pnpm --filter pdf-rfc3161-tests run install:pades-oracles
+
+    - name: Verify pinned PAdES validation-tool versions
+      shell: bash
+      run: pnpm --filter pdf-rfc3161-tests run assert:pades-oracles
+
+    - name: Install pyHanko
+      shell: bash
+      run: uv pip install --system --require-hashes -r packages/tests/python/requirements.lock
+
+    # No Maven cache: its hashing walks symlinked node_modules into the
+    # root-owned tool folder and fails with EACCES.
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: "21"
+
+    - name: Record Java toolchain versions
+      shell: bash
+      run: |
+        java -version
+        mvn -version | head -3
