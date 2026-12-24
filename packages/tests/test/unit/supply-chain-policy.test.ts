@@ -25,6 +25,7 @@ const nonMatrixWorkflowFiles = [
     ".github/workflows/ci.yml",
     ".github/workflows/release.yml",
     ".github/workflows/security.yml",
+    ".github/workflows/dependency-audit.yml",
     ".github/workflows/deploy-demo.yml",
     ".github/workflows/fuzz.yml",
 ];
@@ -75,10 +76,9 @@ describe("supply-chain runtime policy", () => {
             expect(manifest.devDependencies.typescript).toBe(typeScriptApiBridge);
         }
 
-        for (const workflow of [ciWorkflow, releaseWorkflow]) {
-            expect(workflow).toMatch(/node: \[22, 24, 26\]/);
-            expect(workflow).not.toContain("node: [20");
-        }
+        expect(ciWorkflow).toContain("node: [22, 24]");
+        // The release runs the suite on Node 26 and relies on CI for the others.
+        expect(releaseWorkflow).toContain("node-version: 26");
         expect(ciWorkflow).toContain("  package-gates:");
         expect(ciWorkflow).toContain("node-version: '22.18.0'");
         expect(ciWorkflow).toContain("runtime-floor-receipt.json");
@@ -174,30 +174,30 @@ describe("supply-chain runtime policy", () => {
             }
         }
 
-        for (const path of ["ci.yml", "security.yml"]) {
+        for (const path of ["ci.yml", "security.yml", "dependency-audit.yml"]) {
             const content = workflows.find((workflow) => workflow.path === path)?.content;
             expect(content?.split("\njobs:", 1)[0]).toContain("permissions:\n  contents: read");
         }
 
-        const securityWorkflow = readRepositoryFile(".github/workflows/security.yml");
-        const securityWorkflowLines = securityWorkflow.split("\n");
-        const auditStepStart = securityWorkflowLines.findIndex(
+        const auditWorkflow = readRepositoryFile(".github/workflows/dependency-audit.yml");
+        const auditWorkflowLines = auditWorkflow.split("\n");
+        const auditStepStart = auditWorkflowLines.findIndex(
             (line) => line.trim() === "- name: Run pnpm audit"
         );
-        const auditStepEnd = securityWorkflowLines.findIndex(
+        const auditStepEnd = auditWorkflowLines.findIndex(
             (line, index) => index > auditStepStart && line.trimStart().startsWith("- name:")
         );
-        const auditStep = securityWorkflowLines
+        const auditStep = auditWorkflowLines
             .slice(auditStepStart, auditStepEnd === -1 ? undefined : auditStepEnd)
             .join("\n");
-        const auditCommands = securityWorkflowLines
+        const auditCommands = auditWorkflowLines
             .map((line) => line.trim())
             .filter((line) => line.startsWith("run: pnpm audit"));
 
         expect(auditStep).toContain("run: pnpm audit --audit-level=moderate");
         expect(auditStep).not.toContain("continue-on-error");
         expect(auditCommands).toEqual(["run: pnpm audit --audit-level=moderate"]);
-        expect(securityWorkflow).not.toContain("@master");
+        expect(auditWorkflow).not.toContain("@master");
         expect(readRepositoryFile(".github/workflows/finalize-release.yml")).not.toMatch(
             /node-version:\s{1,20}["']?24/
         );

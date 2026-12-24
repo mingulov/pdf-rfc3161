@@ -85,7 +85,9 @@ secret.
 2. Run `pnpm changeset version`, finalize the root `CHANGELOG.md`, and commit the release
    versions to `main`. The two public packages are a fixed Changesets group and release at
    the same version.
-3. Wait for the normal `main` CI workflow to pass.
+3. Wait for the normal `main` CI workflow to pass. The Release workflow refuses a commit
+   without a successful CI run. A cancelled job, for example without a free macOS runner,
+   has to be run again first.
 4. In GitHub Actions, select **Release**, choose `main`, enter the package version without a
    `v` prefix (for example, `0.2.0`), and click **Run workflow**. The equivalent GitHub CLI
    commands are:
@@ -105,9 +107,10 @@ reject that core stage before rerunning failed jobs so the CLI dependency chain 
 If a failed CLI job did create its stage, both packages are ready for review and no rerun is
 needed.
 
-The workflow confirms the requested version matches both package manifests, builds,
-typechecks, lints, runs the unit and offline PAdES interoperability suites, checks a packed
-consumer, and audits both tarball file lists. The downloadable `npm-packages` GitHub
+The workflow confirms that CI passed on this commit, that the requested version matches both
+package manifests, and that the changelog has notes for it. It builds, typechecks, lints,
+runs the unit and offline PAdES interoperability suites, checks a packed consumer, and
+audits the files and dependencies of both tarballs (`packages/tests/scripts/audit-packages.ts`). The downloadable `npm-packages` GitHub
 artifact contains the exact tarballs sent to npm.
 
 ### Review and approve
@@ -161,8 +164,7 @@ npm view pdf-rfc3161-cli version
 ### Finalize the GitHub release
 
 After both npm approvals are visible on the public registry, run the **Finalize Release**
-workflow from the same `main` commit used by the successful staging run. Supply the
-version and that Release workflow's numeric run ID:
+workflow on `main`. Supply the version and the numeric run ID of the successful Release run:
 
 ```bash
 gh workflow run finalize-release.yml --ref main \
@@ -173,13 +175,12 @@ gh run watch
 
 The finalizer verifies that both package manifests and the release's changelog section match the
 requested version, an `Unreleased` section, if present, is empty, the referenced Release run
-succeeded for the exact current commit, and both npm packages are public. It then creates
-`v0.2.0` at that commit and publishes the GitHub Release using the
+succeeded for a commit on `main`, and both npm packages are public. It then creates
+`v0.2.0` at the released commit and publishes the GitHub Release using the
 `0.2.0` changelog section. It cannot stage, approve, or publish npm packages.
 
-Do not create a release tag before npm approval. Do not finalize from a documentation-only
-commit made after staging: npm provenance, the Git tag, and the GitHub Release must identify the
-same source commit.
+Do not create a release tag before npm approval. Merging to `main` in the meantime does no
+harm: npm provenance, the Git tag, and the GitHub Release all identify the released commit.
 
 ## Code style
 

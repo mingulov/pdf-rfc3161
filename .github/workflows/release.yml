@@ -16,42 +16,31 @@ permissions:
     contents: read
 
 jobs:
-    compatibility:
-        name: Compatibility (Node ${{ matrix.node }})
+    ci-passed:
+        name: CI passed on this commit
+        if: github.ref == 'refs/heads/main'
         runs-on: ubuntu-24.04
-        strategy:
-            fail-fast: false
-            matrix:
-                node: [22, 24, 26]
+        permissions:
+            actions: read
         steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-            - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
-
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-              with:
-                  node-version: ${{ matrix.node }}
-                  package-manager-cache: false
-
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
-
-            - name: Build
-              run: pnpm -r build
-
-            - name: Type check
-              run: pnpm typecheck
-
-            - name: Install ghostscript (strict PDF oracle)
-              run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ghostscript
-
-            - name: Test
-              run: pnpm test
+            # CI runs the suite on every supported Node version and system.
+            - name: Require a successful CI run
+              shell: bash
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  result=$(gh api \
+                    "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push" \
+                    --jq '.workflow_runs[0] | "\(.status) \(.conclusion)"')
+                  if [[ "$result" != "completed success" ]]; then
+                    echo "CI must pass on $GITHUB_SHA before a release, but it is: $result" >&2
+                    exit 1
+                  fi
 
     verify:
         name: Verify and package
         if: github.ref == 'refs/heads/main'
-        needs: compatibility
+        needs: ci-passed
         runs-on: ubuntu-24.04
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,6 +89,15 @@ jobs:
                     exit 1
                   fi
 
+            # Finalize Release needs the notes, but by then npm has the packages.
+            - name: Check the release notes
+              shell: bash
+              env:
+                  EXPECTED_VERSION: ${{ inputs.version }}
+              run: |
+                  node packages/tests/scripts/release-metadata.ts prepare \
+                    "$EXPECTED_VERSION" "$RUNNER_TEMP/release-notes.md"
+
             - name: Install pinned PAdES validation tools
               run: pnpm --filter pdf-rfc3161-tests run install:pades-oracles
 
@@ -121,11 +119,11 @@ jobs:
             - name: Type check
               run: pnpm typecheck
 
-            - name: Install ghostscript (strict PDF oracle)
-              run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ghostscript
-
             - name: Test
               run: pnpm test
+              env:
+                  # CI ran it on this commit.
+                  GHOSTSCRIPT_RUNS_ELSEWHERE: "true"
 
             - name: Offline PAdES interoperability checks
               run: pnpm --filter pdf-rfc3161-tests test:interoperability
@@ -141,102 +139,8 @@ jobs:
               env:
                   EXPECTED_VERSION: ${{ inputs.version }}
               run: |
-                  shopt -s nullglob
-                  core_archives=(release-artifacts/core/*.tgz)
-                  cli_archives=(release-artifacts/cli/*.tgz)
-                  if [[ ${#core_archives[@]} -ne 1 || ${#cli_archives[@]} -ne 1 ]]; then
-                    echo "Expected exactly one tarball for each public package" >&2
-                    exit 1
-                  fi
-
-                  core_entries=$(tar -tzf "${core_archives[0]}" | LC_ALL=C sort)
-                  core_count=$(printf '%s\n' "$core_entries" | wc -l)
-                  if [[ $core_count -ne 29 ]]; then
-                    echo "Expected 29 files in pdf-rfc3161 tarball, found $core_count" >&2
-                    exit 1
-                  fi
-
-                  required_core=(
-                    package/LICENSE
-                    package/README.md
-                    package/package.json
-                    package/dist/advanced.cjs
-                    package/dist/advanced.d.cts
-                    package/dist/advanced.d.ts
-                    package/dist/advanced.js
-                    package/dist/index.cjs
-                    package/dist/index.d.cts
-                    package/dist/index.d.ts
-                    package/dist/index.js
-                    package/dist/internals.cjs
-                    package/dist/internals.d.cts
-                    package/dist/internals.d.ts
-                    package/dist/internals.js
-                    package/dist/rfcs/rfc5544.cjs
-                    package/dist/rfcs/rfc5544.d.cts
-                    package/dist/rfcs/rfc5544.d.ts
-                    package/dist/rfcs/rfc5544.js
-                    package/dist/rfcs/rfc8933.cjs
-                    package/dist/rfcs/rfc8933.d.cts
-                    package/dist/rfcs/rfc8933.d.ts
-                    package/dist/rfcs/rfc8933.js
-                  )
-                  for required_file in "${required_core[@]}"; do
-                    if ! grep -Fxq "$required_file" <<< "$core_entries"; then
-                      echo "Missing required file in pdf-rfc3161 tarball: $required_file" >&2
-                      exit 1
-                    fi
-                  done
-
-                  unexpected_core=$(printf '%s\n' "$core_entries" | grep -Ev \
-                    '^package/(LICENSE|README\.md|package\.json|dist/(advanced|index|internals)\.(cjs|js|d\.cts|d\.ts)|dist/rfcs/rfc(5544|8933)\.(cjs|js|d\.cts|d\.ts)|dist/[a-z][a-z0-9-]{0,63}-[A-Za-z0-9_-]{8}\.d\.(cts|ts))$' \
-                    || true)
-                  if [[ -n "$unexpected_core" ]]; then
-                    echo "Unexpected file in pdf-rfc3161 tarball:" >&2
-                    echo "$unexpected_core" >&2
-                    exit 1
-                  fi
-
-                  expected_cli=$'package/LICENSE\npackage/README.md\npackage/dist/cli.cjs\npackage/package.json'
-                  actual_cli=$(tar -tzf "${cli_archives[0]}" | LC_ALL=C sort)
-                  if [[ "$actual_cli" != "$expected_cli" ]]; then
-                    echo "Unexpected file list in pdf-rfc3161-cli tarball:" >&2
-                    echo "$actual_cli" >&2
-                    exit 1
-                  fi
-
-                  if tar -xOf "${cli_archives[0]}" package/package.json | grep -Fq 'workspace:'; then
-                    echo "pnpm workspace dependency leaked into pdf-rfc3161-cli tarball" >&2
-                    exit 1
-                  fi
-
-                  read -r core_name core_version < <(
-                    tar -xOf "${core_archives[0]}" package/package.json | node -e '
-                      const manifest = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-                      process.stdout.write(manifest.name + " " + manifest.version + "\n");
-                    '
-                  )
-                  if [[ "$core_name" != "pdf-rfc3161" || "$core_version" != "$EXPECTED_VERSION" ]]; then
-                    echo "pdf-rfc3161 tarball name/version does not match requested release" >&2
-                    exit 1
-                  fi
-
-                  read -r cli_name cli_version cli_core_version < <(
-                    tar -xOf "${cli_archives[0]}" package/package.json | node -e '
-                      const manifest = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-                      process.stdout.write(
-                        manifest.name + " " + manifest.version + " " + manifest.dependencies?.["pdf-rfc3161"] + "\n"
-                      );
-                    '
-                  )
-                  if [[ "$cli_name" != "pdf-rfc3161-cli" || "$cli_version" != "$EXPECTED_VERSION" ]]; then
-                    echo "pdf-rfc3161-cli tarball name/version does not match requested release" >&2
-                    exit 1
-                  fi
-                  if [[ "$cli_core_version" != "$EXPECTED_VERSION" ]]; then
-                    echo "CLI tarball pdf-rfc3161 dependency does not match requested release" >&2
-                    exit 1
-                  fi
+                  node packages/tests/scripts/audit-packages.ts \
+                    release-artifacts/core/*.tgz release-artifacts/cli/*.tgz "$EXPECTED_VERSION"
 
             - name: Test exact release artifacts
               run: pnpm --filter pdf-rfc3161-tests test:package -- "$GITHUB_WORKSPACE"/release-artifacts/core/*.tgz "$GITHUB_WORKSPACE"/release-artifacts/cli/*.tgz

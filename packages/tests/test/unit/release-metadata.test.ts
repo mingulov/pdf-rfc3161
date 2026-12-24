@@ -198,6 +198,10 @@ describe("release finalization metadata", () => {
         expect(workflow).toContain("Verify successful staging run");
         expect(workflow).toContain("Verify packages are public on npm");
         expect(workflow).toContain("Create GitHub release and tag");
+        // The tag belongs to the published commit, not to the newest one on main.
+        expect(workflow).toContain('git merge-base --is-ancestor "$commit" "$GITHUB_SHA"');
+        expect(workflow).toContain('--target "$RELEASE_COMMIT"');
+        expect(workflow).not.toContain('--target "$GITHUB_SHA"');
         expect(workflow).not.toContain("id-token: write");
         expect(workflow).not.toContain("pnpm install");
         expect(workflow).not.toContain("npm stage approve");

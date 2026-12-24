@@ -189,12 +189,13 @@ describe("offline PAdES validation-tool policy", () => {
         expect(workflow).toContain("Public package versions must match");
         expect(workflow).toContain("name: Lint");
         expect(workflow).toContain("run: pnpm lint");
-        expect(workflow).toContain("name: Audit packed package contents");
-        expect(workflow).toContain("Unexpected file in pdf-rfc3161 tarball");
-        expect(workflow).toContain("Expected 29 files in pdf-rfc3161 tarball");
-        expect(workflow).toContain("required_core=(");
-        expect(workflow).toContain("dist/[a-z][a-z0-9-]{0,63}-[A-Za-z0-9_-]{8}");
-        expect(workflow).toContain("workspace:");
+        expect(workflow).toContain("node packages/tests/scripts/audit-packages.ts");
+        expect(workflow.indexOf("release-metadata.ts prepare")).toBeGreaterThan(-1);
+        expect(workflow.indexOf("release-metadata.ts prepare")).toBeLessThan(coreJob);
+        expect(workflow.indexOf("actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA")).toBeLessThan(
+            workflow.indexOf("  verify:")
+        );
+        expect(workflow).toContain("needs: ci-passed");
         expect(workflow).toContain("name: Stage pdf-rfc3161@${{ inputs.version }} on npm");
         expect(workflow).toContain("name: Stage pdf-rfc3161-cli@${{ inputs.version }} on npm");
         expect(workflow).toContain("name: Verify npm supports staged publishing");
@@ -227,52 +228,13 @@ describe("offline PAdES validation-tool policy", () => {
         expect(changesetConfig.fixed).toEqual([["pdf-rfc3161", "pdf-rfc3161-cli"]]);
     });
 
-    it("emits newline-terminated package identity records for Bash read", () => {
-        const workflow = readFileSync(
-            resolve(REPOSITORY_ROOT, ".github/workflows/release.yml"),
-            "utf8"
-        );
-        const auditStart = workflow.indexOf("- name: Audit packed package contents");
-        const auditEnd = workflow.indexOf("- name: Test exact release artifacts", auditStart);
-        const audit = workflow.slice(auditStart, auditEnd);
-        const parsers = [...audit.matchAll(/node -e '\n([\s\S]*?)\n\s*'/g)].map(
-            (match) => match[1] ?? ""
-        );
-        const manifests = [
-            { name: "pdf-rfc3161", version: "0.2.0" },
-            {
-                name: "pdf-rfc3161-cli",
-                version: "0.2.0",
-                dependencies: { "pdf-rfc3161": "0.2.0" },
-            },
-        ];
-
-        expect(parsers).toHaveLength(manifests.length);
-        for (const [index, parser] of parsers.entries()) {
-            const manifest = manifests[index];
-            if (manifest === undefined) throw new Error("Release manifest fixture is required");
-            const node = spawnSync(process.execPath, ["-e", parser], {
-                input: JSON.stringify(manifest),
-                encoding: "utf8",
-            });
-            expect(node.status).toBe(0);
-
-            const bash = spawnSync(
-                "bash",
-                ["-euo", "pipefail", "-c", "read -r name version dependency < <(printf %s \"$IDENTITY\")"],
-                { env: { ...process.env, IDENTITY: node.stdout }, encoding: "utf8" }
-            );
-            expect(bash.status).toBe(0);
-        }
-    });
-
     it("binds staged releases to the exact audited tarballs", () => {
         const workflow = readFileSync(
             resolve(REPOSITORY_ROOT, ".github/workflows/release.yml"),
             "utf8"
         );
         const contributing = readFileSync(resolve(REPOSITORY_ROOT, "CONTRIBUTING.md"), "utf8");
-        const compatibilityJob = workflow.indexOf("  compatibility:");
+        const ciPassedJob = workflow.indexOf("  ci-passed:");
         const verifyJob = workflow.indexOf("  verify:");
         const pack = workflow.indexOf("- name: Pack public packages");
         const audit = workflow.indexOf("- name: Audit packed package contents");
@@ -288,13 +250,9 @@ describe("offline PAdES validation-tool policy", () => {
             "npm stage publish release-artifacts/cli/*.tgz --access public"
         );
 
-        expect(compatibilityJob).toBeGreaterThan(-1);
-        expect(verifyJob).toBeGreaterThan(compatibilityJob);
-        expect(workflow.slice(compatibilityJob, verifyJob)).toContain(
-            "node-version: ${{ matrix.node }}"
-        );
-        expect(workflow.slice(compatibilityJob, verifyJob)).toContain("node: [22, 24, 26]");
-        expect(workflow.slice(verifyJob, coreJob)).toContain("needs: compatibility");
+        expect(ciPassedJob).toBeGreaterThan(-1);
+        expect(verifyJob).toBeGreaterThan(ciPassedJob);
+        expect(workflow.slice(verifyJob, coreJob)).toContain("needs: ci-passed");
         expect(pack).toBeGreaterThan(verifyJob);
         expect(audit).toBeGreaterThan(pack);
         expect(packedConsumer).toBeGreaterThan(audit);
@@ -303,12 +261,8 @@ describe("offline PAdES validation-tool policy", () => {
         expect(workflow.slice(packedConsumer, checksums)).toContain(
             'pnpm --filter pdf-rfc3161-tests test:package -- "$GITHUB_WORKSPACE"/release-artifacts/core/*.tgz "$GITHUB_WORKSPACE"/release-artifacts/cli/*.tgz'
         );
-        expect(workflow.slice(audit, packedConsumer)).toContain("package/README.md");
-        expect(workflow.slice(audit, packedConsumer)).toContain("package/dist/cli.cjs");
-        expect(workflow.slice(audit, packedConsumer)).not.toContain("package/dist/cli.js");
-        expect(workflow.slice(audit, packedConsumer)).toContain("pdf-rfc3161-cli tarball name");
         expect(workflow.slice(audit, packedConsumer)).toContain(
-            "CLI tarball pdf-rfc3161 dependency"
+            'release-artifacts/core/*.tgz release-artifacts/cli/*.tgz "$EXPECTED_VERSION"'
         );
         expect(workflow.slice(checksums, upload)).toContain(
             "sha256sum core/*.tgz cli/*.tgz > SHA256SUMS"
