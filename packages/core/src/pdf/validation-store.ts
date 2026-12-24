@@ -21,6 +21,7 @@ import {
     restoreLargestObjectNumber,
 } from "./internals.js";
 import { collectAcroFormFields } from "./field-traversal.js";
+import { pdfToUpdate } from "./header.js";
 import { decodePdfStream, loadPdfDocument } from "./load.js";
 import { PdfWorkBudget } from "./parser-guards.js";
 
@@ -579,7 +580,7 @@ export async function updateValidationStore(
     update: ValidationStoreUpdate,
     options?: ExtractOptions
 ): Promise<Bytes> {
-    const pdfBytes = toBytes(pdf, "pdf");
+    const pdfBytes = pdfToUpdate(toBytes(pdf, "pdf"));
     try {
         assertPdfNotCutOff(pdfBytes);
         const pdfDoc = await loadPdfDocument(pdfBytes, { password: options?.password });

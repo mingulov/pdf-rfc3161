@@ -187,7 +187,7 @@ describe("reading timestamps back from unusual but usable base PDFs", () => {
         expect(verified.map((timestamp) => timestamp.verified)).toEqual([true, true]);
 
         const changed = twice.slice();
-        changed.set([0x20], latin1Text(base).indexOf("MediaBox"));
+        changed.set([0x20], latin1Text(twice).indexOf("MediaBox"));
         for (const timestamp of await verifyPdfTimestamps(changed)) {
             expect(timestamp.verified).toBe(false);
         }

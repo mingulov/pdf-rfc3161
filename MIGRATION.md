@@ -10,6 +10,11 @@ Signing:
   data. The PDF must name its cross-reference section (`startxref` and a number) after its last
   object. A wrong number, a missing `%%EOF` or text after the end are still accepted. Repair such a
   file first, for example with `qpdf damaged.pdf repaired.pdf`, and check that nothing is missing.
+- Text before the header of a PDF (`%PDF-`), such as mail headers or a line break, is left out of
+  the result, because Acrobat rejects a timestamp that covers it. The result then no longer begins
+  with the exact bytes of the input. If the positions in the file, or an earlier signature, count
+  from that text, signing fails with `PDF_ERROR`. This includes such files that were signed by
+  0.4.4 or earlier: sign the original again.
 - Signing parses the finished PDF once more. This is hardly noticeable, except for PDFs with
   hundreds of thousands of objects.
 - `TimestampSession` no longer collects LTV data in `embedTimestampToken` unless you set

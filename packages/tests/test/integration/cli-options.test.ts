@@ -188,6 +188,17 @@ describe.concurrent("CLI options", () => {
             expect(readFileSync(output).equals(first)).toBe(false);
         });
 
+        it("is replaced if the input has text before its header", async () => {
+            const { output, run } = newCase(
+                Buffer.concat([Buffer.from("X-Mailer: a\n"), plainPdf])
+            );
+            const first = await run("timestamp");
+            expect(first.code).toBe(0);
+            expect(first.stderr).toContain("Ignored 12 bytes of text");
+            expect(readFileSync(output).subarray(0, plainPdf.length).equals(plainPdf)).toBe(true);
+            expect(await run("timestamp")).toMatchObject({ code: 0 });
+        });
+
         it("is never the input, not even with --force", async () => {
             const { input, path } = newCase();
             const { code, stderr } = await runCli([

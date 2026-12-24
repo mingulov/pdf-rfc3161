@@ -451,35 +451,31 @@ function isXrefKeyword(bytes: Uint8Array): boolean {
 }
 
 /**
- * Classifies the physical cross-reference section the file's terminal
- * `startxref` points at. Returns undefined whenever the tail cannot be read
- * with confidence -- notably a linearized `startxref 0` sentinel, an offset
- * past the end of the file, or bytes that are neither `xref` nor an object
- * header. This is a compatibility heuristic, not a PDF parse.
+ * The position that the file's terminal `startxref` names. Undefined whenever the
+ * tail cannot be read with confidence -- notably a linearized `startxref 0`
+ * sentinel, or an offset past the end of the file.
  */
-function lastRevisionXrefFormat(pdfBytes: Uint8Array): "table" | "stream" | undefined {
+export function lastStartXref(pdfBytes: Uint8Array): number | undefined {
     const decoder = new TextDecoder("latin1");
     const tail = pdfBytes.subarray(Math.max(0, pdfBytes.length - MAX_PDF_TAIL_SCAN));
     // Bounded quantifiers: these bytes are untrusted PDF input.
     const matches = [...decoder.decode(tail).matchAll(/startxref\s{1,16}(\d{1,20})/g)];
-    const digits = matches.at(-1)?.[1];
-    if (digits === undefined) {
-        return undefined;
-    }
+    const offset = Number(matches.at(-1)?.[1] ?? 0);
+    return Number.isSafeInteger(offset) && offset > 0 && offset < pdfBytes.length
+        ? offset
+        : undefined;
+}
 
-    const offset = Number(digits);
-    if (!Number.isSafeInteger(offset) || offset <= 0 || offset >= pdfBytes.length) {
-        return undefined;
-    }
-
+/**
+ * Classifies the cross-reference section at `offset`. Undefined if the bytes are
+ * neither `xref` nor an object header. This is a compatibility heuristic, not a
+ * PDF parse.
+ */
+export function xrefFormatAt(pdfBytes: Uint8Array, offset: number): "table" | "stream" | undefined {
     const probe = pdfBytes.subarray(offset, offset + MAX_XREF_PROBE_BYTES);
-    if (isXrefKeyword(probe)) {
-        return "table";
-    }
-    if (/^\d{1,20}\s{1,4}\d{1,5}\s{1,4}obj/.test(decoder.decode(probe))) {
-        return "stream";
-    }
-    return undefined;
+    if (isXrefKeyword(probe)) return "table";
+    const text = new TextDecoder("latin1").decode(probe);
+    return /^\d{1,20}\s{1,4}\d{1,5}\s{1,4}obj/.test(text) ? "stream" : undefined;
 }
 
 /**
@@ -508,7 +504,9 @@ export function applyLastRevisionXrefFormat(
     pdfBytes: Uint8Array,
     context: { pdfFileDetails: { useObjectStreams: boolean } }
 ): void {
-    context.pdfFileDetails.useObjectStreams = lastRevisionXrefFormat(pdfBytes) === "stream";
+    const offset = lastStartXref(pdfBytes);
+    context.pdfFileDetails.useObjectStreams =
+        offset !== undefined && xrefFormatAt(pdfBytes, offset) === "stream";
 }
 
 /**

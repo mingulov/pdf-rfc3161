@@ -812,6 +812,8 @@ with many objects also takes time: about 15 seconds for a million.
 
 - PDFs that are encrypted for certificates instead of a password are not supported
 - At most 250 MiB per PDF by default, see [Memory and large files](#memory-and-large-files)
+- Text before the header of a PDF is ignored and left out of the result, with a warning in the log.
+  A few files count their positions from that text; they can be read, but not signed
 - The library creates document timestamps, not signature timestamps on existing signatures
 - The signer expects a clean, structurally valid input PDF. It preserves existing bytes and
   is not a PDF sanitizer, repair tool, or hostile-file validation gateway.

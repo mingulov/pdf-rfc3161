@@ -39,6 +39,9 @@ PDF. It uses the library's writers directly:
   cross-reference stream point at each other, and so does strict Ghostscript.
   `applyLastRevisionXrefFormat()` looks at the section that the last `startxref` names. If that
   is unreadable, it writes a table, as 0.2.0 did.
+- **Text before the header is left out.** Positions count from the header (ISO 32000-2, 7.5.2), and
+  Acrobat applies this to `/ByteRange`, too. The library's writer and Poppler count from the
+  first byte, so no file with such text is valid everywhere. See `packages/core/src/pdf/header.ts`.
 - **`/Size` is corrected.** The library's table writer lowers it by one if the highest object is
   not part of the update. A reader may then ignore that object. See `TableUpdateWriter`.
 - **New objects get free numbers.** `restoreLargestObjectNumber()` searches the bytes of the file
