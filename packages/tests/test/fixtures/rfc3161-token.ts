@@ -103,6 +103,8 @@ export interface RFC3161TokenFixtureOptions {
     imprint?: "valid" | "mismatch" | "wrongAlgorithm" | "wrongLength";
     signerCount?: 1 | 2;
     corruptSignature?: boolean;
+    /** Time of the timestamp (ISO 8601); default {@link FIXTURE_GENTIME_ISO}. */
+    genTime?: string;
     /** Issue the signer from a test root, returned as `rootCertificate`, instead of self-signing it. */
     issuedByRoot?: boolean;
 }
@@ -1021,7 +1023,7 @@ async function createToken(
             hashedMessage: new asn1js.OctetString({ valueHex: toArrayBuffer(messageDigest) }),
         }),
         serialNumber: new asn1js.Integer({ value: 123456 }),
-        genTime: new Date(FIXTURE_GENTIME_ISO),
+        genTime: new Date(options.genTime ?? FIXTURE_GENTIME_ISO),
         nonce: getResponseNonce(source.context.nonce, options.responseNonce),
     });
     const tstInfoBytes = new Uint8Array(tstInfo.toSchema().toBER(false));

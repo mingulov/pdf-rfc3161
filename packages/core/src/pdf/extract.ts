@@ -803,9 +803,10 @@ async function verifyOneTimestamp(
             // Historical requests need the store capability and a
             // finite date; incapable stores fail loudly with a code,
             // never silently at a wrong date.
-            const validationTime = options.chainValidationTime ?? "current";
+            const validationTime = options.chainValidationTime ?? "renewal";
             let isTrusted: boolean;
-            if (validationTime === "current") {
+            // "renewal" is resolved for a list of timestamps; one alone has no newer one.
+            if (validationTime === "current" || validationTime === "renewal") {
                 isTrusted = await options.trustStore.verifyChain(chain);
             } else {
                 const checkDate =
@@ -1021,9 +1022,12 @@ function cloneSharedVerification(
     return result;
 }
 
+/** Where the part of the PDF ends that a timestamp covers. */
+const coveredEnd = ({ byteRange }: ExtractedTimestamp): number => byteRange[2] + byteRange[3];
+
 /**
- * Verifies extracted timestamps in input order, with one CMS verification for
- * all fields that share a signature value.
+ * Verifies extracted timestamps, with one CMS verification for all fields that
+ * share a signature value. The results keep the order of the input.
  *
  * This is intentionally internal: public callers use {@link verifyTimestamp}
  * for one timestamp or {@link verifyPdfTimestamps} for a PDF.
@@ -1047,12 +1051,23 @@ export async function verifyTimestampList(
     const results: ExtractedTimestamp[] = [];
     let coveredBytesReserved = 0;
     const maxCoveredBytes = batchVerificationByteLimit(frozen.pdf?.length ?? 0);
-    for (const timestamp of timestamps) {
+
+    const followRenewals =
+        (frozen.chainValidationTime ?? "renewal") === "renewal" &&
+        typeof frozen.trustStore?.verifyChainAtTime === "function";
+    // Each timestamp covers everything before it, so the newest one ends last.
+    const order = followRenewals
+        ? [...timestamps.entries()].sort(([, a], [, b]) => coveredEnd(b) - coveredEnd(a))
+        : timestamps.entries();
+    // The next newer timestamp that is valid itself.
+    let renewal: { end: number; time: Date } | undefined;
+
+    for (const [index, timestamp] of order) {
         // Discovery gives the fields that share one /V the same buffer.
         const key = timestamp.contentsValueBytes;
         const shared = verifiedValues.get(key);
         if (shared !== undefined) {
-            results.push(cloneSharedVerification(timestamp, shared.result, shared.info));
+            results[index] = cloneSharedVerification(timestamp, shared.result, shared.info);
             continue;
         }
 
@@ -1067,7 +1082,7 @@ export async function verifyTimestampList(
         ) {
             const exhausted = verificationWorkBudgetFailure(timestamp);
             verifiedValues.set(key, { result: exhausted });
-            results.push(exhausted);
+            results[index] = exhausted;
             continue;
         }
         if (coveredBytes !== undefined) coveredBytesReserved += coveredBytes;
@@ -1076,9 +1091,17 @@ export async function verifyTimestampList(
         // parse/signature verification. The cache avoids repeating that work
         // when several AcroForm fields inherit the same selected /V value.
         const attempt: VerificationAttempt = {};
-        const verified = await verifyOneTimestamp(timestamp, frozen, attempt);
+        const end = coveredEnd(timestamp);
+        const optionsAtRenewal =
+            renewal !== undefined && end < renewal.end
+                ? withOwn(frozen, "chainValidationTime", new Date(renewal.time))
+                : frozen;
+        const verified = await verifyOneTimestamp(timestamp, optionsAtRenewal, attempt);
         verifiedValues.set(key, { result: verified, ...attempt });
-        results.push(verified);
+        results[index] = verified;
+        if (followRenewals && verified.verified) {
+            renewal = { end, time: verified.info.genTime };
+        }
     }
     return results;
 }

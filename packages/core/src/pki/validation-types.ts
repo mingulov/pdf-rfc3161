@@ -226,11 +226,20 @@ export interface ValidationSessionOptions {
      */
     maxAgeWithoutNextUpdateMs?: number;
     /**
-     * Whether OCSP requests carry a fresh 32-byte nonce that the
-     * response must echo (default: true). Disable only for responders
-     * that cannot echo nonces; the exchange then loses replay protection.
+     * Whether OCSP requests carry a fresh 32-byte nonce (default: true). A
+     * response with another nonce is never accepted. Most public CAs answer
+     * without one; see `requireOCSPNonce`.
      */
     includeOCSPNonce?: boolean;
+    /**
+     * Whether the response must contain the nonce of the request (default:
+     * false). By default, a response without a nonce is accepted until its
+     * `nextUpdate`, as RFC 5019 describes it. Somebody who controls the
+     * connection could therefore send an older response that is still valid,
+     * and so hide a revocation for that time. CRLs have no nonce; an older one
+     * can be sent again until its `nextUpdate`, whatever this option says.
+     */
+    requireOCSPNonce?: boolean;
     /**
      * Per-completion operation-budget overrides. Omitted fields take the
      * default budget (32 attempts, 20 MiB, 32 certificates, 8 URLs per

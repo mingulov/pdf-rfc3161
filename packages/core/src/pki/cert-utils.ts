@@ -128,7 +128,7 @@ export async function verifyIssuance(
     issuer: pkijs.Certificate
 ): Promise<boolean> {
     try {
-        if (issuer.subject.toString() !== cert.issuer.toString()) return false;
+        if (!issuer.subject.isEqual(cert.issuer)) return false;
         await ensureWebCrypto();
         return await cert.verify(issuer);
     } catch {
@@ -205,7 +205,7 @@ export async function resolveVerifiedIssuer(
     const named = candidates.filter(
         (candidate) =>
             !certificatesByteEqual(candidate, cert) &&
-            candidate.subject.toString() === cert.issuer.toString()
+            candidate.subject.isEqual(cert.issuer)
     );
     if (named.length === 0) return undefined;
     const aki = authorityKeyIdentifier(cert);
@@ -244,7 +244,7 @@ export function findIssuer(
     candidates: pkijs.Certificate[]
 ): pkijs.Certificate | undefined {
     // 1. Filter by Issuer Name (Subject)
-    const nameMatches = candidates.filter((c) => c.subject.toString() === cert.issuer.toString());
+    const nameMatches = candidates.filter((c) => c.subject.isEqual(cert.issuer));
 
     if (nameMatches.length === 0) {
         return undefined;

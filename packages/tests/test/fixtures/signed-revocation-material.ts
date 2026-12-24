@@ -157,13 +157,17 @@ function crlDistributionPointsExtension(crlUrls: string[]): pkijs.Extension {
     });
 }
 
-function ocspAiaExtension(ocspUrl: string): pkijs.Extension {
+/** Authority information access: where to ask for the status and to find the issuer. */
+function accessExtension(ocspUrl?: string, issuerUrl?: string): pkijs.Extension {
+    const entry = (accessMethod: string, value: string) =>
+        new pkijs.AccessDescription({
+            accessMethod,
+            accessLocation: new pkijs.GeneralName({ type: 6, value }),
+        });
     const aia = new pkijs.InfoAccess({
         accessDescriptions: [
-            new pkijs.AccessDescription({
-                accessMethod: "1.3.6.1.5.5.7.48.1",
-                accessLocation: new pkijs.GeneralName({ type: 6, value: ocspUrl }),
-            }),
+            ...(ocspUrl === undefined ? [] : [entry("1.3.6.1.5.5.7.48.1", ocspUrl)]),
+            ...(issuerUrl === undefined ? [] : [entry("1.3.6.1.5.5.7.48.2", issuerUrl)]),
         ],
     });
     return new pkijs.Extension({
@@ -221,6 +225,10 @@ export async function createTestLeaf(
         serial?: number;
         keys?: TestKeyPair;
         ocspUrl?: string;
+        /** Where the certificate says that its issuer certificate can be downloaded. */
+        issuerUrl?: string;
+        /** The issuer name to use instead of the exact subject of the issuer. */
+        issuerName?: pkijs.RelativeDistinguishedNames;
         crlUrls?: string[];
         /** Raw CRLDistributionPoints extension; overrides crlUrls when set. */
         crlDPExtension?: pkijs.Extension;
@@ -236,7 +244,7 @@ export async function createTestLeaf(
     cert.version = 2;
     cert.serialNumber = new asn1js.Integer({ value: options.serial ?? 2001 });
     cert.subject = distinguishedName(options.commonName ?? "T06 Leaf");
-    cert.issuer = issuer.cert.subject;
+    cert.issuer = options.issuerName ?? issuer.cert.subject;
     cert.notBefore = new pkijs.Time({
         value: options.notBefore ?? new Date("2020-01-01T00:00:00Z"),
     });
@@ -245,7 +253,9 @@ export async function createTestLeaf(
     const extensions: pkijs.Extension[] = [];
     if (options.certificateAuthority) extensions.push(caExtension());
     if (options.aki) extensions.push(akiExtension(options.aki));
-    if (options.ocspUrl) extensions.push(ocspAiaExtension(options.ocspUrl));
+    if (options.ocspUrl || options.issuerUrl) {
+        extensions.push(accessExtension(options.ocspUrl, options.issuerUrl));
+    }
     if (options.crlDPExtension) {
         extensions.push(options.crlDPExtension);
     } else if (options.crlUrls && options.crlUrls.length > 0) {
