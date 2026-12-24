@@ -7,22 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-24
+
+This release uses another PDF library and signs encrypted PDFs. Some defaults have changed;
+read MIGRATION.md before you update.
 
 ### Changed
 
+- **Breaking:** `TimestampSession` no longer writes LTV data behind the timestamp by
+  default, because Acrobat then shows the timestamp as invalid. Use the new
+  `addLTVData` instead, or `enableLTV: true` for the old behavior.
+- **Breaking:** `timestampPdfMultiple` keeps the timestamps it got when another TSA
+  fails, and lists the failures in `tsaErrors`. They used to be lost.
+- **Breaking:** `TimestampSession.createTimestampRequest` returns `{ request, nonce }`,
+  like the function of the same name. The session takes `reason`, `signatureSize` and
+  the other PDF options directly.
+- **Breaking:** wrong arguments fail at once with `INVALID_ARGUMENT` and a message that
+  says what is expected. This includes unusable TSA addresses, which were `NETWORK_ERROR`.
+- **Breaking:** `ignoreEncryption` no longer has an effect when signing, where it damaged
+  encrypted files. A PDF that opens without a password is now signed.
+- **Breaking:** the CLI replaces an existing output file only if it is an earlier result for the
+  same PDF, or with `--force`. It checks the output, the size of the input and swapped arguments
+  before the first request.
 - The reader no longer follows the revisions of a PDF. It checks that a timestamp
   leaves out only its own `/Contents` and covers the file up to its end or an
   earlier `%%EOF`. A timestamp with stray bytes after it is now verified, with
   `coversWholeDocument: false`; it used to be unreadable. See MIGRATION.md.
-
 - A cut-off PDF is refused with `PDF_ERROR` before anything is sent to the TSA. It
   was signed as if it were complete, often without its last pages.
 - The signed PDF is read back before it is returned. If its new timestamp cannot
   be found, signing fails instead of reporting success.
-- **Breaking:** `TimestampSession` no longer writes LTV data behind the timestamp by
-  default, because Acrobat then shows the timestamp as invalid. Use the new
-  `addLTVData` instead, or `enableLTV: true` for the old behavior.
 - Verification with a trust store checks an older timestamp at the time of the next
   newer valid one. A PDF that was renewed in time stays valid after its older
   certificates have expired. The new `chainValidationTime: "current"` restores the
@@ -32,13 +46,6 @@ For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
   are reported: a missing issuer, or a certificate without revocation addresses.
 - `ValidationSession` accepts OCSP answers without a nonce until their `nextUpdate`,
   as most public CAs send them. The new `requireOCSPNonce` restores the old rule.
-- **Breaking:** `timestampPdfMultiple` keeps the timestamps it got when another TSA
-  fails, and lists the failures in `tsaErrors`. They used to be lost.
-- **Breaking:** `TimestampSession.createTimestampRequest` returns `{ request, nonce }`,
-  like the function of the same name. The session takes `reason`, `signatureSize` and
-  the other PDF options directly.
-- **Breaking:** wrong arguments fail at once with `INVALID_ARGUMENT` and a message that
-  says what is expected. This includes unusable TSA addresses, which were `NETWORK_ERROR`.
 - `crypto.subtle` is missing in browsers on pages without HTTPS. Every function now says
   so, instead of reporting good documents as failing.
 - The message of a failed request names the reason, such as `ECONNREFUSED`, the HTTP
@@ -46,12 +53,6 @@ For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
 - All entry points share their code. Errors from `/internals` and `/advanced` are now
   instances of the exported `TimestampError`, and `setLogger` works for them too. The
   package is a quarter smaller.
-
-- **Breaking:** `ignoreEncryption` no longer has an effect when signing, where it damaged
-  encrypted files. A PDF that opens without a password is now signed.
-- **Breaking:** the CLI replaces an existing output file only if it is an earlier result for the
-  same PDF, or with `--force`. It checks the output, the size of the input and swapped arguments
-  before the first request.
 - PDFs are read and written with `@cantoo/pdf-lib` instead of
   `pdf-lib-incremental-save`. An installation is 8 MB larger. A PDF with 300,000 objects takes
   about a tenth more computing time to read.
