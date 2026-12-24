@@ -379,7 +379,7 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
 
             const result = await archiveTimestamp({ pdf: mockPdf, tsa: mockTsaConfig });
 
-            expect(result).toEqual(mockTimestampResult);
+            expect(result).toMatchObject(mockTimestampResult);
             expect(warnSpy).toHaveBeenCalledWith(
                 expect.stringContaining("LegacyTimestamp1")
             );
@@ -686,7 +686,7 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
             // eslint-disable-next-line @typescript-eslint/no-deprecated
             const result = await timestampPdfLTA({ pdf: mockPdf, tsa: mockTsaConfig });
 
-            expect(result).toEqual(mockTimestampResult);
+            expect(result).toMatchObject(mockTimestampResult);
             expect(vi.mocked(timestampPdf)).toHaveBeenCalledTimes(1);
         });
     });

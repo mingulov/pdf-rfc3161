@@ -11,7 +11,7 @@ import {
 import { toArrayBuffer } from "../utils.js";
 import { toBytes } from "../utils/input.js";
 import { subtleCrypto } from "../utils/web-crypto.js";
-import { assertHashAlgorithm } from "./config.js";
+import { assertHashAlgorithm, assertPolicy } from "./config.js";
 
 /**
  * A TimeStampReq DER bundled with the random nonce that was embedded inside it.
@@ -131,7 +131,8 @@ function buildRequest(
         nonce: new asn1js.Integer({ valueHex: toArrayBuffer(nonce) }),
     });
 
-    if (options.policy) {
+    if (options.policy !== undefined) {
+        assertPolicy(options.policy);
         tsReq.reqPolicy = options.policy;
     }
 

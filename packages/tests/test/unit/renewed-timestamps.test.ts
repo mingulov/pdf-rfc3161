@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+    archiveTimestamp,
     SimpleTrustStore,
     TimestampSession,
     verifyPdfTimestamps,
@@ -7,7 +8,7 @@ import {
     type VerificationOptions,
 } from "pdf-rfc3161";
 import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";
-import { makeInput } from "../utils/timestamp-fixtures.js";
+import { makeInput, stubTsaFetch } from "../utils/timestamp-fixtures.js";
 
 // A timestamp outlives the certificate of its TSA only if the file gets a new
 // timestamp in time. Then the old certificate counts as it was at that moment.
@@ -71,6 +72,21 @@ describe("a PDF with several timestamps", () => {
 
     it("is not valid without a renewal", async () => {
         expect(await verdicts([EXPIRED])).toEqual([false]);
+    });
+
+    it.each([
+        ["no earlier timestamp", [], 0],
+        ["two earlier timestamps", [IN_TIME, TOO_LATE], 2],
+        ["one that is trusted and one that is not", [{ ...IN_TIME, trusted: false }, TOO_LATE], 1],
+    ])("reports what was renewed: %s", async (_, stamps, renewedTimestamps) => {
+        stubTsaFetch();
+        const { pdf, trustStore } = await timestamped(stamps);
+        const result = await archiveTimestamp({
+            pdf,
+            tsa: { url: "https://timestamp.mock.test/", retry: 0 },
+            existingTimestampVerifyOptions: { trustStore },
+        });
+        expect(result.renewedTimestamps).toBe(renewedTimestamps);
     });
 
     it("needs a chain of renewals up to today", async () => {

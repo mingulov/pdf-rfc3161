@@ -190,6 +190,42 @@ describe("missing or misplaced options", () => {
         expect(fetchMock).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ["Bad Name", "secret"],
+        ["", "secret"],
+        ["Authorization", "Bearer secret\nX-Other: 1"],
+        ["Authorization", "Bearer secret\u20ac"],
+        ["Authorization", undefined],
+    ])(
+        "refuses the header %j: %j without a request, and does not repeat it",
+        async (name, value) => {
+            const headers = { "X-Good": "1", [name]: value } as Record<string, string>;
+            const error = await timestampPdf({ pdf, tsa: { ...tsa, headers } }).catch(
+                (reason: unknown) => reason
+            );
+            expect(error).toMatchObject({
+                code: "INVALID_ARGUMENT",
+                message: expect.stringContaining("tsa.headers") as string,
+            });
+            expect(String(error)).not.toContain("secret");
+            expect(fetchMock).not.toHaveBeenCalled();
+        }
+    );
+
+    it.each(["gold", "", "1", "1.2.", "3.1.2", "1.02.3"])(
+        "refuses the policy %j without a request",
+        async (policy) => {
+            await expect(timestampPdf({ pdf, tsa: { ...tsa, policy } })).rejects.toMatchObject({
+                code: "INVALID_ARGUMENT",
+                message: expect.stringContaining("tsa.policy") as string,
+            });
+            await expect(createTimestampRequest(pdf, { policy })).rejects.toMatchObject({
+                code: "INVALID_ARGUMENT",
+            });
+            expect(fetchMock).not.toHaveBeenCalled();
+        }
+    );
+
     it("names the supported hash algorithms", async () => {
         const hashAlgorithm = "SHA256" as HashAlgorithm;
         const options: TimestampOptions = { pdf, tsa: { ...tsa, hashAlgorithm } };
