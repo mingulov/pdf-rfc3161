@@ -32,10 +32,33 @@ For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
   are reported: a missing issuer, or a certificate without revocation addresses.
 - `ValidationSession` accepts OCSP answers without a nonce until their `nextUpdate`,
   as most public CAs send them. The new `requireOCSPNonce` restores the old rule.
+- **Breaking:** `timestampPdfMultiple` keeps the timestamps it got when another TSA
+  fails, and lists the failures in `tsaErrors`. They used to be lost.
+- **Breaking:** `TimestampSession.createTimestampRequest` returns `{ request, nonce }`,
+  like the function of the same name. The session takes `reason`, `signatureSize` and
+  the other PDF options directly.
+- **Breaking:** wrong arguments fail at once with `INVALID_ARGUMENT` and a message that
+  says what is expected. This includes unusable TSA addresses, which were `NETWORK_ERROR`.
+- `crypto.subtle` is missing in browsers on pages without HTTPS. Every function now says
+  so, instead of reporting good documents as failing.
+- The message of a failed request names the reason, such as `ECONNREFUSED`, the HTTP
+  status or a problem with the TLS certificate.
+- All entry points share their code. Errors from `/internals` and `/advanced` are now
+  instances of the exported `TimestampError`, and `setLogger` works for them too. The
+  package is a quarter smaller.
 
 ### Added
 
 - `TimestampSession.addLTVData` writes the LTV data before the timestamp.
+- `fallbackTsas`: other TSAs to try when the first one fails.
+- `signal` cancels a call, `totalTimeout` limits its whole duration, and `fetch` replaces
+  the global function, for example for a proxy.
+- Timestamps have a `status` that tells "not checked", "invalid", "not trusted", "valid"
+  and "trusted" apart.
+- `SimpleTrustStore` and `verify --trust-store` read PEM, DER and PKCS #7 files.
+- PDFs can be passed as `ArrayBuffer`, and results go into `Response` and `Blob` without
+  a cast in TypeScript.
+- `certIdHashAlgorithm` and `usesESSCertIDv2` are set for every timestamp.
 - OCSP and CRL requests for all certificates run at the same time.
 - Issuer certificates can be downloaded as PEM or PKCS #7 (`.p7c`) files.
 
@@ -56,10 +79,24 @@ For breaking-change migration guidance, see [MIGRATION.md](./MIGRATION.md).
 - A PDF with unusual LTV data from another program can be signed. A list that is null
   or missing, or a certificate listed only for one signature, stopped it with
   `PDF_ERROR` after the first TSA request.
+- A self-signed TSA certificate in the trust store is trusted without a CA flag.
+- A TSA that signs with an elliptic curve unknown to Web Crypto, such as brainpool, is
+  reported with `UNSUPPORTED_ALGORITHM` instead of as an invalid signature.
+- `strict` of the RFC 8933 check had no effect.
 - The date `m` of a timestamp is read in all forms that the PDF standard allows,
   for example without seconds or with a time zone like `+02` or `+02'00`.
 - The CLI did nothing, without a message, when the environment contained
   `CLI_TEST_MODE=true`.
+
+### Deprecated
+
+- The functions for RFC 5544 envelopes. No other tool reads their format.
+- `prepareOptions` of `TimestampSession`.
+
+### Removed
+
+- `LTV_ERROR`, `fetchDeltaIfAvailable`, `ensureWebCrypto` and four options of the
+  deprecated VRI functions. None of them could work or was needed; see MIGRATION.md.
 
 ## [0.4.4] - 2026-12-24
 

@@ -19,10 +19,20 @@ Signing:
 
     ```typescript
     const session = new TimestampSession(pdf);
-    await session.addLTVData(await send(await session.createTimestampRequest()));
-    const response = await send(await session.createTimestampRequest());
-    const result = await session.embedTimestampToken(response);
+    const first = await session.createTimestampRequest();
+    await session.addLTVData(await send(first.request));
+    const second = await session.createTimestampRequest();
+    const result = await session.embedTimestampToken(await send(second.request));
     ```
+
+- `TimestampSession.createTimestampRequest` returns `{ request, nonce }`, like the function of the
+  same name. Send `request` to the TSA. In plain JavaScript nothing warns you: the old code would
+  send the text `[object Object]`.
+- `TimestampSession` takes `reason`, `signatureSize` and the other PDF options directly, as
+  `timestampPdf` does. `prepareOptions` still works, but is deprecated.
+- `timestampPdfMultiple` no longer fails when one of several TSAs fails. It returns the PDF with
+  the timestamps it got and lists the others in `tsaErrors`. Compare `timestamps.length` with the
+  number of TSAs if you need all of them. It still fails if no TSA works.
 
 - `ltvErrors`, and `errors` of `completeLTVData`, now have an entry only if something is missing
   or a certificate is reported as revoked. A failed download is only logged when another address
@@ -43,6 +53,40 @@ Reading timestamps:
   `chainValidationTime: "current"` for the old rule. It is also used for a trust store without
   `verifyChainAtTime`, and for a single `verifyTimestamp` call.
 - `ExtractedTimestamp` no longer has the internal fields `contentsObject` and `contentsDirectValue`.
+- Timestamps have the new field `status`: `"unchecked"`, `"invalid"`, `"untrusted"`, `"valid"` or
+  `"trusted"`. `verified` keeps its meaning. If your tests build an `ExtractedTimestamp`
+  themselves, add the field.
+- The trust store is asked last. If several things are wrong with a timestamp, the error now names
+  another problem before "Certificate chain not trusted".
+- A self-signed TSA certificate in a `SimpleTrustStore` is trusted even if it is not marked as CA.
+
+Errors:
+
+- The functions check their arguments before they do anything. A file name instead of the PDF, a
+  missing `tsa` or a hash algorithm like `"SHA256"` gives `INVALID_ARGUMENT` or
+  `UNSUPPORTED_ALGORITHM` instead of a `TypeError` or `PDF_ERROR`.
+- PDFs may be an `ArrayBuffer`. `extractTimestamps` used to return an empty list for one.
+- An unusable TSA address (not HTTP, private without `allowPrivateUrls`, or with a user name) gives
+  `INVALID_ARGUMENT` instead of `NETWORK_ERROR`. Put credentials into `tsa.headers`.
+- Without `crypto.subtle`, as in browsers on pages without HTTPS, every function fails with
+  `STATE_ERROR`. Verification used to report `verified: false` for good documents.
+- `SimpleTrustStore.addCertificate` throws `INVALID_ARGUMENT` for a file that it cannot read; it
+  was `INVALID_RESPONSE`.
+
+Removed, because it could not work:
+
+- `TimestampErrorCode.LTV_ERROR`, which was never thrown. Problems with LTV data are in `ltvErrors`.
+- `fetchDeltaIfAvailable` and `ensureWebCrypto` from `pdf-rfc3161/internals`, and the `budget` option
+  of the download functions there.
+- `dssCertRefs`, `dssCrlRefs`, `dssOcspRefs` and `timestampRef` of `addVRI` and `addVRIEnhanced`,
+  which always threw.
+
+RFC 5544 and RFC 8933:
+
+- The functions for RFC 5544 envelopes are deprecated. No other tool reads their format, and
+  `verifyTimeStampedDataEnvelope` returns `true` even for changed data.
+- `strict: true` of the RFC 8933 check had no effect. It now requires the attribute that the RFC
+  recommends, so most timestamps do not pass it.
 
 Revocation data in `ValidationSession` (`pdf-rfc3161/advanced`):
 
