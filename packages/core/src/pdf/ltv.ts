@@ -140,18 +140,23 @@ export function extractLTVData(timestampToken: Uint8Array): LTVData {
  * Uses incremental save to append DSS without rewriting the existing
  * document structure, which would invalidate any existing signatures.
  *
- * @param pdfBytes - The PDF bytes (should already contain a timestamp)
+ * Adobe Acrobat reports a timestamp as invalid when anything follows it, so add
+ * the timestamp after this call. `TimestampSession.addLTVData` and
+ * `timestampPdf` do that.
+ *
+ * @param pdfBytes - The PDF bytes
  * @param ltvData - LTV validation data to embed
  * @param options - Additional options for PDF loading
  * @returns PDF bytes with DSS added incrementally
  *
  * @example
  * ```typescript
- * const pdfWithDss = await addDSS(timestampedPdf, {
+ * const pdfWithDss = await addDSS(pdfBytes, {
  *     certificates: [issuerDer, rootDer],
  *     crls: [crlBytes],
  *     ocspResponses: [],
  * });
+ * const { pdf } = await timestampPdf({ pdf: pdfWithDss, tsa, enableLTV: false });
  * ```
  */
 export async function addDSS(

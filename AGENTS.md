@@ -10,7 +10,7 @@ Pure-JS RFC 3161 PDF timestamping library. Monorepo with edge-runtime support (n
 pnpm install            # uses pnpm workspaces — npm/yarn won't work
 pnpm build              # builds all packages (tsup → ESM + CJS dual) and the demo
 pnpm build:packages     # library and CLI only; enough for tests, lint and type checks
-pnpm test               # needs a current build first (see below); about 2550 passed, 51 skipped, 2 todo
+pnpm test               # needs a current build first (see below); about 2940 passed, 51 skipped, 2 todo
 pnpm typecheck          # tsc --noEmit, all packages
 pnpm lint               # eslint --fix, all packages
 pnpm cli <args>         # run CLI from source (tsx)
@@ -86,5 +86,6 @@ When reviewing a Jules patch: check whether it touches files listed in "Known is
 - Integration job only runs on `main` (TSAs rate-limit), and so does the macOS 15 reader check. Don't expect them on PRs.
 - A new push to a PR cancels its older CI run. `test/unit/ci-workflow-policy.test.ts` pins what each CI job must keep checking.
 - Per-package `CHANGELOG.md` is gitignored; only root `CHANGELOG.md` is canonical.
+- A time limit in a test goes through `expectQuick` (`tests/test/utils/time-limit.ts`): CI also runs the suite with coverage, whose counters make tight loops up to 24 times slower. Run `pnpm --filter pdf-rfc3161-tests test:coverage` before pushing such a test.
 - `packages/core/src/utils.ts` (legacy top-level helpers) and `packages/core/src/utils/` (newer subdir) both exist — new code goes into `utils/`.
 - `KNOWN_TSA_URLS` is a const object — adding a TSA there is the right way to expose it; don't hardcode TSA URLs elsewhere.

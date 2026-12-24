@@ -272,10 +272,10 @@ export enum TimestampErrorCode {
     /** Caller passed an invalid argument */
     INVALID_ARGUMENT = "INVALID_ARGUMENT",
     /**
-     * The per-URL circuit breaker is open, so no request was attempted.
-     * Distinct from NETWORK_ERROR/TIMEOUT: those mean attempts were made
-     * and failed, while CIRCUIT_OPEN means the call was short-circuited
-     * locally without consuming fetch or backoff budget.
+     * The address of a certificate, OCSP response or CRL failed several times, so
+     * it is not asked for a while. Only the functions that download one of them
+     * throw this; `timestampPdf` puts the message into `ltvErrors`. There is no
+     * such pause for a TSA.
      */
     CIRCUIT_OPEN = "CIRCUIT_OPEN",
 }
