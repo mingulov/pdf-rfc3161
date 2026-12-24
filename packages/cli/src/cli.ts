@@ -1,6 +1,6 @@
 import { Command, InvalidArgumentError, Option } from "commander";
 import { realpathSync, statSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import {
     timestampPdf,
@@ -18,6 +18,7 @@ import {
 import { formatDiagnosticUrl } from "pdf-rfc3161/internals";
 import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
+import { writeOutput } from "./write-output.js";
 
 // VERSION is injected by tsup at build time (via define: { VERSION: ... })
 // For dev/tsx execution, we handle it via globalThis check.
@@ -220,7 +221,7 @@ program
                 assertOutputNotInput(inputFile, outputFile);
 
                 // Write output
-                await writeFile(outputFile, result.pdf);
+                await writeOutput(outputFile, result.pdf);
 
                 console.log(`SUCCESS: Timestamp added successfully!`);
                 console.log(`  Output:      ${outputFile}`);
@@ -339,7 +340,7 @@ program
                 // leaves a long check-to-write window otherwise.
                 assertOutputNotInput(inputFile, outputFile);
 
-                await writeFile(outputFile, result.pdf);
+                await writeOutput(outputFile, result.pdf);
 
                 console.log(`SUCCESS: RFC 3161 document timestamp renewed!`);
                 console.log(`  Output:      ${outputFile}`);

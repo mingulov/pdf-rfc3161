@@ -14,14 +14,15 @@ vi.mock("../../../core/src/index.js", () => ({
     setLogger: vi.fn(),
 }));
 
+vi.mock("../../../cli/src/write-output.js", () => ({ writeOutput: vi.fn() }));
+
 vi.mock("node:fs/promises", () => ({
     readFile: vi.fn(),
-    writeFile: vi.fn(),
 }));
 
 const { program } = await import("../../../cli/src/cli");
 const { timestampPdf, archiveTimestamp } = await import("../../../core/src/index.js");
-const { readFile, writeFile } = await import("node:fs/promises");
+const { readFile } = await import("node:fs/promises");
 
 const SECRET_TSA_URL = "https://user:pass@tsa.example.test/ts?token=MARKER";
 
@@ -44,7 +45,6 @@ describe("CLI verbose TSA output redaction (T12 log audit)", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(readFile).mockResolvedValue(Buffer.from([0x25, 0x50, 0x44, 0x46]));
-        vi.mocked(writeFile).mockResolvedValue(undefined);
         vi.mocked(timestampPdf).mockResolvedValue(timestampResult());
         vi.mocked(archiveTimestamp).mockResolvedValue(timestampResult());
     });
