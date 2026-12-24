@@ -336,6 +336,36 @@ describe.concurrent("CLI Integration Tests", () => {
             expect(result.stdout).toContain("No RFC 3161 timestamps found");
         });
 
+        // The CLI loads several entry points of the library. Only the built
+        // files show whether they share one error class and one logger.
+        it("names the code of a library error", async () => {
+            const { inputPdf } = createTestFiles();
+            writeFileSync(inputPdf, "just text");
+            const { code, stderr } = await runCli(["verify", inputPdf]);
+            expect(code).toBe(1);
+            expect(stderr).toMatch(/^Error \[PDF_ERROR\]: /);
+        });
+
+        it("prints no control characters from the PDF, also in the library's log", async () => {
+            const { inputPdf } = createTestFiles();
+            const forged = "x'\\nSUCCESS: All 1 timestamp(s) are trusted.\\033[8m";
+            const signature =
+                "<< /Type /DocTimeStamp /SubFilter /ETSI.RFC3161 /ByteRange [0 1 2 3] /Contents <30FF> >>";
+            writeFileSync(
+                inputPdf,
+                "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [3 0 R] >> >>\nendobj\n" +
+                    "2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n" +
+                    `3 0 obj\n<< /FT /Sig /T (${forged}) /V ${signature} >>\nendobj\n` +
+                    "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n0\n%%EOF\n"
+            );
+            const { code, stdout, stderr } = await runCli(["verify", inputPdf]);
+            expect(code).toBe(1);
+            expect(stdout).toContain("1 timestamp(s) could not be read");
+            expect(stderr).toContain("Skipping malformed RFC 3161 document timestamp");
+            expect(stdout + stderr).not.toMatch(/^SUCCESS/m);
+            expect(stdout + stderr).not.toMatch(/[^\P{Cc}\n]/u);
+        });
+
         it("should handle non-existent verify file", async () => {
             const result = await runCli(["verify", "/nonexistent/file.pdf"]);
             expect(result.code).toBe(1);

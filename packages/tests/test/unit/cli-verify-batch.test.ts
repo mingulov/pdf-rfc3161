@@ -9,15 +9,12 @@ vi.mock("../../../core/src/index.js", () => ({
     extractTimestamps: vi.fn(),
     verifyTimestamp: vi.fn(),
     verifyPdfTimestamps: vi.fn(),
+    inspectPdfTimestamps: vi.fn(),
     validateTimestampTokenRFC8933Compliance: vi.fn(),
     KNOWN_TSA_URLS: {},
     // The command's own error handling checks for this class.
     TimestampError: class extends Error {},
     setLogger: vi.fn(),
-}));
-
-vi.mock("../../../core/src/internals.js", () => ({
-    inspectPdfTimestamps: vi.fn(),
 }));
 
 vi.mock("node:fs/promises", () => ({
@@ -26,7 +23,7 @@ vi.mock("node:fs/promises", () => ({
 }));
 
 const { program } = await import("../../../cli/src/cli");
-const { inspectPdfTimestamps } = await import("../../../core/src/internals.js");
+const { inspectPdfTimestamps } = await import("../../../core/src/index.js");
 const { readFile } = await import("node:fs/promises");
 
 function timestamp(fieldName: string) {
@@ -96,18 +93,18 @@ describe("CLI verify batch routing", () => {
     });
 
     it("exits 1 and never reports success when a timestamp could not be read", async () => {
-        inspection([timestamp("First")], { unreadableFieldNames: ["Second"] });
+        inspection([timestamp("First")], { unreadable: [{ fieldName: "Second", reason: "too short" }] });
         const { exit, output } = await verify();
-        expect(output).toContain("WARN: 1 timestamp(s) could not be read: 'Second'");
+        expect(output).toContain("WARN: 1 timestamp(s) could not be read: 'Second' (too short)");
         expect(output).toContain("WARN: 1/2 timestamp(s) verified.");
         expect(output).not.toContain("SUCCESS");
         expect(exit).toEqual([1]);
     });
 
     it("exits 1 when the only timestamp could not be read, without claiming there is none", async () => {
-        inspection([], { unreadableFieldNames: ["Only"] });
+        inspection([], { unreadable: [{ fieldName: "Only", reason: "too short" }] });
         const { exit, output } = await verify();
-        expect(output).toContain("WARN: 1 timestamp(s) could not be read: 'Only'");
+        expect(output).toContain("WARN: 1 timestamp(s) could not be read: 'Only' (too short)");
         expect(output).not.toContain("No RFC 3161 timestamps found");
         expect(output).not.toContain("SUCCESS");
         expect(exit).toEqual([1]);
@@ -128,12 +125,12 @@ describe("CLI verify batch routing", () => {
                     verificationError: forged,
                 },
             ],
-            { unreadableFieldNames: [forged] }
+            { unreadable: [{ fieldName: forged, reason: forged }] }
         );
 
         const { output } = await verify();
 
-        expect(output.split(shown)).toHaveLength(7);
+        expect(output.split(shown)).toHaveLength(8);
         expect(output).not.toMatch(/[^\P{Cc}\n]|[\u202e\u2028]/u);
         expect(output).not.toMatch(/^SUCCESS/m);
     });
@@ -167,7 +164,7 @@ function inspection(
 ): void {
     vi.mocked(inspectPdfTimestamps).mockResolvedValue({
         timestamps,
-        unreadableFieldNames: [],
+        unreadable: [],
         dss: null,
         ...rest,
     });

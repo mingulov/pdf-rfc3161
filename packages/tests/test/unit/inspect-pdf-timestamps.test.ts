@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TimestampSession, setLogger } from "pdf-rfc3161";
-import { inspectPdfTimestamps } from "pdf-rfc3161/internals";
+import { inspectPdfTimestamps, TimestampSession, setLogger } from "pdf-rfc3161";
 import * as loader from "../../../core/src/pdf/load.js";
 import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";
 
@@ -55,7 +54,7 @@ describe("inspectPdfTimestamps", () => {
         const result = await inspectPdfTimestamps(signed);
 
         expect(result.timestamps.map((entry) => entry.verified)).toEqual([true]);
-        expect(result.unreadableFieldNames).toEqual([]);
+        expect(result.unreadable).toEqual([]);
         expect(result.dss?.certs).toBeGreaterThan(0);
         expect(load).toHaveBeenCalledTimes(1);
     });
@@ -63,7 +62,9 @@ describe("inspectPdfTimestamps", () => {
     it("names a timestamp that cannot be read next to one that can", async () => {
         const result = await inspectPdfTimestamps(breakNewestToken(await stamp(await stamp(pdf()))));
         expect(result.timestamps).toHaveLength(1);
-        expect(result.unreadableFieldNames).toEqual(["Timestamp_2"]);
+        expect(result.unreadable).toEqual([
+            { fieldName: "Timestamp_2", reason: expect.stringMatching(/\w{3}/) },
+        ]);
     });
 
     it("does not count an odd ordinary form field as an unreadable timestamp", async () => {
@@ -72,7 +73,7 @@ describe("inspectPdfTimestamps", () => {
         const input = pdf("/AcroForm << /Fields [4 0 R] >>", "<< /FT /Tx /V (x) >>");
         const result = await inspectPdfTimestamps(await stamp(input));
         expect(result.timestamps.map((entry) => entry.verified)).toEqual([true]);
-        expect(result.unreadableFieldNames).toEqual([]);
+        expect(result.unreadable).toEqual([]);
         expect(warnings.join("\n")).not.toContain("RFC 3161 document timestamp");
         expect(warnings.join("\n")).toContain("form field");
     });
@@ -80,7 +81,7 @@ describe("inspectPdfTimestamps", () => {
     it("reports an unsigned PDF as having nothing", async () => {
         expect(await inspectPdfTimestamps(pdf())).toEqual({
             timestamps: [],
-            unreadableFieldNames: [],
+            unreadable: [],
             dss: null,
         });
     });

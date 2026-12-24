@@ -140,6 +140,23 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
         expect(result.ltvErrors).toEqual(["archive collection: boom", "final collection: bang"]);
     });
 
+    it("returns the LTV data that it wrote", async () => {
+        const data = {
+            certificates: [Uint8Array.of(0x30, 0x01)],
+            crls: [Uint8Array.of(0x30, 0x02)],
+            ocspResponses: [],
+        };
+        vi.mocked(extractTimestamps).mockResolvedValue([]);
+        vi.mocked(completeLTVData).mockResolvedValue({ data, errors: [] });
+        // Like the real call: the archive asks it to write no LTV data.
+        const { pdf, timestamp } = mockTimestampResult;
+        vi.mocked(timestampPdf).mockResolvedValue({ pdf, timestamp });
+
+        const result = await archiveTimestamp({ pdf: mockPdf, tsa: mockTsaConfig });
+
+        expect(result.ltvData).toEqual(data);
+    });
+
     it("omits ltvErrors when neither archive nor final collection reports errors", async () => {
         vi.mocked(extractTimestamps).mockResolvedValue([]);
         vi.mocked(timestampPdf).mockResolvedValue({ ...mockTimestampResult });
@@ -309,7 +326,7 @@ describe("RFC 3161 document-timestamp renewal -- wrapper wiring", () => {
         vi.mocked(discoverArchiveTimestamps).mockResolvedValueOnce({
             timestamps: [first, second],
             malformedFieldNames: [],
-            unreadableFieldNames: [],
+            unreadable: [],
             dss: null,
             occurrenceIndex,
         });

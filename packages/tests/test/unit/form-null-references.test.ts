@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PDFArray } from "pdf-lib-incremental-save";
-import { extractTimestamps, TimestampSession, verifyPdfTimestamps } from "pdf-rfc3161";
-import { inspectPdfTimestamps } from "pdf-rfc3161/internals";
+import {
+    extractTimestamps,
+    inspectPdfTimestamps,
+    TimestampSession,
+    verifyPdfTimestamps,
+} from "pdf-rfc3161";
 import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";
 
 // ISO 32000-1, 7.3.9 and 7.3.10: null, and a reference to an object that does
@@ -175,9 +179,9 @@ describe("many form fields that share one list of useless entries", () => {
             pdf({ catalog: "/AcroForm << /Fields [7] >>" })
         );
 
-        expect(tooMany.unreadableFieldNames).toHaveLength(1);
-        expect(tooDeep.unreadableFieldNames).toHaveLength(1);
-        expect(ordinary.unreadableFieldNames).toEqual([]);
+        expect(tooMany.unreadable).toMatchObject([{ reason: expect.stringContaining("node count") }]);
+        expect(tooDeep.unreadable).toMatchObject([{ reason: expect.stringContaining("depth") }]);
+        expect(ordinary.unreadable).toEqual([]);
     });
 
     it.each(["null", "9999 0 R"])("refuses to sign beyond the node limit (%s)", async (entry) => {

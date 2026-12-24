@@ -23,7 +23,6 @@ export {
     getDSSInfo,
     type AddVRIForSignatureOptions,
 } from "./pdf/ltv.js";
-export { inspectPdfTimestamps, type PdfTimestampInspection } from "./pdf/extract.js";
 export { extractBytesToHash } from "./pdf/embed.js";
 export { preparePdfForTimestamp, type PreparedPDF } from "./pdf/prepare.js";
 export { getOCSPURI, createOCSPRequest, parseOCSPResponse } from "./pki/ocsp-utils.js";
