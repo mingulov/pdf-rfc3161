@@ -199,7 +199,8 @@ timestamp as invalid ("document modified") when anything follows it, so the LTV 
 in the file first, and the TSA certificates are known only from a response. The first response
 supplies them; the second one timestamps the file with the LTV data. If the TSA cannot be
 reached for the second request, you get the first timestamp without LTV data, and `ltvErrors`
-says why.
+says why. `ltvErrors` also names every gap in the LTV data: a missing issuer, a certificate
+without revocation data, or one that is reported as revoked. It is absent if there is none.
 
 One request is enough with `enableLTV: false` or with your own `revocationData`
 (`optimizePlaceholder` adds one in both cases).
@@ -341,7 +342,7 @@ Options:
 | `tsa.retryDelay`            | `number`     | No       | Base retry delay in ms (default: 1000)                                                                                              |
 | `enableLTV`                 | `boolean`    | No       | Embed candidate DSS material (default: `true`); takes two TSA requests; not a trust or validity guarantee                            |
 | `maxSize`                   | `number`     | No       | Maximum size of the PDF you pass in, in bytes (default: 250 MiB); the signed result may be larger                                   |
-| `signatureSize`             | `number`     | No       | Initial token space: 8KB for `timestampPdf()`; 16KB for an LTV-enabled `TimestampSession`. Omit or set `0` for that path's default. |
+| `signatureSize`             | `number`     | No       | Initial token space: 8KB for `timestampPdf()`; 16KB for a `TimestampSession`, except with `enableLTV: false`. `0` means the default. |
 | `signatureFieldName`        | `string`     | No       | Requested field-name base; deterministic suffixes avoid collisions (default: "Timestamp")                                           |
 | `reason`                    | `string`     | No       | Reason for timestamping                                                                                                             |
 | `location`                  | `string`     | No       | Location metadata                                                                                                                   |
@@ -389,9 +390,16 @@ Options:
 | --------------------------- | -------------------- | -------- | ----------------------------------------------------------------------------------------------------- |
 | `pdf`                       | `Uint8Array`         | No       | Original PDF bytes for hash verification                                                              |
 | `trustStore`                | `TrustStore \| null` | No       | Caller-selected store for TSA-chain validation. Omit or use `null` for cryptographic/PDF checks only. |
+| `chainValidationTime`       | see below            | No       | When the certificates must have been valid (default: `"renewal"`)                                     |
 | `strictESSValidation`       | `boolean`            | No       | Enforce PAdES ESS-cert-id compliance (default: `false`)                                               |
 | `requireTimestampingEKU`    | `boolean`            | No       | Require id-kp-timeStamping EKU on TSA cert (default: `true` in 0.2.0)                                 |
 | `requireCertValidAtGenTime` | `boolean`            | No       | Require TSA cert valid at timestamp instant (default: `true` in 0.2.0)                                |
+
+`chainValidationTime` applies when there is a trust store. With `"renewal"`,
+`verifyPdfTimestamps` checks the newest timestamp now, and every older one at the time of the
+next newer valid timestamp. A PDF that was renewed in time therefore stays valid after its
+older certificates have expired. `"current"` checks everything now, `"genTime"` at the time in
+the timestamp itself, and a `Date` at that moment.
 
 ## TSA Servers
 
@@ -515,9 +523,8 @@ const result = await timestampPdf({
 
 Collection is best-effort: failures never fail signing. The one-call
 result carries them in `ltvErrors`, which also says when LTV data was not
-embedded or the TSA changed its certificates. `TimestampSession.getLTVErrors()` returns a copy of the
-latest admitted embed's diagnostics (reset when that embed starts and on dispose), and
-`archiveTimestamp` combines its own collection diagnostics with the final
+embedded or the TSA changed its certificates. `TimestampSession.addLTVData()` returns them as
+`errors`, and `archiveTimestamp` combines its own collection diagnostics with the final
 timestamp's. Caller `revocationData` is silently ignored when `enableLTV`
 is `false`.
 
@@ -526,25 +533,20 @@ is `false`.
 For advanced use cases, use the Session API for step-by-step control:
 
 ```typescript
-const session = new TimestampSession(pdfBytes, {
-    // enableLTV defaults to true. Set to false for manual/no-network scenarios.
-    enableLTV: true,
-});
+const session = new TimestampSession(pdfBytes);
 
-// Step 1: Generate request (can send to external TSA)
+// Optional: LTV data. It has to be in the PDF before the timestamp, and only a
+// response tells which certificates it is about, so this takes one more request.
+const firstResponse = await myCustomTSAFetch(await session.createTimestampRequest());
+const { errors } = await session.addLTVData(firstResponse);
+
 const request = await session.createTimestampRequest();
-
-// Step 2: Send request via your preferred method
 const response = await myCustomTSAFetch(request);
-
-// Step 3: Validate the request-bound response, then embed candidate LTV material
 const finalPdf = await session.embedTimestampToken(response);
 ```
 
-With `enableLTV`, a session appends the LTV data **after** the timestamp, because it handles only
-one response. Adobe Acrobat reports such a timestamp as invalid until another timestamp follows.
-To close the file, timestamp `finalPdf` with a second session and `enableLTV: false`, or use
-`enableLTV: false` from the start.
+`addLTVData` downloads certificates and revocation data. It takes the same `fetchers` and
+`budget` settings as `completeLTVData`. Without it, the session contacts nobody.
 
 The session rejects a malformed, ambiguous, unbound, or cryptographically
 invalid response before writing the PDF. A `certReq=false` manual response
@@ -552,8 +554,8 @@ requires external signer-certificate candidates through the session validation
 options; the one-call `timestampPdf` API rejects that shape.
 
 Await each session operation before starting another. Overlapping
-`createTimestampRequest()` or `embedTimestampToken()` calls reject with
-`STATE_ERROR`; `setSignatureSize()` throws the same error while either is
+`createTimestampRequest()`, `addLTVData()` or `embedTimestampToken()` calls reject with
+`STATE_ERROR`; `setSignatureSize()` throws the same error while one of them is
 pending. Resizing an idle session invalidates its previous request: generate
 a fresh request and obtain its response before embedding. Separate sessions
 can run concurrently.

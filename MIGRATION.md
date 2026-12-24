@@ -12,13 +12,49 @@ Signing:
   file first, for example with `qpdf damaged.pdf repaired.pdf`, and check that nothing is missing.
 - Signing parses the finished PDF once more. This is hardly noticeable, except for PDFs with
   hundreds of thousands of objects.
+- `TimestampSession` no longer collects LTV data in `embedTimestampToken` unless you set
+  `enableLTV: true`. Data that follows the timestamp makes it invalid in Acrobat. To keep LTV
+  data, call the new `addLTVData` with the response to a first request, then make a second
+  request and embed its response:
+
+    ```typescript
+    const session = new TimestampSession(pdf);
+    await session.addLTVData(await send(await session.createTimestampRequest()));
+    const response = await send(await session.createTimestampRequest());
+    const result = await session.embedTimestampToken(response);
+    ```
+
+- `ltvErrors`, and `errors` of `completeLTVData`, now have an entry only if something is missing
+  or a certificate is reported as revoked. A failed download is only logged when another address
+  worked. New are messages for certificates that name no issuer, OCSP or CRL address. The texts
+  have changed, so do not compare them.
+- LTV data of other programs is repaired, not refused: entries of the DSS that lead nowhere are
+  removed, and a stream that only a VRI entry names is added to the main list.
 
 Reading timestamps:
 
 - A timestamp followed by something that is not a regular PDF update used to be unreadable. It is
   now reported like any earlier timestamp: `verified` is about the bytes that it covers, and
   `coversWholeDocument` is `false`.
+- With a trust store, `verifyPdfTimestamps` and the CLI check the newest timestamp now, and every
+  older one at the time of the next newer valid timestamp. Older timestamps used to become
+  invalid when their TSA certificate expired, even if the PDF had been renewed before. A PDF
+  that was not renewed in time is still reported as before. Pass
+  `chainValidationTime: "current"` for the old rule. It is also used for a trust store without
+  `verifyChainAtTime`, and for a single `verifyTimestamp` call.
 - `ExtractedTimestamp` no longer has the internal fields `contentsObject` and `contentsDirectValue`.
+
+Revocation data in `ValidationSession` (`pdf-rfc3161/advanced`):
+
+- An OCSP answer without the nonce of the request is accepted until its `nextUpdate`. Most public
+  CAs sign their answers in advance, so they never contain a nonce, and the status was always
+  "unknown". The price: somebody who controls the connection can send an older answer that is
+  still valid, and so hide a revocation for that time, often a few days. Browsers accept the same.
+  Set `requireOCSPNonce: true` if your responder sends nonces. An answer with a wrong nonce is
+  never accepted, and an answer "revoked" always counts.
+- A CRL limited to an address is accepted if the certificate names that address. So is one that is
+  only for CA certificates, or only for others, if the certificate is of that kind.
+- A CRL may have any number of entries. It is still limited to 10 MiB when downloaded.
 
 ## 0.4.3 -> 0.4.4
 
@@ -61,8 +97,8 @@ default. The LTV data now comes first and the timestamp last. No API was removed
 - With `revocationData` that has no `certificates`, `ltvData.certificates` is now empty. The
   TSA certificates are still in the timestamp token. An empty `revocationData` adds no DSS.
 - The CLI prints `ltvErrors` as warnings.
-- `TimestampSession` with `enableLTV` still writes the LTV data last. To get a file that
-  Acrobat accepts, timestamp the result with a second session and `enableLTV: false`.
+- `TimestampSession` with `enableLTV` still writes the LTV data last (changed in 0.5.0). To get a
+  file that Acrobat accepts, timestamp the result with a second session and `enableLTV: false`.
 
 To repair an existing file, verify it, then add one more timestamp without LTV:
 
@@ -366,7 +402,8 @@ revoked regardless of revocationTime").
 
 OCSP requests now carry a fresh random 32-byte nonce inside
 `requestExtensions` (previously the nonce never reached the wire), and
-responses must echo it exactly. A responder that drops or rewrites the
+responses must echo it exactly (0.5.0 also accepts an answer without a
+nonce until its `nextUpdate`). A responder that rewrites the
 nonce yields "unknown" rather than a decisive verdict; if your
 responder cannot echo nonces, pass `includeOCSPNonce: false` to send
 nonce-free requests (the exchange then loses replay protection).
@@ -494,7 +531,8 @@ grammar walk (an empty RDN SET fails while an entirely empty Name
 passes) and 64/256 RDN/attribute caps, compares serial numbers by
 exact numeric identity (no float extraction past 2^53, no -128/128
 conflation, one malformed entry fails the whole CRL), and caps each
-CRL at 2000 revoked entries and 64 extensions per list. Partitioned,
+CRL at 2000 revoked entries (until 0.5.0) and 64 extensions per list. Partitioned
+(accepted since 0.5.0 if the certificate names the address),
 indirect, and delta CRLs are outside the profile, as are RSA-PSS and
 unrecognized signature OIDs. Anything outside this narrowed profile
 yields "unknown" with a diagnostic. The time policy reuses the T06
@@ -573,7 +611,7 @@ diagnostic and stops instead of fetching every remaining URL.
 ### Historical chain validation via `chainValidationTime`
 
 `verifyTimestamp` and `verifyPdfTimestamps` accept an optional
-`VerificationOptions.chainValidationTime`: `"current"` (the default,
+`VerificationOptions.chainValidationTime`: `"current"` (the default until 0.5.0,
 one wall-clock capture per call, works with any store), `"genTime"`
 (the token's own genTime), or an explicit finite `Date`. Historical
 requests validate `chain[0]` -- the same target the default call

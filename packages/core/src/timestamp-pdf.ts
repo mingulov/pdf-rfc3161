@@ -227,8 +227,7 @@ async function collectLTVData(
  * it. The TSA certificates are known only from a response, so this takes two
  * TSA requests: the first response supplies the LTV data, the second one
  * timestamps the PDF that contains it. Caller `revocationData` needs only one
- * request. A {@link TimestampSession} handles one response and still appends
- * the DSS after the timestamp.
+ * request. {@link TimestampSession.addLTVData} does the same step by step.
  *
  * @param options - {@link TimestampOptions}: the PDF bytes, TSA config,
  *   and tuning flags. Only `pdf` and `tsa` are required.

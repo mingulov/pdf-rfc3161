@@ -37,8 +37,9 @@ describe("TimestampSession Regression Tests", () => {
         fetchSpy.mockRestore();
     });
 
-    it("adds DSS data by default once a valid response passes the mandatory gate", async () => {
+    it("appends DSS data on request once a valid response passes the mandatory gate", async () => {
         const session = new TimestampSession(pdfBytes, {
+            enableLTV: true,
             prepareOptions: { signatureSize: 0 },
             hashAlgorithm: "SHA-256",
         });

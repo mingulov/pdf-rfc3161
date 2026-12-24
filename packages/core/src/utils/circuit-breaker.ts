@@ -25,7 +25,9 @@ export interface CircuitBreakerConfig {
  * State Machine:
  * - CLOSED: Normal operation, requests pass through
  * - OPEN: After failure threshold reached, requests fail immediately
- * - HALF_OPEN: After reset timeout, allows limited requests to test recovery
+ * - HALF_OPEN: After reset timeout, the next result decides. All requests pass
+ *   until then: several certificates of one PDF often share a responder, and
+ *   refusing some of them would lose LTV data of a service that works again
  *
  * Usage:
  * ```typescript
