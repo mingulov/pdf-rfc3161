@@ -267,6 +267,54 @@ function decoderDetail(parsed: { result?: { error?: unknown } }): string {
     return ` (${error.slice(0, 200)})`;
 }
 
+/** Position of one encoded element, in a value that has passed the canonical DER check. */
+export interface DerElement {
+    /** The first identifier octet: class, form and, below 31, the tag number. */
+    tag: number;
+    start: number;
+    contentStart: number;
+    end: number;
+}
+
+function elementAt(bytes: Uint8Array, start: number, limit: number): DerElement {
+    const { contentOffset } = parseCanonicalDerTag(bytes, start, "DER");
+    const length = parseCanonicalDerLength(bytes, contentOffset, limit, "DER");
+    return {
+        tag: bytes[start] ?? 0,
+        start,
+        contentStart: length.contentOffset,
+        end: length.contentOffset + length.contentLength,
+    };
+}
+
+/** Lists the elements directly inside a constructed element, without decoding them. */
+export function* childElements(bytes: Uint8Array, parent: DerElement): Generator<DerElement> {
+    for (let offset = parent.contentStart; offset < parent.end; ) {
+        const child = elementAt(bytes, offset, parent.end);
+        yield child;
+        offset = child.end;
+    }
+}
+
+/**
+ * Checks that the bytes are one complete SEQUENCE in canonical DER, like
+ * {@link parseCanonicalDERSequenceTree}, but does not decode it.
+ */
+export function checkCanonicalDERSequence(
+    bytes: Uint8Array,
+    description: string,
+    budget: DerDecodeBudget
+): DerElement {
+    if (bytes[0] !== 0x30) {
+        throw invalidResponse(`${description}: expected canonical DER SEQUENCE tag`);
+    }
+    const end = validateCanonicalDerTree(bytes, 0, bytes.length, description, budget);
+    if (end !== bytes.length) {
+        throw invalidResponse(`${description}: trailing bytes are not permitted`);
+    }
+    return elementAt(bytes, 0, bytes.length);
+}
+
 /**
  * Parses one complete DER SEQUENCE after iteratively validating canonical
  * TLV framing for every constructed child.
@@ -285,17 +333,7 @@ export function parseCanonicalDERSequenceTree(
     description: string,
     options: { budget?: DerDecodeBudget } = {}
 ): asn1js.BaseBlock {
-    if (bytes[0] !== 0x30) {
-        throw invalidResponse(`${description}: expected canonical DER SEQUENCE tag`);
-    }
-    // Self-contained on purpose: delegating to parseCanonicalDERValue
-    // would keep that strict-side-only export reachable from the main
-    // bundle (ltv.ts uses this function) and break tree-shaking.
-    const budget = options.budget ?? createDerDecodeBudget();
-    const end = validateCanonicalDerTree(bytes, 0, bytes.length, description, budget);
-    if (end !== bytes.length) {
-        throw invalidResponse(`${description}: trailing bytes are not permitted`);
-    }
+    checkCanonicalDERSequence(bytes, description, options.budget ?? createDerDecodeBudget());
 
     // asn1js throws a plain Error on undecodable content (e.g. corrupted
     // GeneralizedTime); normalize it like the offset failure below.

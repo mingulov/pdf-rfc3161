@@ -56,6 +56,15 @@ function skiExtension(keyId: Uint8Array): pkijs.Extension {
     });
 }
 
+/** Basic constraints of a CA certificate. */
+function caExtension(): pkijs.Extension {
+    return new pkijs.Extension({
+        extnID: "2.5.29.19",
+        critical: true,
+        extnValue: new pkijs.BasicConstraints({ cA: true }).toSchema().toBER(false),
+    });
+}
+
 export function akiExtension(keyId: Uint8Array): pkijs.Extension {
     const aki = new pkijs.AuthorityKeyIdentifier({
         keyIdentifier: new asn1js.OctetString({ valueHex: toArrayBuffer(keyId) }),
@@ -192,13 +201,7 @@ export async function createTestCA(
     });
     cert.notAfter = new pkijs.Time({ value: options.notAfter ?? new Date("2030-01-01T00:00:00Z") });
     cert.subjectPublicKeyInfo = await importKeyForCertificate(keys.publicKey);
-    const extensions: pkijs.Extension[] = [
-        new pkijs.Extension({
-            extnID: "2.5.29.19",
-            critical: true,
-            extnValue: new pkijs.BasicConstraints({ cA: true }).toSchema().toBER(false),
-        }),
-    ];
+    const extensions: pkijs.Extension[] = [caExtension()];
     if (options.keyUsage) extensions.push(keyUsageExtension(options.keyUsage));
     if (options.ski) extensions.push(skiExtension(options.ski));
     cert.extensions = extensions;
@@ -224,6 +227,8 @@ export async function createTestLeaf(
         aki?: Uint8Array;
         notBefore?: Date;
         notAfter?: Date;
+        /** Makes it an intermediate CA certificate. */
+        certificateAuthority?: boolean;
     } = {}
 ): Promise<TestLeaf> {
     const keys = options.keys ?? (await generateRSAKeyPair());
@@ -238,6 +243,7 @@ export async function createTestLeaf(
     cert.notAfter = new pkijs.Time({ value: options.notAfter ?? new Date("2030-01-01T00:00:00Z") });
     cert.subjectPublicKeyInfo = await importKeyForCertificate(keys.publicKey);
     const extensions: pkijs.Extension[] = [];
+    if (options.certificateAuthority) extensions.push(caExtension());
     if (options.aki) extensions.push(akiExtension(options.aki));
     if (options.ocspUrl) extensions.push(ocspAiaExtension(options.ocspUrl));
     if (options.crlDPExtension) {
@@ -794,6 +800,63 @@ export async function createSignedCRL(
         throw new Error("built CRL is not DER");
     }
     return bytes;
+}
+
+/** Encodes one DER element. */
+export function der(tag: number, ...contents: Uint8Array[]): Uint8Array {
+    const length = contents.reduce((sum, part) => sum + part.length, 0);
+    const lengthOctets: number[] = [];
+    for (let rest = length; rest > 0; rest = Math.floor(rest / 0x100)) {
+        lengthOctets.unshift(rest & 0xff);
+    }
+    const head =
+        length < 0x80 ? [tag, length] : [tag, 0x80 | lengthOctets.length, ...lengthOctets];
+    return new Uint8Array(Buffer.concat([Uint8Array.from(head), ...contents]));
+}
+
+/** `keyCompromise` as a complete, not critical extension list. */
+const REASON_CODE_EXTENSIONS = Uint8Array.from(Buffer.from("300c300a0603551d1504030a0101", "hex"));
+
+/** The serial number of entry `index` of {@link createLargeCRL}. */
+export const largeCrlSerial = (index: number): number => 0x100000 + index;
+
+/**
+ * Builds a signed CRL with many entries, each with a reason code. It is encoded
+ * by hand, because pkijs would need minutes and asn1js refuses the size.
+ */
+export async function createLargeCRL(
+    issuer: TestCertificateAuthority,
+    entries: number,
+    /** Fields to add after the list of entries. */
+    ...fieldsAfterList: Uint8Array[]
+): Promise<Uint8Array> {
+    const time = (value: string) => der(0x17, Buffer.from(value, "ascii"));
+    const sha256WithRsa = Uint8Array.from(Buffer.from("300d06092a864886f70d01010b0500", "hex"));
+    const revoked = Array.from({ length: entries }, (_, index) => {
+        const serial = largeCrlSerial(index);
+        return der(
+            0x30,
+            der(0x02, Uint8Array.of(serial >>> 16, (serial >>> 8) & 0xff, serial & 0xff)),
+            time("260401000000Z"),
+            REASON_CODE_EXTENSIONS
+        );
+    });
+    const tbs = der(
+        0x30,
+        der(0x02, Uint8Array.of(1)),
+        sha256WithRsa,
+        new Uint8Array(issuer.cert.subject.toSchema().toBER(false)),
+        time("260501110000Z"),
+        time("260502110000Z"),
+        der(0x30, ...revoked),
+        ...fieldsAfterList
+    );
+    const signature = await globalThis.crypto.subtle.sign(
+        "RSASSA-PKCS1-v1_5",
+        issuer.keys.privateKey,
+        toArrayBuffer(tbs)
+    );
+    return der(0x30, tbs, sha256WithRsa, der(0x03, Uint8Array.of(0), new Uint8Array(signature)));
 }
 
 /**
