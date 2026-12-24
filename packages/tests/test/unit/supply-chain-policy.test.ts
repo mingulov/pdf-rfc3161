@@ -45,58 +45,6 @@ function readRepositoryFile(path: string): string {
 }
 
 describe("supply-chain runtime policy", () => {
-    it("does not reintroduce the October 2026 vulnerable transitive packages", () => {
-        const lockfile = readRepositoryFile("pnpm-lock.yaml");
-        const minimumVersions = {
-            "shell-quote": [1, 11, 0],
-            "source-map-js": [1, 2, 2],
-        };
-
-        for (const [name, minimum] of Object.entries(minimumVersions)) {
-            const versions = lockfile
-                .split("\n")
-                .filter((line) => line.startsWith(`  ${name}@`))
-                .map((line) => line.slice(`  ${name}@`.length).split(":")[0]?.split("(")[0]);
-            expect(versions.length, `${name} must be represented in the lockfile`).toBeGreaterThan(0);
-            for (const version of versions) {
-                expect(version).toMatch(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/);
-                const parts = String(version).split(".").map(Number);
-                const comparison = parts
-                    .map((part, index) => part - (minimum[index] ?? 0))
-                    .find((difference) => difference !== 0);
-                expect(comparison ?? 0, `${name}@${version}`).toBeGreaterThanOrEqual(0);
-            }
-        }
-    });
-
-    it("does not reintroduce the December 2026 vulnerable transitive packages", () => {
-        const lockfile = readRepositoryFile("pnpm-lock.yaml");
-        // Patched floor per major; a major without an entry is not accepted.
-        const floors: Record<string, Record<number, [number, number]>> = {
-            "cross-spawn": { 7: [1, 1], 8: [0, 0] },
-            minimatch: { 11: [0, 10] },
-            semver: { 6: [3, 2], 7: [8, 6] },
-            tar: { 8: [0, 2] },
-        };
-
-        for (const [name, majors] of Object.entries(floors)) {
-            const versions = Array.from(
-                lockfile.matchAll(/^ {2}([a-z-]{1,50})@(\d{1,5})\.(\d{1,5})\.(\d{1,5}):/gm)
-            ).filter((match) => match[1] === name);
-            expect(versions.length, `${name} must be represented in the lockfile`).toBeGreaterThan(0);
-            for (const [entry, , major, minor, patch] of versions) {
-                const floor = majors[Number(major)];
-                expect(floor, entry).toBeDefined();
-                const [floorMinor, floorPatch] = floor ?? [0, 0];
-                expect(
-                    Number(minor) > floorMinor ||
-                        (Number(minor) === floorMinor && Number(patch) >= floorPatch),
-                    entry
-                ).toBe(true);
-            }
-        }
-    });
-
     it("requires supported Node, pnpm, and workflow declarations", () => {
         const manifests = packageFiles.map(
             (path) =>

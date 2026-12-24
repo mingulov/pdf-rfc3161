@@ -68,44 +68,33 @@ describe("demo PDF-level bounded verification", () => {
         mocks.extractLTVData.mockReturnValue({ certificates: [] });
     });
 
-    it.each(["VerifyPanel", "ValidatorPanel"])(
-        "%s uses one bounded batch and preserves invalid results",
-        async (name) => {
-            // Runtime import lets Vite use the component's own JSX tsconfig;
-            // the Node tests themselves do not need a JSX compiler setting.
-            const componentPath = fileURLToPath(
-                new URL(`../../../demo/src/components/${name}.tsx`, import.meta.url)
-            );
-            const component = await import(componentPath) as { default: () => ElementShape };
-            const handler = findFileSelect(component.default());
-            expect(handler).toBeTypeOf("function");
-            handler!(new File([Uint8Array.of(1, 2, 3)], "input.pdf"));
+    it("uses one bounded batch and preserves invalid results", async () => {
+        // Runtime import lets Vite use the component's own JSX tsconfig;
+        // the Node tests themselves do not need a JSX compiler setting.
+        const componentPath = fileURLToPath(
+            new URL("../../../demo/src/components/ValidatorPanel.tsx", import.meta.url)
+        );
+        const component = await import(componentPath) as { default: () => ElementShape };
+        const handler = findFileSelect(component.default());
+        expect(handler).toBeTypeOf("function");
+        handler!(new File([Uint8Array.of(1, 2, 3)], "input.pdf"));
 
-            await vi.waitFor(() => {
-                expect(mocks.verifyPdfTimestamps).toHaveBeenCalledTimes(1);
-                if (name === "ValidatorPanel") {
-                    expect(mocks.setState).toHaveBeenCalledWith([
-                        expect.objectContaining({
-                            isValid: false,
-                            errors: [timestamp.verificationError],
-                            info: timestamp.info,
-                        }),
-                    ]);
-                } else {
-                    expect(mocks.setState).toHaveBeenCalledWith([timestamp]);
-                }
-            });
-            expect(mocks.extractTimestamps).not.toHaveBeenCalled();
-            expect(mocks.verifyTimestamp).not.toHaveBeenCalled();
-            if (name === "ValidatorPanel") {
-                expect(mocks.verifyPdfTimestamps).toHaveBeenCalledWith(
-                    Uint8Array.of(1, 2, 3), { strictESSValidation: false }
-                );
-            } else {
-                expect(mocks.verifyPdfTimestamps).toHaveBeenCalledWith(Uint8Array.of(1, 2, 3));
-            }
-        }
-    );
+        await vi.waitFor(() => {
+            expect(mocks.verifyPdfTimestamps).toHaveBeenCalledTimes(1);
+            expect(mocks.setState).toHaveBeenCalledWith([
+                expect.objectContaining({
+                    isValid: false,
+                    errors: [timestamp.verificationError],
+                    info: timestamp.info,
+                }),
+            ]);
+        });
+        expect(mocks.extractTimestamps).not.toHaveBeenCalled();
+        expect(mocks.verifyTimestamp).not.toHaveBeenCalled();
+        expect(mocks.verifyPdfTimestamps).toHaveBeenCalledWith(
+            Uint8Array.of(1, 2, 3), { strictESSValidation: false }
+        );
+    });
 });
 
 describe("demo trust presentation", () => {

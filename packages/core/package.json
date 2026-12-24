@@ -98,16 +98,12 @@
         "pkijs": "^4.0.1"
     },
     "devDependencies": {
-        "@eslint/js": "^10.0.1",
         "@types/node": "^26.6.12",
         "@typescript/native": "npm:typescript@7.0.2",
         "eslint": "^10.17.0",
-        "eslint-plugin-security": "^4.2.1",
         "prettier": "^3.10.3",
         "tsup": "^9.0.0",
-        "tsx": "^4.23.16",
-        "typescript": "npm:@typescript/typescript6@6.0.2",
-        "typescript-eslint": "^8.76.0"
+        "typescript": "npm:@typescript/typescript6@6.0.2"
     },
     "engines": {
         "node": ">=22.18.0"
