@@ -88,10 +88,10 @@ afterEach(() => {
 
 describe("signing a PDF with text before the header", () => {
     it.each([
-        ["timestampPdf", (pdf: Uint8Array) => timestampPdf({ pdf, tsa })],
+        ["timestampPdf", (pdf: Uint8Array) => timestampPdf({ pdf, tsa, enableLTV: true })],
         [
             "timestampPdfMultiple",
-            (pdf: Uint8Array) => timestampPdfMultiple({ pdf, tsaList: [tsa] }),
+            (pdf: Uint8Array) => timestampPdfMultiple({ pdf, tsaList: [tsa], enableLTV: true }),
         ],
         ["archiveTimestamp", (pdf: Uint8Array) => archiveTimestamp({ pdf, tsa })],
     ])("leaves the text out with %s", async (_name, sign) => {
@@ -121,9 +121,9 @@ describe("signing a PDF with text before the header", () => {
     });
 
     it("keeps the signatures of a file to which the text was added later", async () => {
-        const signed = await timestampPdf({ pdf: await makeInput(true), tsa });
+        const signed = await timestampPdf({ pdf: await makeInput(true), tsa, enableLTV: true });
 
-        const { pdf } = await timestampPdf({ pdf: withText(signed.pdf), tsa });
+        const { pdf } = await timestampPdf({ pdf: withText(signed.pdf), tsa, enableLTV: true });
 
         const { timestamps } = await inspectPdfTimestamps(pdf);
         expect(timestamps.map(({ verified }) => verified)).toEqual([true, true]);
@@ -140,7 +140,7 @@ describe("signing a PDF with text before the header", () => {
             message: expect.stringContaining("text before its header") as string,
         };
 
-        await expect(timestampPdf({ pdf, tsa })).rejects.toMatchObject(refusal);
+        await expect(timestampPdf({ pdf, tsa, enableLTV: true })).rejects.toMatchObject(refusal);
         await expect(archiveTimestamp({ pdf, tsa })).rejects.toMatchObject(refusal);
         await expect(
             addDSS(pdf, { certificates: [], crls: [], ocspResponses: [] })
@@ -162,7 +162,9 @@ describe("reading a PDF with text before the header", () => {
     });
 
     it("ignores text that was added after signing", async () => {
-        const pdf = withText((await timestampPdf({ pdf: await makeInput(true), tsa })).pdf);
+        const pdf = withText(
+            (await timestampPdf({ pdf: await makeInput(true), tsa, enableLTV: true })).pdf
+        );
 
         const { timestamps, unreadable } = await inspectPdfTimestamps(pdf);
         expect(unreadable).toEqual([]);

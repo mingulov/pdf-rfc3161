@@ -25,11 +25,13 @@ pdf-rfc3161 archive FREETSA timestamped.pdf renewed.pdf
 
 The first argument is the address of a TSA, or one of the names that `pdf-rfc3161 --help` lists. FreeTSA is used here only for testing. Selecting a TSA does not trust its timestamps; choose a production TSA and verification roots according to your policy.
 
-| Command     | What it does                                                                                  |
-| ----------- | --------------------------------------------------------------------------------------------- |
-| `timestamp` | Adds a timestamp, and the data to verify it later (LTV data). `--no-ltv` leaves this data out |
-| `verify`    | Checks all timestamps of a PDF                                                                |
-| `archive`   | Adds the LTV data of the earlier timestamps, and a new timestamp, before the old ones expire  |
+| Command     | What it does                                                                                 |
+| ----------- | -------------------------------------------------------------------------------------------- |
+| `timestamp` | Adds a timestamp. `--ltv` also adds the data to verify it later (LTV data)                   |
+| `verify`    | Checks all timestamps of a PDF                                                               |
+| `archive`   | Adds the LTV data of the earlier timestamps, and a new timestamp, before the old ones expire |
+
+`timestamp` sends one request to the TSA, and two with `--ltv`. Some TSAs charge for every request.
 
 `pdf-rfc3161 <command> --help` lists all options.
 
@@ -53,7 +55,7 @@ pdf-rfc3161 timestamp https://tsa.example.com/tsr document.pdf --tsa-headers fil
 ### Scripts
 
 - `--json` prints one JSON object to standard output instead of the text. If the command fails, the object is `{ "error": { "code", "message" } }`. Warnings and the log of `--verbose` go to standard error.
-- `--require-ltv` makes `timestamp` and `archive` fail, without an output file, if any LTV data is missing. Without it, gaps are only warnings.
+- `--require-ltv` makes `timestamp` and `archive` fail, without an output file, if any LTV data is missing. For `timestamp`, it includes `--ltv`. Without it, gaps are only warnings.
 - `--policy <oid>` asks the TSA for a policy.
 
 ```bash

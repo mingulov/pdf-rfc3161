@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+    archiveTimestamp,
     extractTimestamps,
     timestampPdf,
     timestampPdfMultiple,
@@ -79,9 +80,9 @@ describe("LTV data is written before the last timestamp", () => {
     it.each([
         ["cross-reference streams", true],
         ["a classic table", false],
-    ])("by default, for a PDF with %s", async (_: string, streams: boolean) => {
+    ])("for a PDF with %s", async (_: string, streams: boolean) => {
         const pdf = await makeInput(streams);
-        const result = await timestampPdf({ pdf, tsa });
+        const result = await timestampPdf({ pdf, tsa, enableLTV: true });
 
         await expectSealed(result.pdf, 1);
         expect(startsWith(result.pdf, pdf)).toBe(true);
@@ -94,19 +95,31 @@ describe("LTV data is written before the last timestamp", () => {
         expect(embedded?.info.messageDigest).toBe(result.timestamp.messageDigest);
     });
 
-    it("sends one request and adds no DSS when LTV is off", async () => {
-        const result = await timestampPdf({ pdf: await makeInput(true), tsa, enableLTV: false });
+    // Some TSAs charge for every request.
+    it.each([
+        ["by default", {}],
+        ["when LTV is off", { enableLTV: false }],
+        ["when LTV is off, but revocationData is given", { enableLTV: false, revocationData: {} }],
+    ])("sends one request and adds no DSS %s", async (_, options) => {
+        const result = await timestampPdf({ pdf: await makeInput(true), tsa, ...options });
 
         await expectSealed(result.pdf, 1);
         expect(await ltv.getDSSInfo(result.pdf)).toBeNull();
+        expect(result).not.toHaveProperty("ltvData");
+        expect(result).not.toHaveProperty("ltvErrors");
         expect(requestedUrls).toHaveLength(1);
     });
 
     it("sizes an optimized placeholder from the first response", async () => {
         const pdf = await makeInput(true);
-        const plain = await timestampPdf({ pdf, tsa });
+        const plain = await timestampPdf({ pdf, tsa, enableLTV: true });
         requestedUrls = [];
-        const result = await timestampPdf({ pdf, tsa, optimizePlaceholder: true });
+        const result = await timestampPdf({
+            pdf,
+            tsa,
+            enableLTV: true,
+            optimizePlaceholder: true,
+        });
 
         await expectSealed(result.pdf, 1);
         expect(result.pdf.length).toBeLessThan(plain.pdf.length);
@@ -127,7 +140,12 @@ describe("LTV data is written before the last timestamp", () => {
     });
 
     it("grows a too-small placeholder once, not once per signing", async () => {
-        const result = await timestampPdf({ pdf: await makeInput(true), tsa, signatureSize: 64 });
+        const result = await timestampPdf({
+            pdf: await makeInput(true),
+            tsa,
+            enableLTV: true,
+            signatureSize: 64,
+        });
 
         await expectSealed(result.pdf, 1);
         expect(requestedUrls).toHaveLength(3);
@@ -174,9 +192,7 @@ describe("LTV data is written before the last timestamp", () => {
         await expectSealed(result.pdf, 1);
         expect(await ltv.getDSSInfo(result.pdf)).toBeNull();
         expect(result.ltvData).toBeUndefined();
-        expect(result.ltvErrors).toEqual([
-            "LTV data was not embedded: revocationData is empty",
-        ]);
+        expect(result.ltvErrors).toEqual(["LTV data was not embedded: revocationData is empty"]);
     });
 
     it("rejects an invalid signatureSize before parsing the PDF", async () => {
@@ -192,15 +208,24 @@ describe("LTV data is written before the last timestamp", () => {
 
     it("accepts a document exactly as large as maxSize", async () => {
         const pdf = await makeInput(true);
-        const result = await timestampPdf({ pdf, tsa, maxSize: pdf.length });
+        const result = await timestampPdf({ pdf, tsa, maxSize: pdf.length, enableLTV: true });
         await expectSealed(result.pdf, 1);
     });
+});
+
+it("lets archiveTimestamp add the LTV data later", async () => {
+    const { pdf } = await timestampPdf({ pdf: await makeInput(true), tsa });
+    const later = await archiveTimestamp({ pdf, tsa });
+
+    await expectSealed(later.pdf, 2);
+    expect((await ltv.getDSSInfo(later.pdf))?.certs).toBeGreaterThan(0);
+    expect(requestedUrls).toHaveLength(2);
 });
 
 describe("the second signing", () => {
     it("falls back to the first timestamp when the TSA is unavailable", async () => {
         answers = [{}, "http-500"];
-        const result = await timestampPdf({ pdf: await makeInput(true), tsa });
+        const result = await timestampPdf({ pdf: await makeInput(true), tsa, enableLTV: true });
 
         await expectSealed(result.pdf, 1);
         expect(await ltv.getDSSInfo(result.pdf)).toBeNull();
@@ -217,7 +242,9 @@ describe("the second signing", () => {
         ["an invalid signature", { corruptSignature: true }, "VERIFICATION_FAILED"],
     ])("fails on %s", async (_: string, answer: Answer, code: string) => {
         answers = [{}, answer];
-        await expect(timestampPdf({ pdf: await makeInput(true), tsa })).rejects.toMatchObject({
+        await expect(
+            timestampPdf({ pdf: await makeInput(true), tsa, enableLTV: true })
+        ).rejects.toMatchObject({
             code,
         });
         expect(requestedUrls).toHaveLength(2);
@@ -232,7 +259,7 @@ describe("the second signing", () => {
             config.url = "https://changed.mock.test";
             config.headers["x-api-key"] = "changed";
         };
-        const result = await timestampPdf({ pdf, tsa: config });
+        const result = await timestampPdf({ pdf, tsa: config, enableLTV: true });
 
         await expectSealed(result.pdf, 1);
         expect(startsWith(result.pdf, original)).toBe(true);
@@ -250,8 +277,8 @@ describe("the second signing", () => {
         const inherited = { hashAlgorithm: "SHA-512", policy: "1.2.3.4" };
         const config = Object.assign(Object.create(inherited) as object, tsa);
         const pdf = await makeInput(true);
-        const single = await timestampPdf({ pdf, tsa: config });
-        const multiple = await timestampPdfMultiple({ pdf, tsaList: [config] });
+        const single = await timestampPdf({ pdf, tsa: config, enableLTV: true });
+        const multiple = await timestampPdfMultiple({ pdf, tsaList: [config], enableLTV: true });
 
         for (const timestamp of [single.timestamp, ...multiple.timestamps]) {
             expect(timestamp).toMatchObject({ hashAlgorithm: "SHA-512", policy: "1.2.3.4" });
@@ -260,7 +287,9 @@ describe("the second signing", () => {
 
     it("still fails when the first signing fails", async () => {
         answers = ["http-500"];
-        await expect(timestampPdf({ pdf: await makeInput(true), tsa })).rejects.toMatchObject({
+        await expect(
+            timestampPdf({ pdf: await makeInput(true), tsa, enableLTV: true })
+        ).rejects.toMatchObject({
             code: "NETWORK_ERROR",
         });
         expect(requestedUrls).toHaveLength(1);
@@ -269,7 +298,7 @@ describe("the second signing", () => {
     it("reports a TSA that switched its certificate", async () => {
         const dates = { notBefore: "2020-01-01T00:00:00Z", notAfter: "2035-01-01T00:00:00Z" };
         answers = [{}, { signerValidityDates: dates }];
-        const result = await timestampPdf({ pdf: await makeInput(true), tsa });
+        const result = await timestampPdf({ pdf: await makeInput(true), tsa, enableLTV: true });
 
         await expectSealed(result.pdf, 1);
         expect(result.ltvData).toBeDefined();
@@ -285,6 +314,7 @@ describe("timestampPdfMultiple", () => {
         const result = await timestampPdfMultiple({
             pdf: await makeInput(true),
             tsaList: [tsa, otherTsa],
+            enableLTV: true,
         });
 
         await expectSealed(result.pdf, 2);
@@ -303,7 +333,11 @@ describe("timestampPdfMultiple", () => {
         duringFirstRequest = () => {
             tsaList.pop();
         };
-        const result = await timestampPdfMultiple({ pdf: await makeInput(true), tsaList });
+        const result = await timestampPdfMultiple({
+            pdf: await makeInput(true),
+            tsaList,
+            enableLTV: true,
+        });
 
         await expectSealed(result.pdf, 2);
     });
@@ -313,6 +347,7 @@ describe("timestampPdfMultiple", () => {
         const result = await timestampPdfMultiple({
             pdf: await makeInput(true),
             tsaList: [tsa, otherTsa],
+            enableLTV: true,
         });
 
         await expectSealed(result.pdf, 2);
@@ -345,11 +380,14 @@ describe("timestampPdfMultiple", () => {
         await expectSealed(result.pdf, 1);
     });
 
-    it("sends one request per TSA when LTV is off", async () => {
+    it.each([
+        ["by default", {}],
+        ["when LTV is off", { enableLTV: false }],
+    ])("sends one request per TSA %s", async (_, options) => {
         const result = await timestampPdfMultiple({
             pdf: await makeInput(true),
             tsaList: [tsa, otherTsa],
-            enableLTV: false,
+            ...options,
         });
 
         await expectSealed(result.pdf, 2);

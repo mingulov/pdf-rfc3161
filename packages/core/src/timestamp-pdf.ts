@@ -354,7 +354,7 @@ async function finishSigning(
 
 /** Timestamps with a single request: without LTV data, or with the caller's. */
 async function signOnce(options: SigningOptions): Promise<Signing> {
-    const { enableLTV = true, revocationData, password } = options;
+    const { revocationData, enableLTV = revocationData !== undefined, password } = options;
     if (!enableLTV) return { signed: await appendTimestamp(options), errors: [] };
 
     const ltvData = copyRevocationData(revocationData ?? {});
@@ -369,7 +369,7 @@ async function signOnce(options: SigningOptions): Promise<Signing> {
 }
 
 const collectsLTV = ({ enableLTV, revocationData }: TimestampOptions): boolean =>
-    enableLTV !== false && !revocationData;
+    enableLTV === true && !revocationData;
 
 /**
  * Adds an RFC 3161 document timestamp to a PDF.
@@ -381,7 +381,11 @@ const collectsLTV = ({ enableLTV, revocationData }: TimestampOptions): boolean =
  * Cryptographic self-consistency does not establish TSA trust; reliance on
  * a timestamp remains a caller-owned trust policy.
  *
- * With LTV enabled (the default) the DSS is written before the timestamp,
+ * By default this sends one request to the TSA and adds no LTV data.
+ * {@link archiveTimestamp} can add the data later, as long as the certificate
+ * of the TSA is valid.
+ *
+ * With `enableLTV: true` the DSS is written before the timestamp,
  * because Adobe Acrobat reports a timestamp as invalid when anything follows
  * it. The TSA certificates are known only from a response, so this takes two
  * TSA requests: the first response supplies the LTV data, the second one
@@ -438,7 +442,7 @@ const collectsLTV = ({ enableLTV, revocationData }: TimestampOptions): boolean =
  * ```
  *
  * @example
- * With LTV embedding:
+ * With LTV data, which takes a second request to the TSA:
  * ```typescript
  * const result = await timestampPdf({
  *     pdf: bytes,

@@ -71,19 +71,22 @@ describe("CLI timestamp without the requested LTV data", () => {
 
     it("warns when the second TSA request failed", async () => {
         failSecondRequest = true;
-        expect(await run()).toContain("WARNING: LTV data was not embedded: ");
+        expect(await run("--ltv")).toContain("WARNING: LTV data was not embedded: ");
     });
 
     it("warns about a certificate change although LTV data was embedded", async () => {
         changeCertificate = true;
-        expect(await run()).toContain("WARNING: The TSA sent other certificates");
+        expect(await run("--ltv")).toContain("WARNING: The TSA sent other certificates");
     });
 
     it("stays quiet when the LTV data was embedded", async () => {
-        expect(await run()).toBe("");
+        expect(await run("--ltv")).toBe("");
+        expect(fetch).toHaveBeenCalledTimes(2);
     });
 
-    it("stays quiet with --no-ltv", async () => {
-        expect(await run("--no-ltv")).toBe("");
+    // Scripts for 0.2.0 to 0.4.4 may still name --no-ltv.
+    it.each([[[]], [["--no-ltv"]]])("asks the TSA once with %j", async (flags) => {
+        expect(await run(...flags)).toBe("");
+        expect(fetch).toHaveBeenCalledTimes(1);
     });
 });

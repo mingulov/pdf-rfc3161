@@ -569,12 +569,14 @@ describe("T10 R2 - ByteRange patch identity", () => {
         const first = await timestampPdf({
             pdf: await document.save({ useObjectStreams: false }),
             tsa: { url: "https://tsa.example.test" },
+            enableLTV: true,
         });
 
         await expect(
             timestampPdf({
                 pdf: first.pdf,
                 tsa: { url: "https://tsa.example.test" },
+                enableLTV: true,
                 signatureSize: 4096,
                 signatureFieldName: ">> /Contents <" + "0".repeat(8192) + ">",
             })

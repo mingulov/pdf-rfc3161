@@ -14,6 +14,9 @@ read MIGRATION.md before you update.
 
 ### Changed
 
+- **Breaking:** LTV data is off by default in `timestampPdf`, `timestampPdfMultiple` and the CLI, as
+  it was in 0.1.x. It takes a second request to the TSA, and some TSAs charge for each. Use
+  `enableLTV: true` or `--ltv` to keep it. `revocationData` turns it on, too.
 - **Breaking:** `TimestampSession` no longer writes LTV data behind the timestamp by
   default, because Acrobat then shows the timestamp as invalid. Use the new
   `addLTVData` instead, or `enableLTV: true` for the old behavior.

@@ -857,7 +857,7 @@ function assertTsaRequests(world: TsaWorld, pageOrigin: string, policy: string):
     // the T09 hook hit once each. The CORS-denied TSA never reaches
     // the server (the browser blocks its preflight), and the
     // resource-limit probe fails before any request. One-call signing
-    // with LTV enabled asks twice: four positive journeys, the worker
+    // with LTV enabled asks twice: three positive journeys, the worker
     // and the revocation journey.
     // The T02 redirect follow-up is recorded separately below without
     // prescribing it: redirect rejection must not fail this gate.
@@ -867,7 +867,7 @@ function assertTsaRequests(world: TsaWorld, pageOrigin: string, policy: string):
         directByRoute.set(captured.route, (directByRoute.get(captured.route) ?? 0) + 1);
     }
     const expected = new Map([
-        ["/tsa", 12],
+        ["/tsa", 11],
         ["/tsa-aia", 2],
         ["/reject/digest", 2],
         ["/reject/nonce", 2],
@@ -886,7 +886,7 @@ function assertTsaRequests(world: TsaWorld, pageOrigin: string, policy: string):
             `expected ${count.toString()} direct TSA request(s) on ${route}`
         );
     }
-    assert.equal(direct.length, 30, "total direct TSA requests");
+    assert.equal(direct.length, 29, "total direct TSA requests");
     assert.equal(world.redirectHits.length, 1, "the redirect hook must execute its initial POST");
     const followUps = world.requests.filter((captured) => captured.viaRedirect);
     assert.equal(
@@ -2007,7 +2007,7 @@ async function runEngine(engine: EngineName, shared: SharedGate): Promise<Engine
             "classic-one-call-ltv",
             "modern-second-timestamp",
             "modern-manual-session",
-            "modern-default-ltv",
+            "modern-default",
         ];
         assert.deepEqual(
             driven.positives.map((output) => output.name),
@@ -2039,7 +2039,7 @@ async function runEngine(engine: EngineName, shared: SharedGate): Promise<Engine
                 "modern-manual-session",
                 { ...sealedLtv, trailingKinds: ["signature-update"], coversWholeFile: [false] },
             ],
-            ["modern-default-ltv", sealedLtv],
+            ["modern-default", { ...sealedLtv, dss: "absent" }],
         ]);
         const cases: OracleCase[] = [];
         const positiveBytes = new Map<string, Uint8Array>();

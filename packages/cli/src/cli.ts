@@ -278,14 +278,11 @@ function printResult(
 }
 
 signingCommand("timestamp", "Add an RFC 3161 timestamp to a PDF document", "Timestamp")
-    // Library defaults enableLTV to true since 0.2.0. Use commander's --no-
-    // syntax so the destructured `options.ltv` field defaults to true and
-    // --no-ltv flips it to false. Passing the field verbatim keeps the CLI
-    // aligned with the library default. See audit C3.
     .option(
-        "--no-ltv",
-        "Disable automatic DSS candidate material collection. LTV is on by default since 0.2.0 -- pass --no-ltv to opt out for a basic signature."
+        "--ltv",
+        "Add the data to verify the timestamp later (LTV data). Sends two requests to the TSA"
     )
+    .option("--no-ltv", "Add no LTV data, which is the default since 0.5.0")
     .option("--optimize", "Optimize signature size (2-pass)", false)
     .option("--omit-m", "Compatibility syntax: /M is already omitted by default", false)
     // Retained so existing scripts continue to parse these flags. The core gate
@@ -301,14 +298,15 @@ signingCommand("timestamp", "Add an RFC 3161 timestamp to a PDF document", "Time
             tsa: string,
             file: string,
             output: string | undefined,
-            options: SigningOptions & { ltv: boolean; optimize: boolean; omitM: boolean }
+            options: SigningOptions & { ltv?: boolean; optimize: boolean; omitM: boolean }
         ) => {
+            const enableLTV = options.ltv ?? options.requireLtv;
             await signFile([tsa, file, output], options, {
                 announce: (print) => {
-                    print(`LTV:       ${options.ltv ? "enabled" : "disabled"}`);
+                    print(`LTV:       ${enableLTV ? "enabled" : "disabled"}`);
                 },
                 sign: (common) => {
-                    if (options.requireLtv && !options.ltv) {
+                    if (options.requireLtv && !enableLTV) {
                         throw usageError("--require-ltv cannot be used together with --no-ltv");
                     }
                     return timestampPdf({
@@ -319,7 +317,7 @@ signingCommand("timestamp", "Add an RFC 3161 timestamp to a PDF document", "Time
                         // documented emit-/M mode. Leave the property absent by
                         // default; the RFC 3161 token carries the signed genTime.
                         ...(options.omitM ? { omitModificationTime: true } : {}),
-                        enableLTV: options.ltv,
+                        enableLTV,
                     });
                 },
                 summary: () => "SUCCESS: Timestamp added successfully!",
@@ -330,7 +328,7 @@ signingCommand("timestamp", "Add an RFC 3161 timestamp to a PDF document", "Time
 
 const NOTHING_RENEWED =
     "The PDF had no valid earlier timestamp, so there was nothing to renew. " +
-    "The new timestamp has no LTV data; the command `timestamp` adds it.";
+    "The new timestamp has no LTV data; `timestamp --ltv` adds it.";
 
 signingCommand(
     "archive",

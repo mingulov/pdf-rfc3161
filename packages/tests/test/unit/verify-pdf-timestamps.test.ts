@@ -380,10 +380,12 @@ describe("earlier signature downstream verification (T10 C04)", () => {
             const first = await timestampPdf({
                 pdf: input,
                 tsa: { url: "https://tsa.example.test", retry: 0 },
+                enableLTV: true,
             });
             const second = await timestampPdf({
                 pdf: first.pdf,
                 tsa: { url: "https://tsa.example.test", retry: 0 },
+                enableLTV: true,
             });
 
             expect(second.pdf.subarray(0, first.pdf.length)).toEqual(first.pdf);

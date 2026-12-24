@@ -98,7 +98,11 @@ describe("Acrobat finds the newest timestamp", () => {
     it.each(INPUTS)("after every way of signing %s", async (_name, input) => {
         const first = await timestampPdf({ pdf: await input(), tsa, enableLTV: true });
         const session = await stampWithSession(first.pdf, false);
-        const several = await timestampPdfMultiple({ pdf: session, tsaList: [tsa, tsa] });
+        const several = await timestampPdfMultiple({
+            pdf: session,
+            tsaList: [tsa, tsa],
+            enableLTV: true,
+        });
         const renewed = await archiveTimestamp({ pdf: several.pdf, tsa });
 
         const results = { first: first.pdf, session, several: several.pdf, renewed: renewed.pdf };

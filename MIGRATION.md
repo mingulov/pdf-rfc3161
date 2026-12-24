@@ -2,10 +2,42 @@
 
 This document covers breaking changes between major releases of `pdf-rfc3161`.
 
+## From 0.1.x directly to 0.5.0
+
+`timestampPdf({ pdf, tsa })` works as before, with one request to the TSA and no LTV data. With
+`enableLTV: true` it now sends two requests, and in return Acrobat accepts the result. Check these
+points:
+
+- **Node.js** 22.18.0 or later is required.
+- **Imports.** Most helpers have moved. The PDF, OCSP, CRL and certificate functions, such as
+  `addDSS`, `getDSSInfo`, `getOCSPURI`, `createOCSPRequest` and `parseOCSPResponse`, are in
+  `pdf-rfc3161/internals`. `ValidationSession`, the fetchers, the cache and the circuit breaker are
+  in `pdf-rfc3161/advanced`. `CertificateStatus` stays in `pdf-rfc3161`. `embedTimestampToken` is
+  gone: use the method of `TimestampSession` with the same name.
+- **`createTimestampRequest`** returns `{ request, nonce }`, as a function and in a session. Send
+  `request` to the TSA.
+- **PKI.js 4 and ASN1.js 4.** If you pass your own PKI.js `Certificate` objects to the functions in
+  `internals`, update `pkijs` to 4 and `asn1js` to 4 as well. With version 3, TypeScript reports
+  TS2345, also with `skipLibCheck`.
+- **`verifyTimestamp`** requires a certificate that is made for timestamps and was valid at that
+  time. To ask whether the whole file is unchanged, use the example for `inspectPdfTimestamps` in the
+  [README](./README.md#extract-and-verify-timestamps).
+- **`timestampPdfMultiple`** no longer fails when one of several TSAs fails. See `tsaErrors`.
+- **Command line:** `verify` exits with 2 if the timestamps are consistent, but no `--trust-store`
+  was given, and with 1 if there are none. `timestamp` replaces another file only with `--force`.
+
+The sections below have the details.
+
 ## 0.4.4 -> 0.5.0
 
 Signing:
 
+- **LTV data is off by default** in `timestampPdf`, `timestampPdfMultiple` and `pdf-rfc3161
+  timestamp`. It takes a second request to the TSA, and some TSAs charge for every request. To keep
+  it, pass `enableLTV: true` or `--ltv`. Nothing warns you: without it, the result has no `ltvData`.
+  `revocationData` and `--require-ltv` turn it on by themselves. The timestamp is as valid as
+  before, and `archiveTimestamp` can add the data later, as long as the certificate of the TSA is
+  valid.
 - A PDF whose end is missing now fails with `PDF_ERROR`, in every function that signs or adds LTV
   data. The PDF must name its cross-reference section (`startxref` and a number) after its last
   object. A wrong number, a missing `%%EOF` or text after the end are still accepted. Repair such a
@@ -159,9 +191,9 @@ In the library:
 
 In our checks, Adobe Acrobat reports the newest document timestamp as invalid ("document
 modified") when anything follows it. Versions 0.2.0 to 0.4.2 wrote the LTV data after the timestamp, which is the
-default. The LTV data now comes first and the timestamp last. No API was removed.
+default (until 0.5.0). The LTV data now comes first and the timestamp last. No API was removed.
 
-- `timestampPdf` with LTV (the default) sends **two TSA requests** instead of one. Check this
+- `timestampPdf` with LTV (the default until 0.5.0) sends **two TSA requests** instead of one. Check this
   if your TSA charges per request or limits the rate. `enableLTV: false`, or your own
   `revocationData`, needs one.
 - `timestampPdfMultiple` with LTV sends one extra request, to the last TSA. Its result has a
@@ -203,6 +235,9 @@ No API was added or removed. Two error cases are new:
 The minimum supported Node.js version is now **22.18.0**. Node.js 22.12 through
 22.17 are no longer supported. Upgrade Node.js before installing the next
 minor release. The public API and ESM/CJS entry points are unchanged.
+
+The library uses `pkijs` 4 and `asn1js` 4. If you pass your own PKI.js objects to
+`pdf-rfc3161/internals`, update both packages as well, or TypeScript reports TS2345.
 
 The repository now uses tsup 9. Contributors should use Node 26 from `.nvmrc`,
 or a compatible development runtime: Node 22.18.0+, Node 24.11.0+, or Node 26+.
@@ -894,6 +929,8 @@ throws `TimestampError` with code `PDF_ERROR`. If you need the old behaviour
 This flag is also exposed on the `verify` CLI command.
 
 ### 4. `timestampPdf({ enableLTV })` defaults to `true`
+
+0.5.0 has changed this back to `false`.
 
 In 0.1.x, `timestampPdf` defaulted `enableLTV` to `false`. This was
 inconsistent with `TimestampSession` (which defaulted to `true`) and meant a

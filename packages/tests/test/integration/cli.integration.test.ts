@@ -431,21 +431,15 @@ describe.concurrent("CLI Integration Tests", () => {
     // Audit C3 regression: `timestamp --ltv` previously defaulted false in the
     // CLI, overriding the library default `enableLTV: true`. Now uses --no-ltv
     // opt-out form.
-    describe("CLI Timestamp --ltv default", () => {
-        it("should advertise --no-ltv (LTV on by default since 0.2.0)", async () => {
+    describe("CLI Timestamp LTV options", () => {
+        it("should advertise --ltv, and --no-ltv as the default", async () => {
             const result = await runCli(["timestamp", "--help"]);
             expect(result.code).toBe(0);
-            expect(result.stdout).toContain("--no-ltv");
-            // Commander wraps long help lines; check for a fragment that
-            // doesn't span the wrap boundary.
-            expect(result.stdout).toMatch(/on by default/);
-            expect(result.stdout).toMatch(/since 0\.2\.0/);
-            // The old --ltv positive flag should no longer appear as a
-            // distinct option line.
-            expect(result.stdout).not.toMatch(/^\s+--ltv\s+/m);
+            expect(result.stdout).toMatch(/^\s{1,9}--ltv\s/m);
+            expect(result.stdout).toMatch(/^\s{1,9}--no-ltv\s.{1,99}the default/m);
         });
 
-        it("should accept --no-ltv opt-out", async () => {
+        it("should still accept --no-ltv", async () => {
             const { inputPdf } = createTestFiles();
             const result = await runCli([
                 "timestamp",
@@ -536,7 +530,7 @@ describe.concurrent("CLI Integration Tests", () => {
     // Audit L3: subprocess coverage for the 0.2.x security flags.
     // --no-require-eku / --no-require-validity / --strict-ess are
     // already covered by the Task 1.2 tests under "CLI Verify Command".
-    // --no-ltv is covered by Task 1.3 under "CLI Timestamp --ltv default".
+    // --no-ltv is covered by Task 1.3 under "CLI Timestamp LTV options".
     // --no-update is covered by Task 1.4 under "CLI Archive Command".
     // The remaining three -- --trust-store, --reject-on-revocation-warning,
     // --ignore-encryption -- get their own block here.

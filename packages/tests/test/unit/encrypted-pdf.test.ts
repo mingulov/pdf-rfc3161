@@ -125,7 +125,12 @@ describe("encrypted PDFs", () => {
         });
 
         it("gets encrypted LTV data, and can be renewed", async () => {
-            const { pdf: signed, ltvData } = await timestampPdf({ pdf, tsa, password: user });
+            const { pdf: signed, ltvData } = await timestampPdf({
+                pdf,
+                tsa,
+                password: user,
+                enableLTV: true,
+            });
             const certificate = ltvData?.certificates[0];
             if (certificate === undefined) throw new Error("the fixture TSA sends a certificate");
             // The certificate is in the token in hex, but nowhere in the clear.
@@ -165,9 +170,9 @@ describe("encrypted PDFs", () => {
         };
         const pdf = encryptedPdf("aes-256");
         await expect(timestampPdf({ pdf, tsa })).rejects.toMatchObject(failure);
-        await expect(timestampPdfMultiple({ pdf, tsaList: [tsa, tsa] })).rejects.toMatchObject(
-            failure
-        );
+        await expect(
+            timestampPdfMultiple({ pdf, tsaList: [tsa, tsa], enableLTV: true })
+        ).rejects.toMatchObject(failure);
         await expect(archiveTimestamp({ pdf, tsa })).rejects.toMatchObject(failure);
         await expect(new TimestampSession(pdf).createTimestampRequest()).rejects.toMatchObject(
             failure
@@ -179,7 +184,7 @@ describe("encrypted PDFs", () => {
 
     it("needs no password if everybody may open the file", async () => {
         const pdf = encryptedPdf("aes-256-no-user");
-        const { pdf: signed } = await timestampPdf({ pdf, tsa, reason });
+        const { pdf: signed } = await timestampPdf({ pdf, tsa, reason, enableLTV: true });
         expect(await verifyPdfTimestamps(signed)).toMatchObject([{ status: "valid", reason }]);
         expect(await readStrings(signed)).toEqual(STRINGS);
     });
@@ -190,6 +195,7 @@ describe("encrypted PDFs", () => {
             pdf: encryptedPdf("aes-128").slice().buffer,
             tsaList: [tsa, tsa],
             password,
+            enableLTV: true,
         });
         const results = await verifyPdfTimestamps(pdf, { password });
         expect(results.map(({ status }) => status)).toEqual(["valid", "valid"]);
@@ -200,7 +206,12 @@ describe("encrypted PDFs", () => {
         ["Buffer", (text: string) => Buffer.from(text)],
     ])("does not see a password %s that the caller changes later", async (_, encode) => {
         const password = encode("user");
-        const pending = timestampPdf({ pdf: encryptedPdf("aes-256"), tsa, password });
+        const pending = timestampPdf({
+            pdf: encryptedPdf("aes-256"),
+            tsa,
+            password,
+            enableLTV: true,
+        });
         const session = new TimestampSession(encryptedPdf("aes-256"), { password });
         password.fill(0);
         await expect(session.createTimestampRequest()).resolves.toBeDefined();
@@ -213,6 +224,7 @@ describe("encrypted PDFs", () => {
             pdf: Buffer.from(encryptedPdf("aes-256")),
             tsa,
             password: "user",
+            enableLTV: true,
         });
         const memory = Buffer.concat([Buffer.alloc(5, 1), signed, Buffer.alloc(5, 2)]);
         const before = new Uint8Array(memory);
@@ -237,7 +249,9 @@ describe("encrypted PDFs", () => {
             message: expect.stringContaining("password must be a string or a Uint8Array") as string,
         };
         const pdf = encryptedPdf("aes-256");
-        await expect(timestampPdf({ pdf, tsa, password })).rejects.toMatchObject(failure);
+        await expect(timestampPdf({ pdf, tsa, password, enableLTV: true })).rejects.toMatchObject(
+            failure
+        );
         await expect(extractTimestamps(pdf, { password })).rejects.toMatchObject(failure);
         expect(() => new TimestampSession(pdf, { password })).toThrow(
             expect.objectContaining(failure) as Error
@@ -320,7 +334,7 @@ describe("encrypted PDFs", () => {
             const protectedPdf = patch(signed, entry, `/KDFSalt <${"0".repeat(30)}>`);
             expect(await extractTimestamps(protectedPdf, { password: "user" })).toHaveLength(1);
             await expect(
-                timestampPdf({ pdf: protectedPdf, tsa, password: "user" })
+                timestampPdf({ pdf: protectedPdf, tsa, password: "user", enableLTV: true })
             ).rejects.toMatchObject({
                 code: TimestampErrorCode.PDF_ERROR,
                 message: expect.stringContaining("integrity code") as string,
@@ -331,7 +345,7 @@ describe("encrypted PDFs", () => {
         it("does not mistake an encrypted file with a hidden entry for a plain one", async () => {
             const hidden = latin1(encryptedPdf("aes-256-r5")).replace("/Encrypt ", "/Encr#79pt ");
             const pdf = new Uint8Array(Buffer.from(hidden, "latin1"));
-            await expect(timestampPdf({ pdf, tsa })).rejects.toBeDefined();
+            await expect(timestampPdf({ pdf, tsa, enableLTV: true })).rejects.toBeDefined();
             expect(await readStrings(pdf, "user")).toEqual(STRINGS);
             expect(fetch).not.toHaveBeenCalled();
         });

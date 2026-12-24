@@ -60,6 +60,7 @@ describe("External Tool Validation", () => {
                 await timestampPdf({
                     pdf: pdfBytes,
                     tsa: { url: tsaUrl },
+                    enableLTV: true,
                 });
             } catch (error) {
                 // Expected: TimestampError from incompatible TSA
@@ -72,6 +73,7 @@ describe("External Tool Validation", () => {
         const result = await timestampPdf({
             pdf: pdfBytes,
             tsa: { url: tsaUrl },
+            enableLTV: true,
         });
 
         fs.writeFileSync(testPdfPath, result.pdf);
@@ -129,6 +131,7 @@ describe("External Tool Validation", () => {
                 await timestampPdf({
                     pdf: pdfBytes,
                     tsa: { url: tsaUrl },
+                    enableLTV: true,
                 });
             } catch (error) {
                 expect((error as Error).name).toBe("TimestampError");
@@ -140,6 +143,7 @@ describe("External Tool Validation", () => {
         const result = await timestampPdf({
             pdf: pdfBytes,
             tsa: { url: tsaUrl },
+            enableLTV: true,
         });
 
         fs.writeFileSync(testPdfPath, result.pdf);

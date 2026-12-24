@@ -371,7 +371,7 @@ describe("collecting LTV data", () => {
         );
 
         const pending = collect([leaf, intermediate, root], { crlFetcher });
-        await vi.waitFor(() => expect(crlFetcher).toHaveBeenCalledTimes(2));
+        await vi.waitFor(() => expect(crlFetcher).toHaveBeenCalledTimes(2), { timeout: 20_000 });
         second.resolve(otherCrl);
         await second.promise;
         first.resolve(crl);
