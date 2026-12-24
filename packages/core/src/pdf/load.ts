@@ -4,6 +4,7 @@ import {
     PDFArray,
     PDFDict,
     PDFDocument,
+    type PDFHexString,
     PDFName,
     PDFObjectStreamParser,
     PDFParser,
@@ -74,6 +75,7 @@ interface ParserInternals {
     parseIndirectObject(): Promise<PDFRef>;
     parseIndirectObjectHeader(): PDFRef;
     parseObject(): PDFObject;
+    parseHexString(): PDFHexString;
     skipWhitespaceAndComments(): void;
     matchKeyword(keyword: number[]): boolean;
     shouldWaitForTick(): boolean;
@@ -88,6 +90,20 @@ type DocumentConstructor = new (
     ignoreEncryption: boolean,
     updateMetadata: boolean
 ) => PDFDocument;
+
+const hexStringSpans = new WeakMap<PDFHexString, readonly [start: number, end: number]>();
+/** Every timestamp token is longer; short strings are not worth remembering. */
+const MIN_REMEMBERED_HEX_STRING = 256;
+
+/**
+ * Where a long hex string stands in its file, with its delimiters. Undefined
+ * for one from an object stream, which has no place of its own.
+ */
+export function hexStringSpan(
+    value: PDFHexString
+): readonly [start: number, end: number] | undefined {
+    return hexStringSpans.get(value);
+}
 
 const ENDOBJ = [0x65, 0x6e, 0x64, 0x6f, 0x62, 0x6a];
 
@@ -225,6 +241,14 @@ export async function loadPdfDocument(
     parser.bytes.slice = (start, end) => pdfBytes.subarray(start, end);
     meterReads(parser.bytes, budget);
     parser.parseIndirectObject = () => parseIndirectObject(parser, budget);
+    const parseHexString = parser.parseHexString.bind(parser);
+    parser.parseHexString = () => {
+        const start = parser.bytes.offset();
+        const value = parseHexString();
+        const end = parser.bytes.offset();
+        if (end - start >= MIN_REMEMBERED_HEX_STRING) hexStringSpans.set(value, [start, end]);
+        return value;
+    };
 
     const context = await parser.parseDocument();
     return new (PDFDocument as unknown as DocumentConstructor)(context, ignoreEncryption, false);

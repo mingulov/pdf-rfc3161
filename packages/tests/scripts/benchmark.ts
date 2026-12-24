@@ -49,14 +49,14 @@ async function measure(operation: string, kind: string, megabytes: number): Prom
     if (operation === "verify") await verifyPdfTimestamps(pdf);
     else await timestampPdf({ pdf, tsa: TSA, enableLTV: operation === "sign+ltv" });
     const { user, system } = process.cpuUsage(start);
-    console.log(
-        [
+    process.stdout.write(
+        `${[
             operation.padEnd(9),
             kind.padEnd(8),
             `${(pdf.length / 1024 / 1024).toFixed(0)} MB`.padStart(7),
             `cpu ${((user + system) / 1e6).toFixed(2)} s`.padStart(12),
             `peak ${(process.resourceUsage().maxRSS / 1024).toFixed(0)} MB`.padStart(14),
-        ].join(" ")
+        ].join(" ")}\n`
     );
 }
 

@@ -26,7 +26,7 @@ import {
 import { ensureWebCrypto } from "../utils/web-crypto.js";
 import { parsePdfDate } from "../utils/pdf-date.js";
 import { type DSSInfo, readDSSInfo } from "./dss-info.js";
-import { loadPdfDocument } from "./load.js";
+import { hexStringSpan, loadPdfDocument } from "./load.js";
 import { getLogger } from "../utils/logger.js";
 import {
     parseTimestampToken as extractTimestampInfo,
@@ -469,6 +469,13 @@ function parseTimestampSignatureValue(
         byteRangeSecondLength.asNumber(),
     ] as ByteRange;
     assertTimestampByteRangeGeometry(pdfBytes, values, contentsBytes, contentsBinding, occurrenceIndex);
+    // The gap must be the /Contents of this very dictionary. The occurrence
+    // index does not look into object streams, so an update could put a copy
+    // there and show another reason or location next to a valid timestamp.
+    const [gapStart, gapEnd] = hexStringSpan(contents) ?? [];
+    if (gapStart !== values[1] || gapEnd !== values[2]) {
+        throw new Error("RFC 3161 document timestamp dictionary was replaced after signing");
+    }
 
     return {
         kind: "timestamp",
@@ -1283,11 +1290,17 @@ export interface PdfTimestampInspection {
  * timestamps that could not be read, and the size of the LTV data. The PDF is
  * parsed once for all of it.
  *
+ * `verified` is about the part of the PDF that a timestamp covers. If no
+ * timestamp has `coversWholeDocument`, something was added after the newest one:
+ * LTV data, which versions 0.2.0 to 0.4.2 wrote there, or a changed page.
+ *
  * @example
  * ```typescript
  * const { timestamps, unreadable } = await inspectPdfTimestamps(pdf, { trustStore });
- * const valid =
- *     timestamps.length > 0 && unreadable.length === 0 && timestamps.every((t) => t.verified);
+ * const wholeFileIsTimestamped =
+ *     unreadable.length === 0 &&
+ *     timestamps.every((timestamp) => timestamp.verified) &&
+ *     timestamps.some((timestamp) => timestamp.coversWholeDocument);
  * ```
  */
 export async function inspectPdfTimestamps(
