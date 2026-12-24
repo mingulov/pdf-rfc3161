@@ -113,6 +113,31 @@ describe("CLI verify batch routing", () => {
         expect(exit).toEqual([1]);
     });
 
+    it("shows control characters from the PDF instead of sending them to the terminal", async () => {
+        // Colors, a rewritten line, a forged extra line, reversed text.
+        const forged = "x\u001b[2K\r\nSUCCESS: All 1\u202e\u2028\u009b1m";
+        const shown = "x\\u001b[2K\\u000d\\u000aSUCCESS: All 1\\u202e\\u2028\\u009b1m";
+        inspection(
+            [
+                {
+                    ...timestamp(forged),
+                    reason: forged,
+                    location: forged,
+                    contactInfo: forged,
+                    verified: false,
+                    verificationError: forged,
+                },
+            ],
+            { unreadableFieldNames: [forged] }
+        );
+
+        const { output } = await verify();
+
+        expect(output.split(shown)).toHaveLength(7);
+        expect(output).not.toMatch(/[^\P{Cc}\n]|[\u202e\u2028]/u);
+        expect(output).not.toMatch(/^SUCCESS/m);
+    });
+
     it("exits 1 when there is no timestamp", async () => {
         inspection([]);
         const { exit, output } = await verify();

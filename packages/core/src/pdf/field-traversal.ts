@@ -120,7 +120,12 @@ export function collectAcroFormFields(
     const result: ResolvedAcroFormField[] = [];
     const ancestors = new Set<PDFObject>();
     const visited = new Set<PDFObject>();
+    // Every entry counts, also skipped ones: many fields can share one /Kids.
+    let entryCount = 0;
     const catalogRef = context.getObjectRef(pdfDoc.catalog);
+
+    /** With `continueOnError`, the limit ends the whole walk, not one branch. */
+    const isExhausted = (): boolean => entryCount > MAX_FIELD_HIERARCHY_NODES;
 
     const visitField = (
         rawField: PDFObject,
@@ -137,7 +142,7 @@ export function collectAcroFormFields(
             if (depth >= MAX_FIELD_HIERARCHY_DEPTH) {
                 throw new Error("Field hierarchy exceeds the supported depth");
             }
-            if (visited.size >= MAX_FIELD_HIERARCHY_NODES) {
+            if (++entryCount > MAX_FIELD_HIERARCHY_NODES) {
                 throw new Error("Field hierarchy exceeds the supported node count");
             }
             const resolved = resolvePdfValue(
@@ -242,7 +247,7 @@ export function collectAcroFormFields(
             if (kids !== undefined) {
                 const nextParentName = fieldName ?? parentName;
                 const kidsContainingRef = kids.ref ?? ownerRef;
-                for (let index = 0; index < kids.value.size(); index += 1) {
+                for (let index = 0; index < kids.value.size() && !isExhausted(); index += 1) {
                     visitField(
                         kids.value.get(index),
                         nextParentName,
@@ -262,7 +267,7 @@ export function collectAcroFormFields(
         }
     };
 
-    for (let index = 0; index < fields.value.size(); index += 1) {
+    for (let index = 0; index < fields.value.size() && !isExhausted(); index += 1) {
         visitField(
             fields.value.get(index),
             undefined,

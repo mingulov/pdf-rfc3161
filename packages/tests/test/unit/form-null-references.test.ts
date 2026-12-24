@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { TimestampSession, verifyPdfTimestamps } from "pdf-rfc3161";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PDFArray } from "pdf-lib-incremental-save";
+import { extractTimestamps, TimestampSession, verifyPdfTimestamps } from "pdf-rfc3161";
 import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";
 
 // ISO 32000-1, 7.3.9 and 7.3.10: null, and a reference to an object that does
@@ -102,5 +103,45 @@ describe("form entries that are null or refer to a missing object", () => {
         const input = pdf({ catalog: "/Outlines 9999999999 0 R" });
         const numbers = newObjectNumbers(input, await stamp(input));
         expect(Math.max(...numbers)).toBeLessThan(100);
+    });
+});
+
+describe("many form fields that share one list of useless entries", () => {
+    const FIELDS = 100;
+    const ENTRIES = 2_000;
+
+    /** A small PDF that asks for FIELDS * ENTRIES steps. */
+    function sharedKids(entry: string): Uint8Array {
+        const refs = Array.from({ length: FIELDS }, (_, index) => `${(index + 5).toString()} 0 R`);
+        return pdf({
+            catalog: `/AcroForm << /Fields [${refs.join(" ")}] >>`,
+            objects: [
+                `[${`${entry} `.repeat(ENTRIES)}]`,
+                ...refs.map((_, index) => `<< /T (f${index.toString()}) /Kids 4 0 R >>`),
+            ],
+        });
+    }
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    // Null and missing entries are skipped, a number is malformed.
+    it.each(["null", "9999 0 R", "7"])("stops reading at the node limit (%s)", async (entry) => {
+        const input = sharedKids(entry);
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const get = vi.spyOn(PDFArray.prototype, "get");
+
+        await expect(extractTimestamps(input)).resolves.toEqual([]);
+
+        expect(get.mock.calls.length).toBeLessThan(12_000);
+    });
+
+    it.each(["null", "9999 0 R"])("refuses to sign beyond the node limit (%s)", async (entry) => {
+        const session = new TimestampSession(sharedKids(entry));
+        await expect(session.createTimestampRequest()).rejects.toMatchObject({
+            code: "PDF_ERROR",
+            message: expect.stringContaining("node count"),
+        });
     });
 });

@@ -51,6 +51,40 @@ function wholeNumber(minimum: number): (value: string) => number {
     };
 }
 
+/**
+ * Shows control and text-direction characters as escapes. Text from a PDF, a
+ * certificate or a server could otherwise change the terminal or add a line
+ * that looks like a verdict.
+ */
+function visible(text: unknown): string {
+    return String(text).replace(
+        /[\p{Cc}\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu,
+        (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`
+    );
+}
+
+/** Sends the library's log to stderr; debug and info only with --verbose. */
+function useCliLogger(verbose: boolean): void {
+    const format = (message: string, args: unknown[]): string =>
+        [message, ...args.map((arg) => (arg instanceof Error ? arg.message : arg))]
+            .map(visible)
+            .join(" ");
+    setLogger({
+        debug: (message, ...args) => {
+            if (verbose) console.debug(`[DEBUG] ${format(message, args)}`);
+        },
+        info: (message, ...args) => {
+            if (verbose) console.info(`[INFO] ${format(message, args)}`);
+        },
+        warn: (message, ...args) => {
+            console.warn(`[WARN] ${format(message, args)}`);
+        },
+        error: (message, ...args) => {
+            console.error(`[ERROR] ${format(message, args)}`);
+        },
+    });
+}
+
 // Injected by tsup at build time
 declare const VERSION: string;
 
@@ -119,6 +153,7 @@ program
             bucketOutput: string | undefined,
             options: CliOptions & { ignoreEncryption: boolean }
         ) => {
+            useCliLogger(options.verbose);
             try {
                 // Handle output file logic: explicit argument > -o flag > auto-generated
                 const outputFile =
@@ -144,19 +179,6 @@ program
                 if (options.verbose) {
                     console.log(`Read ${String(pdfBytes.length)} bytes from ${inputFile}`);
                     console.log("Requesting timestamp from TSA...");
-
-                    // Enable verbose logging in core library
-                    const verboseLogger = {
-                        debug: (msg: string, ...args: unknown[]) =>
-                            console.debug(`[DEBUG] ${msg}`, ...args),
-                        info: (msg: string, ...args: unknown[]) =>
-                            console.info(`[INFO] ${msg}`, ...args),
-                        warn: (msg: string, ...args: unknown[]) =>
-                            console.warn(`[WARN] ${msg}`, ...args),
-                        error: (msg: string, ...args: unknown[]) =>
-                            console.error(`[ERROR] ${msg}`, ...args),
-                    };
-                    setLogger(verboseLogger);
                 }
 
                 // Timestamp the PDF
@@ -226,7 +248,7 @@ program
                     );
                 }
                 for (const message of result.ltvErrors ?? []) {
-                    console.warn(`WARNING: ${message}`);
+                    console.warn(`WARNING: ${visible(message)}`);
                 }
             } catch (error: unknown) {
                 handleError(error, options.verbose);
@@ -270,6 +292,7 @@ program
             bucketOutput: string | undefined,
             cmdOptions: CliOptions & { update: boolean }
         ) => {
+            useCliLogger(cmdOptions.verbose);
             try {
                 const outputFile =
                     bucketOutput ?? cmdOptions.output ?? generateOutputFilename(inputFile);
@@ -291,19 +314,6 @@ program
 
                 if (cmdOptions.verbose) {
                     console.log("Processing document...");
-
-                    // Enable verbose logging in core library
-                    const verboseLogger = {
-                        debug: (msg: string, ...args: unknown[]) =>
-                            console.debug(`[DEBUG] ${msg}`, ...args),
-                        info: (msg: string, ...args: unknown[]) =>
-                            console.info(`[INFO] ${msg}`, ...args),
-                        warn: (msg: string, ...args: unknown[]) =>
-                            console.warn(`[WARN] ${msg}`, ...args),
-                        error: (msg: string, ...args: unknown[]) =>
-                            console.error(`[ERROR] ${msg}`, ...args),
-                    };
-                    setLogger(verboseLogger);
                 }
 
                 const result = await archiveTimestamp({
@@ -380,6 +390,7 @@ program
                 ignoreEncryption: boolean;
             }
         ) => {
+            useCliLogger(options.verbose);
             try {
                 if (options.verbose) {
                     console.log(`Verifying: ${inputFile}\n`);
@@ -419,7 +430,7 @@ program
                 }
 
                 if (unreadableFieldNames.length > 0) {
-                    const names = unreadableFieldNames.map((name) => `'${name}'`).join(", ");
+                    const names = unreadableFieldNames.map((name) => `'${visible(name)}'`).join(", ");
                     console.log(
                         `WARN: ${unreadableFieldNames.length.toString()} timestamp(s) could not be read: ${names}`
                     );
@@ -440,13 +451,13 @@ program
                     const ts = verified;
 
                     console.log(`Timestamp ${(i + 1).toString()}:`);
-                    console.log(`  Field:         ${ts.fieldName}`);
+                    console.log(`  Field:         ${visible(ts.fieldName)}`);
                     console.log(`  Time:          ${ts.info.genTime.toISOString()}`);
                     console.log(`  Policy:        ${ts.info.policy}`);
 
-                    if (ts.reason) console.log(`  Reason:        ${ts.reason}`);
-                    if (ts.location) console.log(`  Location:      ${ts.location}`);
-                    if (ts.contactInfo) console.log(`  Contact:       ${ts.contactInfo}`);
+                    if (ts.reason) console.log(`  Reason:        ${visible(ts.reason)}`);
+                    if (ts.location) console.log(`  Location:      ${visible(ts.location)}`);
+                    if (ts.contactInfo) console.log(`  Contact:       ${visible(ts.contactInfo)}`);
                     if (ts.m) console.log(`  Signed At:     ${ts.m.toISOString()}`);
 
                     if (verified.verified) {
@@ -462,7 +473,7 @@ program
                     } else {
                         console.log(`  Status:        [FAIL] Verification failed`);
                         if (verified.verificationError !== undefined) {
-                            console.log(`  Error:         ${verified.verificationError}`);
+                            console.log(`  Error:         ${visible(verified.verificationError)}`);
                         }
                     }
 
@@ -479,8 +490,8 @@ program
                                     const subject = getCommonName(cert.subject);
                                     const issuer = getCommonName(cert.issuer);
                                     const serial = cert.serialNumber.valueBlock.toString();
-                                    console.log(`    [${String(idx)}] Subject: ${subject}`);
-                                    console.log(`        Issuer:  ${issuer}`);
+                                    console.log(`    [${String(idx)}] Subject: ${visible(subject)}`);
+                                    console.log(`        Issuer:  ${visible(issuer)}`);
                                     console.log(`        Serial:  ${serial}`);
                                 }
                             );
@@ -494,7 +505,7 @@ program
                             console.log(`  RFC 8933:      [OK] Compliant`);
                         } else {
                             console.log(
-                                `  RFC 8933:      [WARN] ${rfc8933Result.issues.join(", ")}`
+                                `  RFC 8933:      [WARN] ${visible(rfc8933Result.issues.join(", "))}`
                             );
                         }
 
@@ -598,12 +609,12 @@ async function loadTrustStoreFromPem(path: string): Promise<TrustStore> {
 
 function handleError(err: unknown, verbose: boolean): void {
     if (err instanceof TimestampError) {
-        console.error(`Error [${err.code.toString()}]: ${err.message}`);
+        console.error(`Error [${err.code.toString()}]: ${visible(err.message)}`);
         if (verbose && "cause" in err && err.cause instanceof Error) {
-            console.error("Cause:", err.cause.message);
+            console.error("Cause:", visible(err.cause.message));
         }
     } else if (err instanceof Error) {
-        console.error(`Error: ${err.message}`);
+        console.error(`Error: ${visible(err.message)}`);
     } else {
         console.error("An unknown error occurred");
     }

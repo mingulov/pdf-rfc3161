@@ -232,6 +232,8 @@ function collectFieldNames(context: PDFDict["context"], fields: PDFArray): Set<s
     const names = new Set<string>();
     const ancestors = new Set<PDFObject>();
     const visited = new Set<PDFObject>();
+    // Every entry counts, also skipped ones: many fields can share one /Kids.
+    let entryCount = 0;
 
     const visitField = (
         rawField: PDFObject,
@@ -241,7 +243,7 @@ function collectFieldNames(context: PDFDict["context"], fields: PDFArray): Set<s
         if (depth >= MAX_FIELD_HIERARCHY_DEPTH) {
             throw pdfError("Field hierarchy exceeds the supported depth");
         }
-        if (visited.size >= MAX_FIELD_HIERARCHY_NODES) {
+        if (++entryCount > MAX_FIELD_HIERARCHY_NODES) {
             throw pdfError("Field hierarchy exceeds the supported node count");
         }
         const field = resolvePdfDict(context, rawField, "Field");
