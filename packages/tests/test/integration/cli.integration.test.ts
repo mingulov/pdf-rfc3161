@@ -168,9 +168,8 @@ describe.concurrent("CLI Integration Tests", () => {
         it("should refuse timestamp output equal to the input path", async () => {
             const { inputPdf } = createTestFiles();
             const before = readFileSync(inputPdf);
-            // The TSA URL is deliberately invalid: the guard must fire before
-            // any network attempt, so this stays offline-safe.
-            const result = await runCli(["timestamp", "not-a-url", inputPdf, inputPdf]);
+            // This TSA cannot exist: the guard must fire before any request.
+            const result = await runCli(["timestamp", "http://tsa.invalid/", inputPdf, inputPdf]);
             expect(result.code).not.toBe(0);
             expect(result.stderr).toMatch(/Refusing to overwrite the input file/);
             expect(readFileSync(inputPdf)).toEqual(before);
@@ -179,7 +178,7 @@ describe.concurrent("CLI Integration Tests", () => {
         it("should refuse archive -o output equal to the input path", async () => {
             const { inputPdf } = createTestFiles();
             const before = readFileSync(inputPdf);
-            const result = await runCli(["archive", "not-a-url", inputPdf, "-o", inputPdf]);
+            const result = await runCli(["archive", "http://tsa.invalid/", inputPdf, "-o", inputPdf]);
             expect(result.code).not.toBe(0);
             expect(result.stderr).toMatch(/Refusing to overwrite the input file/);
             expect(readFileSync(inputPdf)).toEqual(before);
@@ -189,7 +188,7 @@ describe.concurrent("CLI Integration Tests", () => {
             const { inputPdf, hardlinkPdf } = createTestFiles();
             const before = readFileSync(inputPdf);
             linkSync(inputPdf, hardlinkPdf);
-            const result = await runCli(["timestamp", "not-a-url", inputPdf, hardlinkPdf]);
+            const result = await runCli(["timestamp", "http://tsa.invalid/", inputPdf, hardlinkPdf]);
             expect(result.code).not.toBe(0);
             expect(result.stderr).toMatch(/Refusing to overwrite the input file/);
             expect(readFileSync(inputPdf)).toEqual(before);
@@ -199,7 +198,7 @@ describe.concurrent("CLI Integration Tests", () => {
             const { inputPdf, hardlinkPdf } = createTestFiles();
             const before = readFileSync(inputPdf);
             linkSync(inputPdf, hardlinkPdf);
-            const result = await runCli(["archive", "not-a-url", inputPdf, "-o", hardlinkPdf]);
+            const result = await runCli(["archive", "http://tsa.invalid/", inputPdf, "-o", hardlinkPdf]);
             expect(result.code).not.toBe(0);
             expect(result.stderr).toMatch(/Refusing to overwrite the input file/);
             expect(readFileSync(inputPdf)).toEqual(before);
@@ -209,7 +208,7 @@ describe.concurrent("CLI Integration Tests", () => {
             const { inputPdf, symlinkPdf } = createTestFiles();
             const before = readFileSync(inputPdf);
             symlinkSync(inputPdf, symlinkPdf);
-            const result = await runCli(["timestamp", "not-a-url", inputPdf, symlinkPdf]);
+            const result = await runCli(["timestamp", "http://tsa.invalid/", inputPdf, symlinkPdf]);
             expect(result.code).not.toBe(0);
             expect(result.stderr).toMatch(/Refusing to overwrite the input file/);
             expect(readFileSync(inputPdf)).toEqual(before);

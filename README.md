@@ -160,12 +160,13 @@ RFC 3161 EKU requirement.
 ```bash
 npx pdf-rfc3161-cli --help
 # FreeTSA is for testing/development; its root must be explicitly trusted for verification.
-npx pdf-rfc3161-cli timestamp https://freetsa.org/tsr input.pdf output.pdf
+npx pdf-rfc3161-cli timestamp FREETSA input.pdf output.pdf
 npx pdf-rfc3161-cli verify output.pdf -v
-npx pdf-rfc3161-cli archive https://freetsa.org/tsr output.pdf renewed.pdf
+npx pdf-rfc3161-cli archive FREETSA output.pdf renewed.pdf
 ```
 
-See `npx pdf-rfc3161-cli <command> --help` for the full flag set on each subcommand.
+The [README of the CLI](./packages/cli/README.md) describes passwords, credentials for the TSA,
+JSON output for scripts, and the exit codes.
 
 ## Usage
 

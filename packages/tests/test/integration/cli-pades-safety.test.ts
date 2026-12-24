@@ -1,65 +1,18 @@
-import { spawn } from "node:child_process";
-import { createServer, type Server } from "node:http";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef } from "pdf-lib-incremental-save";
 import { extractTimestamps } from "pdf-rfc3161";
-import { createRFC3161TokenFixtureFromRequest } from "../fixtures/rfc3161-token.js";
-import { assertCliDistIsFresh, CLI_DIST_PATH } from "../utils/cli-dist.js";
+import { assertCliDistIsFresh } from "../utils/cli-dist.js";
+import { runCli, startLocalTsa, type LocalTsa } from "../utils/cli-process.js";
 
-const TEST_DIRECTORY = dirname(fileURLToPath(import.meta.url));
-const REPOSITORY_ROOT = resolve(TEST_DIRECTORY, "../../../..");
-const CLI_PATH = CLI_DIST_PATH;
 // These cases run the built bundle, so a stale dist would test old code.
 assertCliDistIsFresh();
 const OMIT_M_CASES: [string, string[]][] = [
     ["default", []],
     ["--omit-m", ["--omit-m"]],
 ];
-
-interface CliResult {
-    code: number;
-    stdout: string;
-    stderr: string;
-}
-
-function runCli(args: string[]): Promise<CliResult> {
-    return new Promise((resolveResult) => {
-        const child = spawn(process.execPath, [CLI_PATH, ...args], {
-            cwd: REPOSITORY_ROOT,
-            env: {
-                ...process.env,
-                // The CLI child can only find Node itself. A regression that
-                // starts an ambient `openssl` executable fails immediately.
-                PATH: dirname(process.execPath),
-                OPENSSL: "/nonexistent/pdf-rfc3161-openssl",
-            },
-            stdio: ["ignore", "pipe", "pipe"],
-        });
-        let stdout = "";
-        let stderr = "";
-        child.stdout.on("data", (data: Buffer) => {
-            stdout += data.toString();
-        });
-        child.stderr.on("data", (data: Buffer) => {
-            stderr += data.toString();
-        });
-        child.on("close", (code) => {
-            resolveResult({ code: code ?? 1, stdout, stderr });
-        });
-        child.on("error", (error) => {
-            resolveResult({ code: 1, stdout, stderr: error.message });
-        });
-    });
-}
-
-function toPem(certificate: Uint8Array): string {
-    const base64 = Buffer.from(certificate).toString("base64");
-    return `-----BEGIN CERTIFICATE-----\n${base64}\n-----END CERTIFICATE-----\n`;
-}
 
 async function signatureDictionary(path: string): Promise<PDFDict> {
     const document = await PDFDocument.load(readFileSync(path), { updateMetadata: false });
@@ -74,7 +27,7 @@ async function signatureDictionary(path: string): Promise<PDFDict> {
 }
 
 describe("CLI PAdES safety", { concurrent: false }, () => {
-    let server: Server;
+    let tsa: LocalTsa;
     let tsaUrl: string;
     let directory: string;
     let rootCertificatePath: string;
@@ -86,58 +39,16 @@ describe("CLI PAdES safety", { concurrent: false }, () => {
 
     beforeAll(async () => {
         directory = mkdtempSync(join(tmpdir(), "pdf-rfc3161-cli-pades-"));
-        rootCertificatePath = join(directory, "root.pem");
         const document = await PDFDocument.create();
         document.addPage();
         inputPdf = await document.save();
-        server = createServer((request, response) => {
-            if (request.method !== "POST") {
-                response.writeHead(405).end();
-                return;
-            }
-            const chunks: Buffer[] = [];
-            request.on("data", (chunk: Buffer) => chunks.push(chunk));
-            request.on("end", () => {
-                void answer(new Uint8Array(Buffer.concat(chunks))).then(
-                    (body) => {
-                        response.writeHead(200, { "content-type": "application/timestamp-reply" });
-                        response.end(body);
-                    },
-                    (error: unknown) => response.writeHead(500).end(String(error))
-                );
-            });
-        });
-        await new Promise<void>((resolveServer, rejectServer) => {
-            server.once("error", rejectServer);
-            server.listen(0, "::1", () => {
-                server.off("error", rejectServer);
-                resolveServer();
-            });
-        });
-        const address = server.address();
-        if (!address || typeof address === "string") throw new Error("Local TSA has no TCP address");
-        // Loopback mock TSA: reachable only through the documented
-        // --allow-private-urls opt-out, like an on-premise TSA.
-        tsaUrl = `http://tsa.localhost:${String(address.port)}/tsr`;
+        tsa = await startLocalTsa(directory);
+        tsaUrl = tsa.url("/tsr");
+        rootCertificatePath = tsa.rootCertificatePath;
     });
 
-    /** Signs any request, so the test does not depend on exact PDF bytes. */
-    async function answer(request: Uint8Array): Promise<Uint8Array> {
-        const { response, rootCertificate } = await createRFC3161TokenFixtureFromRequest(request, {
-            form: "response",
-            issuedByRoot: true,
-            signerValidityDates: {
-                notBefore: "2025-01-01T00:00:00Z",
-                notAfter: "2049-01-01T00:00:00Z",
-            },
-        });
-        if (rootCertificate === undefined) throw new Error("Fixture has no root certificate");
-        writeFileSync(rootCertificatePath, toPem(rootCertificate));
-        return response;
-    }
-
     afterAll(async () => {
-        await new Promise<void>((resolveServer) => server.close(() => resolveServer()));
+        await tsa.close();
         rmSync(directory, { force: true, recursive: true });
     });
 

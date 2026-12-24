@@ -1,13 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../../../core/src/index.js", () => ({
+vi.mock("../../../core/src/index.js", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
     timestampPdf: vi.fn(),
     archiveTimestamp: vi.fn(),
-    extractTimestamps: vi.fn(),
-    verifyTimestamp: vi.fn(),
-    verifyPdfTimestamps: vi.fn(),
-    validateTimestampTokenRFC8933Compliance: vi.fn(),
-    KNOWN_TSA_URLS: {},
     setLogger: vi.fn(),
 }));
 
@@ -43,7 +39,10 @@ describe("CLI verbose TSA output redaction (T12 log audit)", () => {
         vi.clearAllMocks();
         vi.mocked(readFile).mockResolvedValue(Buffer.from([0x25, 0x50, 0x44, 0x46]));
         vi.mocked(timestampPdf).mockResolvedValue(timestampResult());
-        vi.mocked(archiveTimestamp).mockResolvedValue(timestampResult());
+        vi.mocked(archiveTimestamp).mockResolvedValue({
+            ...timestampResult(),
+            renewedTimestamps: 1,
+        });
     });
 
     it("redacts credentials and query data from the timestamp TSA line", async () => {
